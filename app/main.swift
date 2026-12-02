@@ -129,9 +129,10 @@ func renderIcon(pixels: Int, to path: String) throws {
     toPixels.scale(by: CGFloat(pixels) / 1024)
     toPixels.concat()
 
-    // A full-bleed icon: macOS rounds the corners itself, and puts an icon with transparent edges on a gray plate.
-    NSGradient(starting: Palette.terracotta, ending: Palette.deepTerracotta)?.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024), angle: -90)
-    drawLogo(in: NSRect(x: -29, y: 40, width: 1060, height: 1060), egg: false)
+    // The logo on a full-bleed cream square: macOS rounds the corners itself, and puts an icon with transparent edges on a gray plate.
+    Palette.cream.setFill()
+    NSRect(x: 0, y: 0, width: 1024, height: 1024).fill()
+    drawLogo(in: NSRect(x: 76, y: 76, width: 872, height: 872))
     NSGraphicsContext.restoreGraphicsState()
 
     guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
