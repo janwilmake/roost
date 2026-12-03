@@ -34,7 +34,7 @@ Roost is a strip of app-style tiles that stays on top in the top-left corner of 
 | Click a session           | Its Terminal window comes forward and flashes an orange border.               |
 | Click a background session | A Terminal window opens that runs `claude attach <job>`. Later clicks bring it forward. |
 | Drag a tile               | It moves to a new place in the priority order. New sessions start at the end. |
-| Right-click a session     | Open, Rename, Mark as Seen, Work in Progress, Snooze or Wake, Move to Topic.  |
+| Right-click a session     | Quit, Open, Rename, Mark as Seen, Work in Progress, Snooze or Wake, Move to Topic. Quit ends the session and removes its tile. |
 | Click a topic             | It expands or collapses.                                                      |
 | Right-click a topic       | Expand or Collapse, Rename, Delete Topic. Deleting keeps the sessions.        |
 | Click the rooster         | Fold every tile into the rooster, or bring them back.                         |
@@ -44,7 +44,7 @@ Roost is a strip of app-style tiles that stays on top in the top-left corner of 
 
 Each strip fills the height of its screen: its tiles share that height, counted as at least eight tiles, so a bigger screen gets bigger tiles. When the tiles would get smaller than 22 points, the strip shows what fits, the way the Dock does. The tile under the cursor still grows.
 
-A terracotta border marks the session in Terminal's front tab; it turns faint while another app is in front. A red dot means the session needs you, and a small orange spinner means it is working. A blue dot means nothing waits on you, but a teammate owes the next step: the `Waiting for team` count of the notes. Red always wins over blue. A gray `wip` badge means work is in progress while Claude is not thinking: it waits on a background shell, a monitor, a loop or another session. A wip session shows no red dot or count, so you don't open it for nothing. A red badge with a number counts what waits for you: the `Late` count of a customer header, or else its `Waiting for us` count, or else the items under `Waiting for you`. A topic adds up the badges of its sessions. A snoozed session leaves the strip; the Snoozed menu under + lists it, with Wake and Open. Snooze offers one-time snoozes (1 hour, 3 hours, tomorrow, 2 to 4 days, 1 or 2 weeks, 1 month, until the weekend, or until you open it again) and repeating ones that you switch on or off: during the week (Mon–Fri), during work hours (Mon–Fri 9–18) and during the weekend. Wake ends a one-time snooze and skips the repeating snooze that holds now. A topic shows the dot or spinner of its most urgent session. A stripe marks the end of an expanded topic.
+A terracotta border marks the session in Terminal's front tab; it turns faint while another app is in front. A red dot means the session needs you, and a small orange spinner means it is working. A blue dot means nothing waits on you, but a teammate owes the next step: the `Waiting for team` count of the notes. Red always wins over blue. A gray `wip` badge means work is in progress while Claude is not thinking: it waits on a background shell, a monitor, a loop or another session. A wip session shows no red dot or count, so you don't open it for nothing. A red badge with a number counts what waits for you: the `Late` count of a customer header, or else its `Waiting for us` count, or else the items under `Waiting for you`. A topic adds up the badges of its sessions. A snoozed session stays in its place, greyed out; under the cursor it shows its colors and badges. Once it is idle, Roost closes its Claude process and its Terminal window to free memory, and resumes it when the snooze ends or when you click it. A session that you end yourself, by closing its window or quitting Claude, keeps its tile too, snoozed until you open it again. The Snoozed menu under + also lists it, with Wake and Open. A topic's right-click menu snoozes or wakes all of its sessions at once. Snooze offers one-time snoozes (1 hour, 3 hours, tomorrow, 2 to 4 days, 1 or 2 weeks, 1 month, until the weekend, or until you open it again) and repeating ones that you switch on or off: during the week (Mon–Fri), during work hours (Mon–Fri 9–18) and during the weekend. Wake ends a one-time snooze and skips the repeating snooze that holds now. A topic shows the dot or spinner of its most urgent session. A stripe marks the end of an expanded topic.
 
 Roost reads every deadline in the notes: `(due Wed 18 Nov 17:00)`, `(due 20 Nov)`, `back by …` and `promised by …`. A **This week** folder on top of the strip holds a copy of every session with something due before next Monday, soonest first; its tooltip lists those deadlines. It starts shut; a click opens it. To give a session a deadline yourself, right-click its tile and pick Deadline: today, tomorrow, Friday, Monday or next Friday at 18:00, or Pick a Date…; Clear Deadline removes it. A tool can also send a session's deadlines as data, next to its notes: `{"deadlines": [{"at": "2026-11-20T17:00:00+01:00", "text": "…"}]}` to `POST /api/sessions/<id>`. Those then replace what Roost reads from that session's notes; `null` goes back to the notes. customer-watch sends every open item of its ledgers this way, so This week holds them all while the note stays under 300 words. The prompt hook lists each note item that names a date but no deadline, so the session can add `(due …)`.
 
@@ -65,7 +65,7 @@ A session joins a topic when you drop it directly under the topic tile, or betwe
 | Shell    | Claude waits on a shell command that is still running. It shows a gray `wip` badge, unless it has a count. |
 | Work in progress | Claude is idle but waits on work it started: a monitor, a loop wakeup, another session. The session sets it with the roost skill, or you do with right-click, Work in Progress. Gray `wip` badge. It ends by itself when the session starts its next turn, and after 6 hours at most. Notes with an `In progress` list or count show it too, while nothing waits for you, until the notes change. |
 | Quiet    | Claude is idle and you saw the result.                                   |
-| Snoozed  | Off the strip until the time you chose, or during the hours of a repeating snooze. Find it under + → Snoozed. |
+| Snoozed  | Greyed out and closed until the time you chose, until you open it, or during the hours of a repeating snooze. A click resumes it. |
 
 ## For AI agents: make a topic
 
@@ -127,11 +127,12 @@ The value is plain text of at most 3,000 characters. Send `null` to remove the n
 
 ## For AI agents: snooze a session
 
-A snoozed session leaves the strip until it wakes. Snooze only when the user asks for it.
+A snoozed session shows greyed out until it wakes. Once it is idle, Roost stops it and closes its window, and resumes it when it wakes, with a prompt to start its background work again. Snooze only when the user asks for it.
 
 - `{"snoozeUntil": <ms since 1970>}` snoozes once, until that moment. `null` ends it. `8640000000000000` snoozes until the user opens the session.
 - `{"snoozeRules": [...]}` sets the repeating snoozes, in the Mac's local time: `week` (Monday to Friday), `workday` (Monday to Friday, 9:00 to 18:00) and `weekend` (Saturday and Sunday). `[]` removes them. The list replaces the one before.
 - `POST /api/sessions/<id>/wake` ends a one-time snooze and skips the repeating snooze that holds now.
+- `POST /api/topics/<id>/snooze` with the same fields snoozes every session of a topic, and `POST /api/topics/<id>/wake` wakes them.
 
 ```bash
 id=$(jq -r .sessionId ~/.claude/sessions/$PPID.json)
