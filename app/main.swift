@@ -992,8 +992,11 @@ class TileView: StripItemView {
     private let team: Int
     private let front: String?
     private var spinner: SpinnerView?
+    /// True while the cursor is on a snoozed tile: it shows its badges like an awake one.
+    var revealsSnoozed = false
 
-    private var showsCount: Bool { waiting > 0 && status != "snoozed" && status != "wip" }
+    private var hidesBadges: Bool { status == "snoozed" && !revealsSnoozed }
+    private var showsCount: Bool { waiting > 0 && !hidesBadges && status != "wip" }
 
     private var dotRect: NSRect {
         let side = bounds.width * 0.3
@@ -1038,7 +1041,7 @@ class TileView: StripItemView {
         } else if status == "needs-me" {
             NSColor.systemRed.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
-        } else if team > 0 && status != "snoozed" {
+        } else if team > 0 && !hidesBadges {
             // Waiting for team: nothing waits on you, but a teammate owes the next step.
             NSColor.systemBlue.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
@@ -1075,7 +1078,10 @@ final class FaceView: TileView {
 
     /// Under the cursor, a snoozed tile shows its own colors again.
     private var hovered = false {
-        didSet { if hovered != oldValue && face.status == "snoozed" { needsDisplay = true } }
+        didSet {
+            revealsSnoozed = hovered
+            if hovered != oldValue && face.status == "snoozed" { needsDisplay = true }
+        }
     }
 
     override func updateTrackingAreas() {
