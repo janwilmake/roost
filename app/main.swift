@@ -1126,7 +1126,7 @@ final class FaceView: TileView {
         }
         if snoozed {
             NSColor.gray.setFill()
-            inner.fill(using: .saturation)
+            inner.fill(using: .color)
             NSGraphicsContext.current?.cgContext.endTransparencyLayer()
         }
         NSGraphicsContext.restoreGraphicsState()
