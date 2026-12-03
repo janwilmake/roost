@@ -224,6 +224,8 @@ async function snapshot() {
         autoTitle: tabTitle || file.name || '',
         folder: basename(file.cwd ?? ''),
         status: deriveStatus({ ...facts, snoozeUntil: saved.snoozeUntil, snoozedByRule, wip: wipText != null, lastSeenAt: saved.lastSeenAt }),
+        // What a snoozed tile shows under the cursor: its status as if it were awake.
+        awakeStatus: deriveStatus({ ...facts, wip: wipText != null, lastSeenAt: saved.lastSeenAt }),
         wip: wipText,
         wipAt: saved.wip != null ? saved.wipAt : busy ? (saved.notesAt ?? null) : null,
         rawStatus: file.status,

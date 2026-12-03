@@ -146,6 +146,8 @@ struct Face {
     let title: String
     let autoTitle: String
     let status: String
+    /// The status a snoozed session would have awake; the same as status for an awake one.
+    let awakeStatus: String
     let emoji: String
     let photo: String?
     /// The tile's background, which the session's Terminal tab shares so the two match at a glance. It turns pale in light mode.
@@ -177,6 +179,7 @@ struct Face {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
         self.id = id
         self.status = status
+        awakeStatus = json["awakeStatus"] as? String ?? status
         title = json["title"] as? String ?? ""
         autoTitle = json["autoTitle"] as? String ?? ""
         emoji = json["emoji"] as? String ?? ""
@@ -987,7 +990,8 @@ final class SpinnerView: NSView {
 /// A tile with a red dot when it needs the user, or a red badge with the number of things that wait for the user,
 /// and a spinner while it works.
 class TileView: StripItemView {
-    private let status: String
+    private let ownStatus: String
+    private let awakeStatus: String
     private let waiting: Int
     private let team: Int
     private let front: String?
@@ -995,8 +999,9 @@ class TileView: StripItemView {
     /// True while the cursor is on a snoozed tile: it shows its badges like an awake one.
     var revealsSnoozed = false
 
-    private var hidesBadges: Bool { status == "snoozed" && !revealsSnoozed }
-    private var showsCount: Bool { waiting > 0 && !hidesBadges && status != "wip" }
+    /// The status the badges show: a snoozed tile under the cursor shows the one it would have awake.
+    private var status: String { ownStatus == "snoozed" && revealsSnoozed ? awakeStatus : ownStatus }
+    private var showsCount: Bool { waiting > 0 && status != "snoozed" && status != "wip" }
 
     private var dotRect: NSRect {
         let side = bounds.width * 0.3
@@ -1006,8 +1011,9 @@ class TileView: StripItemView {
     /// The badge has the top-right corner, so the spinner moves down.
     private var spinnerRect: NSRect { showsCount ? dotRect.offsetBy(dx: 0, dy: -(bounds.height - dotRect.height)) : dotRect }
 
-    init(frame: NSRect, status: String, waiting: Int, team: Int = 0, front: String? = nil) {
-        self.status = status
+    init(frame: NSRect, status: String, awakeStatus: String? = nil, waiting: Int, team: Int = 0, front: String? = nil) {
+        ownStatus = status
+        self.awakeStatus = awakeStatus ?? status
         self.waiting = waiting
         self.team = team
         self.front = front
@@ -1041,7 +1047,7 @@ class TileView: StripItemView {
         } else if status == "needs-me" {
             NSColor.systemRed.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
-        } else if team > 0 && !hidesBadges {
+        } else if team > 0 && status != "snoozed" {
             // Waiting for team: nothing waits on you, but a teammate owes the next step.
             NSColor.systemBlue.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
@@ -1071,7 +1077,7 @@ final class FaceView: TileView {
     init(frame: NSRect, face: Face) {
         self.face = face
         image = face.image
-        super.init(frame: frame, status: face.status, waiting: face.waiting, team: face.team, front: face.front)
+        super.init(frame: frame, status: face.status, awakeStatus: face.awakeStatus, waiting: face.waiting, team: face.team, front: face.front)
     }
 
     required init?(coder: NSCoder) { nil }
