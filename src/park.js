@@ -12,6 +12,9 @@ export const RESUME_PROMPT =
   'Roost closed this session while it was snoozed, and resumed it now that the snooze ended. Its background shells, monitors, session crons and /loop wakeups are gone. ' +
   'If this session had any of them running, start them again now, the same way as before. If none was running, end the turn without doing anything.';
 
+// The snoozeUntil of "until I reopen": the last moment a JavaScript date can hold, so the snooze never ends by itself.
+export const UNTIL_REOPENED = 8_640_000_000_000_000;
+
 export function isSnoozed(saved, now) {
   return saved.snoozeUntil > now || (!(saved.awakeUntil > now) && ruleSnoozes(saved.snoozeRules, new Date(now)));
 }
@@ -30,6 +33,14 @@ export function resumeCandidates(sessions, liveIds, now) {
     .filter(([id, saved]) => saved.parked && !liveIds.has(id) && !isSnoozed(saved, now))
     .filter(([, saved]) => !(now - (saved.parked.resumedAt ?? 0) < RESUME_RETRY_MS))
     .map(([id]) => id);
+}
+
+/**
+ * The sessions that ended since the last poll without Roost closing them: the user quit Claude or closed its window.
+ * Each keeps its tile, snoozed until the user opens it again. A session in a `screen` or a background job is not one.
+ */
+export function closedSessions(before, liveIds, savedOf, skip) {
+  return [...before].filter(([id]) => !liveIds.has(id) && !skip.has(id) && !savedOf(id).parked).map(([id, last]) => ({ id, ...last }));
 }
 
 /** Runs the resumes one at a time, with a gap, so a morning on which many snoozes end does not open every window at once. */

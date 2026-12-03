@@ -2192,6 +2192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func buildMenu(for face: Face, beside view: NSView) -> NSMenu {
         let menu = NSMenu()
         let path = "api/sessions/\(face.id)"
+        // Quit ends the session and removes its tile; closing its Terminal window only snoozes it.
+        menu.addItem(ActionItem("Quit") { [weak self] in self?.post("\(path)/quit") })
+        menu.addItem(.separator())
         menu.addItem(ActionItem("Open") { [weak self] in self?.post("\(path)/open") })
         menu.addItem(ActionItem("Rename…") { [weak self, weak view] in
             guard let self, let view else { return }

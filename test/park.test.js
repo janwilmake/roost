@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isSnoozed, parkCandidates, RESUME_RETRY_MS, resumeCandidates } from '../src/park.js';
+import { closedSessions, isSnoozed, parkCandidates, RESUME_RETRY_MS, resumeCandidates } from '../src/park.js';
 
 const NOW = Date.UTC(2026, 11, 3, 12);
 const tab = { windowId: 1, index: 1, tty: 'ttys001' };
@@ -28,4 +28,10 @@ test('resume: parked sessions that are awake, not live and not just resumed', ()
     never: {},
   };
   assert.deepEqual(resumeCandidates(sessions, new Set(['live']), NOW), ['awake', 'retry']);
+});
+
+test('closed: a session that left a tab keeps its tile, unless Roost parked or quit it', () => {
+  const before = new Map([['gone', { cwd: '/x' }], ['still', { cwd: '/x' }], ['parked', { cwd: '/x' }], ['quit', { cwd: '/x' }]]);
+  const saved = { gone: {}, still: {}, parked: { parked: { cwd: '/x' } }, quit: {} };
+  assert.deepEqual(closedSessions(before, new Set(['still']), (id) => saved[id], new Set(['quit'])), [{ id: 'gone', cwd: '/x' }]);
 });
