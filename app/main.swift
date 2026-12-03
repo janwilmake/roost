@@ -239,9 +239,13 @@ struct Face {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
+    /// The snoozeUntil of "Until I Reopen": the last moment a JavaScript date can hold, so the snooze never ends by itself.
+    static let untilReopened: Double = 8_640_000_000_000_000
+
     /// "until Sat 09:00", or the repeating snooze when it has no end.
     var snoozeNote: String {
         guard let snoozeUntil else { return Face.rulesText(snoozeRules) ?? "" }
+        if snoozeUntil >= Face.untilReopened { return "until you open it" }
         let until = Date(timeIntervalSince1970: snoozeUntil / 1000)
         let formatter = DateFormatter()
         formatter.dateFormat = until.timeIntervalSinceNow > 6 * 86400 ? "EEE d MMM HH:mm" : "EEE HH:mm"
@@ -256,6 +260,7 @@ struct Face {
         case "wip": return wip.flatMap { $0.isEmpty ? nil : "Work in progress · \($0)" } ?? "Work in progress"
         case "snoozed":
             guard let snoozeUntil else { return "Snoozed" }
+            if snoozeUntil >= Face.untilReopened { return "Snoozed until you open it" }
             let formatter = DateFormatter()
             let until = Date(timeIntervalSince1970: snoozeUntil / 1000)
             // A snooze of a week or longer also names the date.
@@ -2347,6 +2352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("For 1 Week", later(.day, 7)),
             ("For 2 Weeks", later(.day, 14)),
             ("For 1 Month", later(.month, 1)),
+            ("Until I Reopen", Face.untilReopened),
         ]
     }
 
