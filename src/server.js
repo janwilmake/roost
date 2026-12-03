@@ -83,7 +83,14 @@ async function loadLive(tabSource = currentTabs()) {
   const [files, psOutput, tabOutput] = await Promise.all([readSessionFiles(SESSIONS_DIR), listProcesses(), tabSource]);
   const processes = parseProcesses(psOutput);
   const { terminalFront, tabs } = parseTabs(tabOutput.stdout);
-  const live = files.filter((file) => isSameProcess(file, processes)).map((file) => ({ file, ...locate(file.pid, processes, tabs, file.kind === 'bg' ? file.jobId : null) }));
+  const located = files.filter((file) => isSameProcess(file, processes)).map((file) => ({ file, ...locate(file.pid, processes, tabs, file.kind === 'bg' ? file.jobId : null) }));
+  // Two processes can resume one session. The strip shows one tile per session: the one in a tab.
+  const bySession = new Map();
+  for (const entry of located) {
+    const kept = bySession.get(entry.file.sessionId);
+    if (!kept || (!kept.tab && entry.tab)) bySession.set(entry.file.sessionId, entry);
+  }
+  const live = [...bySession.values()];
   knownTabs = new Map(live.filter(({ tab }) => tab).map(({ file, tab }) => [file.sessionId, tab]));
   return { live, processes, tabs, terminalFront, terminalFailed: Boolean(tabOutput.failed) };
 }
@@ -133,7 +140,23 @@ async function park({ file, tab }, processes) {
 }
 
 /** Opens a parked session again. It stays parked until it shows as live, so a resume that fails is tried again. */
-async function resumeParked(id) {
+// One start per session: a click and the poll can ask for the same resume at once.
+const resuming = new Map();
+
+/** Opens a parked session again, unless a start of it already runs; then it answers with that start's result. */
+function resumeParked(id) {
+  if (!resuming.has(id)) resuming.set(id, startParked(id).finally(() => resuming.delete(id)));
+  return resuming.get(id);
+}
+
+/** True while a claude process that resumes the session runs, also before its session file shows it as live. */
+async function isResuming(id) {
+  const processes = parseProcesses(await listProcesses().catch(() => ''));
+  return [...processes.values()].some((proc) => /(?:^|\/)claude\s/.test(proc.command) && proc.command.includes(`--resume ${id}`));
+}
+
+async function startParked(id) {
+  if (await isResuming(id)) return { starting: true };
   const saved = store.get(id);
   if (!saved.parked) return null;
   const attempts = (saved.parked.attempts ?? 0) + 1;
@@ -149,7 +172,6 @@ async function resumeParked(id) {
   return startClaude(saved.parked.cwd, id, saved.parked.args ?? undefined, saved.parked.rearm ? RESUME_PROMPT : '', 30_000);
 }
 
-// A click may have resumed the session while it waited in the queue.
 /** Ends a session and drops its tile: a running one stops and its tab closes; a parked one is forgotten. */
 async function quitSession(id) {
   const { live, processes } = await loadLive();
@@ -171,6 +193,7 @@ async function quitSession(id) {
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
+// A click may have resumed the session while it waited in the queue.
 const queueResume = resumeQueue((id) => (resumeCandidates({ [id]: store.get(id) }, new Set(), Date.now()).length ? resumeParked(id) : null));
 
 async function snapshot() {
@@ -554,6 +577,7 @@ async function handleApi(req, url) {
       const bounds = await resumeParked(id);
       cached = null;
       if (!bounds) return { status: 404, body: { error: 'This session cannot be resumed.' } };
+      if (bounds.starting) return { status: 202, body: { ok: true, starting: true } };
       return markOpened(id, bounds);
     }
     const bounds = await focusKnownTab(id);
