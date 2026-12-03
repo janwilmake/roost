@@ -236,7 +236,7 @@ async function snapshot() {
       parked: true,
     }));
 
-  const merged = mergeOrder(store.state.order, live.map(({ file }) => file.sessionId));
+  const merged = mergeOrder(store.state.order, [...live, ...parkedTiles].map(({ file }) => file.sessionId));
   if (merged.length !== store.state.order.length) {
     store.setOrder(merged);
     changed = true;
@@ -528,8 +528,10 @@ async function handleApi(req, url) {
 
   if (url.pathname === '/api/order') {
     if (!Array.isArray(body.ids) || !body.ids.every((id) => typeof id === 'string')) return { status: 400, body: { error: 'Bad ids' } };
+    // A parked session has a tile too, so it moves like a live one.
     const { live } = await loadLive();
-    store.setOrder(applyNewOrder(store.state.order, body.ids, live.map(({ file }) => file.sessionId)));
+    const parked = Object.keys(store.state.sessions).filter((id) => store.get(id).parked);
+    store.setOrder(applyNewOrder(store.state.order, body.ids, [...live.map(({ file }) => file.sessionId), ...parked]));
     await store.save();
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
