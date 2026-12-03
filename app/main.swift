@@ -1100,7 +1100,8 @@ final class FaceView: TileView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         // A tile built or moved under a resting cursor gets no mouseEntered.
-        if let window { hovered = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+        // The window's own mouse location is the last one inside it, so a cursor that left would count as still on the tile.
+        if let window { hovered = bounds.contains(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)) }
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
