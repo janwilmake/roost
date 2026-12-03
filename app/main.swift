@@ -1076,14 +1076,24 @@ final class FaceView: TileView {
     override func draw(_ dirtyRect: NSRect) {
         let inner = bounds.insetBy(dx: 1, dy: 1)
         NSGraphicsContext.saveGraphicsState()
+        // A snoozed tile is greyed out: faint and without color. Roost has closed its window to free memory.
+        let snoozed = face.status == "snoozed"
+        if snoozed {
+            NSGraphicsContext.current?.cgContext.setAlpha(0.45)
+            NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
         tilePath(inner).addClip()
         (face.color ?? Palette.tile).setFill()
         inner.fill()
-        let fraction: CGFloat = face.status == "snoozed" ? 0.4 : 1
         if let image {
-            image.draw(in: inner, from: .zero, operation: .sourceOver, fraction: fraction)
+            image.draw(in: inner, from: .zero, operation: .sourceOver, fraction: 1)
         } else {
             drawEmoji(face.emoji, in: inner)
+        }
+        if snoozed {
+            NSColor.gray.setFill()
+            inner.fill(using: .saturation)
+            NSGraphicsContext.current?.cgContext.endTransparencyLayer()
         }
         NSGraphicsContext.restoreGraphicsState()
         drawFrontBorder()
@@ -1803,7 +1813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if working > 0 { parts.append("\(working) working") }
         let wip = faces.filter { $0.status == "wip" }.count
         if wip > 0 { parts.append("\(wip) work in progress") }
-        if snoozed > 0 { parts.append("\(snoozed) snoozed (under +)") }
+        if snoozed > 0 { parts.append("\(snoozed) snoozed") }
         if !License.isLicensed {
             let days = License.trialDaysLeft
             parts.append(days > 0 ? "Trial: \(days) day\(days == 1 ? "" : "s") left" : "Free: \(License.freeSessions) sessions")
@@ -1819,8 +1829,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Applies a drop locally at once, then saves the order and any change of topic.
-    /// A snoozed session leaves the strip. The Snoozed menu under the plus tile lists it.
-    private var shownFaces: [Face] { faces.filter { $0.status != "snoozed" } }
+    /// Every session has a tile. A snoozed one shows greyed out, in its place.
+    private var shownFaces: [Face] { faces }
 
     /// The sessions with a tile: every shown one, or only the free ones once the trial is over without a license.
     private var stripFaces: [Face] { License.isLimited ? Array(shownFaces.prefix(License.freeSessions)) : shownFaces }
@@ -1872,12 +1882,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The sessions a license would show keep their order after the free ones.
         let onStrip = Set(stripFaces.map(\.id))
         ids += shownFaces.filter { !onStrip.contains($0.id) }.map(\.id)
-
-        // Each snoozed session keeps its place: right after the session it followed.
-        for (index, face) in faces.enumerated() where face.status == "snoozed" {
-            let at = faces[..<index].last { ids.contains($0.id) }.flatMap { ids.firstIndex(of: $0.id) }.map { $0 + 1 } ?? 0
-            ids.insert(face.id, at: at)
-        }
 
         let byId = Dictionary(uniqueKeysWithValues: faces.map { ($0.id, $0) })
         faces = ids.compactMap { byId[$0] }
@@ -2248,6 +2252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !name.isEmpty && name != topic.name { self.post(path, ["name": name]) }
             }
         })
+        let members = faces.filter { $0.topic == topic.id }
+        if members.contains(where: { $0.status == "snoozed" }) {
+            menu.addItem(ActionItem("Wake All") { [weak self] in self?.post("\(path)/wake") })
+        }
+        let snooze = NSMenuItem(title: "Snooze All", action: nil, keyEquivalent: "")
+        let choices = NSMenu()
+        for (title, until) in Self.snoozeChoices() {
+            choices.addItem(ActionItem(title) { [weak self] in self?.post("\(path)/snooze", ["snoozeUntil": until]) })
+        }
+        snooze.submenu = choices
+        menu.addItem(snooze)
         menu.addItem(.separator())
         menu.addItem(ActionItem("Delete Topic") { [weak self] in self?.post("\(path)/delete") })
         return menu

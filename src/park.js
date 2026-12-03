@@ -1,0 +1,48 @@
+// A snoozed session does not need its Claude process or its Terminal window, and sixty of them can fill the memory of a
+// laptop. Roost closes ("parks") a snoozed session once it is idle, keeps its tile, and resumes it when the snooze ends.
+import { setTimeout as delay } from 'node:timers/promises';
+import { ruleSnoozes } from './sessions.js';
+
+// A session that has not come back this long after its resume is resumed again, up to MAX_RESUMES times.
+export const RESUME_RETRY_MS = 2 * 60_000;
+export const MAX_RESUMES = 3;
+const RESUME_GAP_MS = 3000;
+
+export const RESUME_PROMPT =
+  'Roost closed this session while it was snoozed, and resumed it now that the snooze ended. Its background shells, monitors, session crons and /loop wakeups are gone. ' +
+  'If this session had any of them running, start them again now, the same way as before. If none was running, end the turn without doing anything.';
+
+export function isSnoozed(saved, now) {
+  return saved.snoozeUntil > now || (!(saved.awakeUntil > now) && ruleSnoozes(saved.snoozeRules, new Date(now)));
+}
+
+/**
+ * The live sessions to park now: snoozed, idle, and in a Terminal tab of their own. A session in a detached `screen`
+ * or a background job has no window to close, and a session that works or waits for a permission finishes first.
+ */
+export function parkCandidates(live, savedOf, now) {
+  return live.filter(({ file, tab, screenName, jobId }) => tab && !screenName && !jobId && file.status === 'idle' && isSnoozed(savedOf(file.sessionId), now));
+}
+
+/** The parked sessions to resume now: awake again, not live, and not resumed a moment ago. */
+export function resumeCandidates(sessions, liveIds, now) {
+  return Object.entries(sessions)
+    .filter(([id, saved]) => saved.parked && !liveIds.has(id) && !isSnoozed(saved, now))
+    .filter(([, saved]) => !(now - (saved.parked.resumedAt ?? 0) < RESUME_RETRY_MS))
+    .map(([id]) => id);
+}
+
+/** Runs the resumes one at a time, with a gap, so a morning on which many snoozes end does not open every window at once. */
+export function resumeQueue(resume) {
+  const queued = new Set();
+  let chain = Promise.resolve();
+  return (id) => {
+    if (queued.has(id)) return;
+    queued.add(id);
+    chain = chain
+      .then(() => resume(id))
+      .catch(() => {})
+      .then(() => delay(RESUME_GAP_MS))
+      .finally(() => queued.delete(id));
+  };
+}

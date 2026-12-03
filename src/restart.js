@@ -175,6 +175,14 @@ async function until(check, ms) {
   }
 }
 
+/** Stops one session the way a closed window does, then the background shells that outlive it. True when it stopped. */
+export async function stopSession(pid, shells) {
+  await stopAll([pid], STOP_WAIT_MS);
+  if (isAlive({ pid })) return false;
+  for (const shell of shells.filter((child) => isAlive({ pid: child }))) signalGroup(shell, 'SIGTERM');
+  return true;
+}
+
 async function stopAll(pids, ms, signals = ['SIGHUP', 'SIGTERM']) {
   for (const signal of signals) {
     for (const pid of pids.filter((pid) => isAlive({ pid }))) signalPid(pid, signal);

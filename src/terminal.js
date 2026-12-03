@@ -84,6 +84,24 @@ tell application "Terminal"
 end tell
 `;
 
+// Closes the tab of a session that has ended: its window when the tab is the only one, else the tab's shell exits.
+const CLOSE_TAB = `
+on run argv
+  tell application "Terminal"
+    set w to window id ((item 1 of argv) as integer)
+    set t to tab ((item 2 of argv) as integer) of w
+    if tty of t is not (item 3 of argv) then return "moved"
+    if busy of t then return "busy"
+    if (count of tabs of w) is 1 then
+      close w
+    else
+      do script "exit" in t
+    end if
+    return "closed"
+  end tell
+end run
+`;
+
 const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 export async function listProcesses() {
@@ -123,6 +141,12 @@ export async function attachBackground(cwd, jobId) {
   const command = ['cd', quote(cwd), '&&', 'claude', 'attach', quote(jobId)].join(' ');
   const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, command], { timeout: 5000 });
   return parseBounds(stdout);
+}
+
+/** Closes the tab once nothing runs in it, and says what happened: closed, busy, or moved (the tab shows another tty now). */
+export async function closeTab(tab) {
+  const { stdout } = await run('/usr/bin/osascript', ['-e', CLOSE_TAB, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`], { timeout: 5000 });
+  return stdout.trim();
 }
 
 export async function launchTerminal() {

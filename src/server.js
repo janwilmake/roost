@@ -24,10 +24,12 @@ import {
   inProgress,
   deadlines,
   lightColor,
+  restartArgs,
 } from './sessions.js';
+import { isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
-import { restartAll, restartPlan, restartScene } from './restart.js';
-import { attachBackground, focusTab, listProcesses, listTabs, openViewer, paintTab, startClaude } from './terminal.js';
+import { restartAll, restartPlan, restartScene, shellChildren, stopSession } from './restart.js';
+import { attachBackground, closeTab, focusTab, listProcesses, listTabs, openViewer, paintTab, startClaude } from './terminal.js';
 
 const PORT = Number(process.env.ROOST_PORT ?? 4777);
 const HOME = process.env.ROOST_HOME ?? join(homedir(), '.roost');
@@ -86,10 +88,92 @@ async function loadLive(tabSource = currentTabs()) {
   return { live, processes, tabs, terminalFront, terminalFailed: Boolean(tabOutput.failed) };
 }
 
+/** A session with work that a stop ends: background shells, a wip mark, or open items in its notes. */
+function hadWork(file, processes) {
+  const saved = store.get(file.sessionId);
+  return (
+    file.status === 'shell' ||
+    (processes ? shellChildren(file.pid, processes).length > 0 : false) ||
+    saved.wip != null ||
+    inProgress(saved.notes) > 0 ||
+    waitingForUs(saved.notes) > 0 ||
+    waitingForTeam(saved.notes) > 0
+  );
+}
+
+// Sessions that Roost stops now, so a poll does not start a second stop, and when a stop last failed.
+const parking = new Set();
+const parkFailedAt = new Map();
+const PARK_RETRY_MS = 10 * 60_000;
+
+/** Closes a snoozed, idle session and its tab. The tile stays, and the session resumes when the snooze ends. */
+async function park({ file, tab }, processes) {
+  const id = file.sessionId;
+  parking.add(id);
+  try {
+    const shells = shellChildren(file.pid, processes);
+    const parked = { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? Date.now(), at: Date.now() };
+    store.update(id, { parked });
+    await store.save();
+    if (!(await stopSession(file.pid, shells))) {
+      parkFailedAt.set(id, Date.now());
+      store.update(id, { parked: null });
+      await store.save();
+      return;
+    }
+    await closeTab(tab).catch(() => {});
+    cached = null;
+  } finally {
+    parking.delete(id);
+  }
+}
+
+/** Opens a parked session again. It stays parked until it shows as live, so a resume that fails is tried again. */
+async function resumeParked(id) {
+  const saved = store.get(id);
+  if (!saved.parked) return null;
+  const attempts = (saved.parked.attempts ?? 0) + 1;
+  store.update(id, { parked: { ...saved.parked, resumedAt: Date.now(), attempts } });
+  if (attempts > MAX_RESUMES || !(await isFolder(saved.parked.cwd))) {
+    // It cannot come back: the tile leaves, and the Recent menu still lists the session.
+    store.update(id, { parked: null });
+    await store.save();
+    return null;
+  }
+  await store.save();
+  // Without saved flags (a session restored after a crash), it starts with the flags of the + tile.
+  return startClaude(saved.parked.cwd, id, saved.parked.args ?? undefined, saved.parked.rearm ? RESUME_PROMPT : '', 30_000);
+}
+
+// A click may have resumed the session while it waited in the queue.
+const queueResume = resumeQueue((id) => (resumeCandidates({ [id]: store.get(id) }, new Set(), Date.now()).length ? resumeParked(id) : null));
+
 async function snapshot() {
-  const { live, terminalFront, terminalFailed } = await loadLive();
+  const { live, processes, terminalFront, terminalFailed } = await loadLive();
   const now = Date.now();
   let changed = false;
+
+  const liveIds = new Set(live.map(({ file }) => file.sessionId));
+  for (const id of liveIds) {
+    if (store.get(id).parked) {
+      store.update(id, { parked: null });
+      changed = true;
+    }
+  }
+  for (const candidate of parkCandidates(live, store.get, now)) {
+    const id = candidate.file.sessionId;
+    if (!parking.has(id) && !(now - (parkFailedAt.get(id) ?? 0) < PARK_RETRY_MS)) park(candidate, processes).catch((error) => console.error(`park: ${error.message}`));
+  }
+  for (const id of resumeCandidates(store.state.sessions, liveIds, now)) queueResume(id);
+  // A parked session keeps its tile: the strip shows it from what Roost saved when it closed it.
+  const parkedTiles = Object.entries(store.state.sessions)
+    .filter(([id, saved]) => saved.parked && !liveIds.has(id))
+    .map(([id, saved]) => ({
+      file: { sessionId: id, pid: null, status: 'idle', statusUpdatedAt: saved.parked.since, cwd: saved.parked.cwd, name: saved.seenTitle, startedAt: null },
+      tab: null,
+      screenName: null,
+      parked: true,
+    }));
 
   const merged = mergeOrder(store.state.order, live.map(({ file }) => file.sessionId));
   if (merged.length !== store.state.order.length) {
@@ -100,9 +184,9 @@ async function snapshot() {
   const topicIds = new Set(store.state.topics.map((topic) => topic.id));
   const rank = new Map(store.state.order.map((id, index) => [id, index]));
   const tabsToPaint = [];
-  const sessions = live
-    .sort((a, b) => rank.get(a.file.sessionId) - rank.get(b.file.sessionId))
-    .map(({ file, tab, screenName }) => {
+  const sessions = [...live, ...parkedTiles]
+    .sort((a, b) => (rank.get(a.file.sessionId) ?? Infinity) - (rank.get(b.file.sessionId) ?? Infinity))
+    .map(({ file, tab, screenName, parked = false }) => {
       const id = file.sessionId;
       let saved = store.get(id);
       // A woken session ignores its repeating snooze until that snooze would have ended.
@@ -114,7 +198,7 @@ async function snapshot() {
         saved = store.get(id);
         changed = true;
       }
-      const wipUpdate = wipChange(saved, file, now);
+      const wipUpdate = parked ? null : wipChange(saved, file, now);
       if (wipUpdate) {
         store.update(id, wipUpdate);
         saved = store.get(id);
@@ -166,7 +250,8 @@ async function snapshot() {
         notesAt: saved.notes ? (saved.notesAt ?? null) : null,
         topic: topicIds.has(saved.topic) ? saved.topic : null,
         screenName,
-        openable: Boolean(tab || screenName),
+        parked,
+        openable: Boolean(tab || screenName || parked),
         // The selected tab of Terminal's front window: 'active' while Terminal is the front app, else 'last'.
         front: tab?.selected && tab.windowFront ? (terminalFront ? 'active' : 'last') : null,
       };
@@ -281,7 +366,7 @@ async function recentSessions() {
   const recent = [];
   for (const session of (await readHistory()).recent) {
     if (recent.length === RECENT_COUNT) break;
-    if (running.has(session.id) || !SESSION_ID.test(session.id) || !(await isFolder(session.cwd))) continue;
+    if (running.has(session.id) || store.get(session.id).parked || !SESSION_ID.test(session.id) || !(await isFolder(session.cwd))) continue;
     const saved = store.get(session.id);
     const title = saved.title || saved.seenTitle || (await claudeTitle(session.cwd, session.id)) || session.firstPrompt.slice(0, 60) || session.id.slice(0, 8);
     recent.push({ id: session.id, title, cwd: session.cwd, lastAt: session.lastAt });
@@ -348,11 +433,7 @@ async function createTopic(body) {
 
 async function restartSessions() {
   const titleOf = (id) => store.get(id).seenTitle || id.slice(0, 8);
-  const hadWork = (file) => {
-    const saved = store.get(file.sessionId);
-    return file.status === 'shell' || saved.wip != null || inProgress(saved.notes) > 0 || waitingForUs(saved.notes) > 0 || waitingForTeam(saved.notes) > 0;
-  };
-  return restartScene(await loadLive(refreshTabs()), store.state.order, titleOf, hadWork);
+  return restartScene(await loadLive(refreshTabs()), store.state.order, titleOf, (file) => hadWork(file));
 }
 
 async function liveSessionIds() {
@@ -398,11 +479,21 @@ async function handleApi(req, url) {
     return restartAll(await restartSessions(), options);
   }
 
-  const topicRoute = /^\/api\/topics\/([\w-]+)(\/delete)?$/.exec(url.pathname);
+  const topicRoute = /^\/api\/topics\/([\w-]+)(?:\/(delete|snooze|wake))?$/.exec(url.pathname);
   if (topicRoute) {
-    const [, topicId, isDelete] = topicRoute;
-    if (isDelete) store.deleteTopic(topicId);
-    else if (!store.updateTopic(topicId, validateTopicPatch(body))) return { status: 404, body: { error: 'Not found' } };
+    const [, topicId, topicAction] = topicRoute;
+    if (topicAction === 'delete') store.deleteTopic(topicId);
+    else if (topicAction) {
+      // Snoozes or wakes every session of the topic at once.
+      if (!store.state.topics.some((topic) => topic.id === topicId)) return { status: 404, body: { error: 'Not found' } };
+      const now = Date.now();
+      const snooze = topicAction === 'snooze' ? validatePatch({ ...('snoozeUntil' in body ? { snoozeUntil: body.snoozeUntil } : {}), ...('snoozeRules' in body ? { snoozeRules: body.snoozeRules } : {}) }) : null;
+      if (snooze && !Object.keys(snooze).length) return { status: 400, body: { error: 'Bad snooze' } };
+      if (snooze?.snoozeRules) snooze.awakeUntil = null;
+      for (const [id, saved] of Object.entries(store.state.sessions).filter(([, saved]) => saved.topic === topicId)) {
+        store.update(id, snooze ?? { snoozeUntil: null, awakeUntil: ruleSnoozeEnd(saved.snoozeRules, new Date(now)) });
+      }
+    } else if (!store.updateTopic(topicId, validateTopicPatch(body))) return { status: 404, body: { error: 'Not found' } };
     await store.save();
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
@@ -410,7 +501,20 @@ async function handleApi(req, url) {
   const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake))?$/.exec(url.pathname);
   if (!route) return { status: 404, body: { error: 'Not found' } };
   const [, id, action] = route;
+  const now = Date.now();
+  const wake = () => ({ snoozeUntil: null, awakeUntil: ruleSnoozeEnd(store.get(id).snoozeRules, new Date(now)) });
   if (action === 'open') {
+    // Opening a snoozed tile wakes it: it is back in use.
+    if (isSnoozed(store.get(id), now)) {
+      store.update(id, wake());
+      await store.save();
+    }
+    if (store.get(id).parked && !(await liveSessionIds()).has(id)) {
+      const bounds = await resumeParked(id);
+      cached = null;
+      if (!bounds) return { status: 404, body: { error: 'This session cannot be resumed.' } };
+      return markOpened(id, bounds);
+    }
     const bounds = await focusKnownTab(id);
     const result = await (bounds ? markOpened(id, bounds) : openSession(id));
     // The next poll then reads the tab that just came forward, so its border shows at once.
@@ -418,11 +522,10 @@ async function handleApi(req, url) {
     cached = null;
     return result;
   }
-  const now = Date.now();
   const actions = {
     seen: () => ({ lastSeenAt: now }),
     // Ends a one-time snooze, and skips the repeating snooze that holds now.
-    wake: () => ({ snoozeUntil: null, awakeUntil: ruleSnoozeEnd(store.get(id).snoozeRules, new Date(now)) }),
+    wake,
   };
   const patch = actions[action]?.() ?? validatePatch(body);
   if ('notes' in patch) patch.notesAt = now;
