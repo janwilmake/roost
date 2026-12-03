@@ -1073,11 +1073,27 @@ final class FaceView: TileView {
 
     required init?(coder: NSCoder) { nil }
 
+    /// Under the cursor, a snoozed tile shows its own colors again.
+    private var hovered = false {
+        didSet { if hovered != oldValue && face.status == "snoozed" { needsDisplay = true } }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        // A tile built or moved under a resting cursor gets no mouseEntered.
+        if let window { hovered = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
     override func draw(_ dirtyRect: NSRect) {
         let inner = bounds.insetBy(dx: 1, dy: 1)
         NSGraphicsContext.saveGraphicsState()
         // A snoozed tile is greyed out: faint and without color. Roost has closed its window to free memory.
-        let snoozed = face.status == "snoozed"
+        let snoozed = face.status == "snoozed" && !hovered
         if snoozed {
             NSGraphicsContext.current?.cgContext.setAlpha(0.45)
             NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
