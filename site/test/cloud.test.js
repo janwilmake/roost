@@ -179,3 +179,73 @@ test('a member sets a picture that the circle sees; a session picture belongs to
   assert.equal((await call('PUT', `circles/${circle.id}/items/photo/${SESSION}`, { token: jan.token, body: { data: 'sealed-photo' } })).status, 200);
   assert.equal((await call('PUT', `circles/${circle.id}/items/photo/${SESSION}`, { token: marco.token, body: { data: 'x' } })).status, 403);
 });
+
+// Billing: the Stripe API is a stub that records its calls.
+function stubStripe(answer) {
+  const calls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method, body: new URLSearchParams(init?.body ?? '') });
+    return new Response(JSON.stringify(answer(String(url), init)), { status: 200 });
+  };
+  return { calls, restore: () => (globalThis.fetch = real) };
+}
+
+async function signed(payload, secret, time = Math.floor(Date.now() / 1000)) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${time}.${payload}`))).toString('hex');
+  return `t=${time},v1=${mac}`;
+}
+
+test('a circle is free for 14 days; after that, with billing on, it shares nothing until it pays', async () => {
+  const t = await circleWithMember();
+  Object.assign(t.env, { BILLING: 'on', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' });
+  const me = (await t.call('GET', 'me', { token: t.jan.token })).body.circles[0];
+  assert.equal(me.billing.status, 'trial');
+  assert.ok(me.billing.trialEndsAt > Date.now() + 13 * 24 * 3600_000);
+  assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 200);
+
+  t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
+  assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 402);
+  const locked = (await t.call('GET', 'sync', { token: t.marco.token })).body.circles[0];
+  assert.equal(locked.billing.status, 'locked');
+  assert.deepEqual(locked.items, []);
+  assert.equal(locked.members.length, 2, 'the members still see each other');
+
+  // Only an admin opens the checkout; it bills one seat per member.
+  assert.equal((await t.call('POST', `circles/${t.circle.id}/billing/checkout`, { token: t.marco.token, body: { interval: 'month' } })).status, 403);
+  const stripe = stubStripe(() => ({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' }));
+  const opened = await t.call('POST', `circles/${t.circle.id}/billing/checkout`, { token: t.jan.token, body: { interval: 'year' } });
+  stripe.restore();
+  assert.equal(opened.body.url, 'https://checkout.stripe.com/c/pay/cs_test_1');
+  assert.equal(stripe.calls[0].body.get('line_items[0][quantity]'), '2');
+  assert.equal(stripe.calls[0].body.get('line_items[0][price_data][unit_amount]'), '19200');
+  assert.equal(stripe.calls[0].body.get('line_items[0][price_data][recurring][interval]'), 'year');
+  assert.equal(stripe.calls[0].body.get('subscription_data[metadata][circle_id]'), t.circle.id);
+
+  // Stripe tells the cloud the subscription is active, with a valid signature only.
+  const event = JSON.stringify({ type: 'customer.subscription.created', data: { object: { id: 'sub_1', customer: 'cus_1', status: 'active', metadata: { circle_id: t.circle.id }, items: { data: [{ price: { recurring: { interval: 'year' } } }] } } } });
+  assert.equal((await t.call('POST', 'stripe', { raw: event })).status, 400);
+  const webhook = await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, 'whsec_x') } }), t.env);
+  assert.equal(webhook.status, 200);
+  const paid = (await t.call('GET', 'sync', { token: t.marco.token })).body.circles[0];
+  assert.deepEqual([paid.billing.status, paid.billing.interval, paid.items.length], ['active', 'year', 1]);
+});
+
+test('the subscription follows the number of members', async () => {
+  const t = await circleWithMember();
+  Object.assign(t.env, { BILLING: 'on', STRIPE_SECRET_KEY: 'sk_test_x' });
+  t.env.DB.prepare("UPDATE circles SET plan_status = 'active', stripe_customer = 'cus_1', stripe_subscription = 'sub_1'").sqlite();
+  const stripe = stubStripe((url) => (url.endsWith('/subscriptions/sub_1') ? { id: 'sub_1', status: 'active', items: { data: [{ id: 'si_1', quantity: 2 }] } } : {}));
+  assert.equal((await t.call('DELETE', `circles/${t.circle.id}/members/${t.marco.user.id}`, { token: t.jan.token })).status, 200);
+  stripe.restore();
+  const update = stripe.calls.find((call) => call.method === 'POST');
+  assert.equal(update.body.get('items[0][id]'), 'si_1');
+  assert.equal(update.body.get('items[0][quantity]'), '1');
+});
+
+test('with billing off, an old circle stays open', async () => {
+  const t = await circleWithMember();
+  t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
+  assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 200);
+});

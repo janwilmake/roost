@@ -1,6 +1,7 @@
 // The Roost cloud API under /api/cloud: accounts, circles, invites, and what each circle shares.
 // Every shared value arrives encrypted with the circle's key, so the server stores and relays it without reading it.
-// Bindings: DB (D1) for the rows, SNAPSHOTS (KV) for the take-over snapshots.
+// Bindings: DB (D1) for the rows, SNAPSHOTS (KV) for the take-over snapshots. Billing: ./billing.js.
+import { billingOf, checkout, isLocked, portal, syncSeats, TRIAL_MS, webhook } from './billing.js';
 
 const ONLINE_MS = 45_000;
 const FORCE_AFTER_MS = 120_000;
@@ -58,7 +59,7 @@ export async function handleCloud(request, env, url) {
   try {
     return await route(request, env, url);
   } catch (error) {
-    if (error instanceof HttpError) return json({ error: error.message }, error.status);
+    if (error instanceof HttpError || Number.isInteger(error.status)) return json({ error: error.message }, error.status);
     console.error(error);
     return json({ error: 'The request failed.' }, 500);
   }
@@ -81,6 +82,8 @@ async function route(request, env, url) {
   }
 
   // Whoever holds the link may join, so they may see what they join first.
+  if (method === 'POST' && parts.join('/') === 'stripe') return json(await webhook(request, env, db));
+
   if (method === 'POST' && parts.join('/') === 'invite') {
     const invite = await activeInvite(db, (await body(request)).invite);
     const circle = await db.prepare('SELECT name FROM circles WHERE id = ?').bind(invite.circle_id).first();
@@ -110,7 +113,7 @@ async function route(request, env, url) {
         await db.prepare('UPDATE users SET photo = ? WHERE id = ?').bind(me.photo, me.id).run();
       }
     }
-    return json({ user: publicUser(me), circles: await circlesOf(db, me.id) });
+    return json({ user: publicUser(me), circles: await circlesOf(db, me.id, env) });
   }
 
   if (first === 'join' && method === 'POST') {
@@ -118,12 +121,13 @@ async function route(request, env, url) {
     const existing = await membership(db, invite.circle_id, me.id);
     if (!existing) {
       await db.prepare('INSERT INTO members (circle_id, user_id, role, permission, joined_at) VALUES (?, ?, ?, ?, ?)').bind(invite.circle_id, me.id, 'member', invite.permission, Date.now()).run();
+      await syncSeats(env, db, invite.circle_id);
     }
-    const circle = (await circlesOf(db, me.id)).find((candidate) => candidate.id === invite.circle_id);
+    const circle = (await circlesOf(db, me.id, env)).find((candidate) => candidate.id === invite.circle_id);
     return json({ circle, by: invite.created_by });
   }
 
-  if (first === 'sync' && method === 'GET') return json(await sync(db, me, url));
+  if (first === 'sync' && method === 'GET') return json(await sync(db, me, url, env));
 
   if (first === 'suggestions' && circleId && sub === 'done' && method === 'POST') {
     await db.prepare('DELETE FROM suggestions WHERE id = ? AND to_user = ?').bind(circleId, me.id).run();
@@ -138,15 +142,24 @@ async function route(request, env, url) {
     const id = crypto.randomUUID();
     const now = Date.now();
     await db.batch([
-      db.prepare('INSERT INTO circles (id, name, created_by, created_at) VALUES (?, ?, ?, ?)').bind(id, cleanName(input.name), me.id, now),
+      db.prepare('INSERT INTO circles (id, name, created_by, created_at, trial_ends_at) VALUES (?, ?, ?, ?, ?)').bind(id, cleanName(input.name), me.id, now, now + TRIAL_MS),
       db.prepare('INSERT INTO members (circle_id, user_id, role, permission, joined_at) VALUES (?, ?, ?, ?, ?)').bind(id, me.id, 'admin', 'takeover', now),
     ]);
-    return json({ circle: (await circlesOf(db, me.id)).find((circle) => circle.id === id) });
+    return json({ circle: (await circlesOf(db, me.id, env)).find((circle) => circle.id === id) });
   }
 
   const member = await membership(db, circleId, me.id);
   if (!member) fail(404, 'Not found');
   const isAdmin = member.role === 'admin';
+  const circle = await db.prepare('SELECT * FROM circles WHERE id = ?').bind(circleId).first();
+
+  if (sub === 'billing' && method === 'POST' && (subId === 'checkout' || subId === 'portal')) {
+    if (!isAdmin) fail(403, 'Only an admin of the circle manages its plan.');
+    const origin = new URL(request.url).origin;
+    return json({ url: subId === 'checkout' ? await checkout(env, db, circle, origin, (await body(request)).interval) : await portal(env, circle, origin) });
+  }
+  // A locked circle keeps its members, so they can leave or subscribe, and shares nothing else.
+  if (isLocked(env, circle) && sub !== 'members') fail(402, 'The free trial of this circle has ended. An admin can subscribe on roostmac.com/app.');
 
   if (sub === 'invites' && method === 'POST') {
     if (!isAdmin) fail(403, 'Only an admin of the circle can invite.');
@@ -174,6 +187,7 @@ async function route(request, env, url) {
         db.prepare('DELETE FROM members WHERE circle_id = ? AND user_id = ?').bind(circleId, subId),
       ]);
       await Promise.all(copies.map((copy) => env.SNAPSHOTS.delete(`snap:${circleId}:${copy.session_id}`)));
+      await syncSeats(env, db, circleId);
       return json({ ok: true });
     }
     if (method === 'PATCH') {
@@ -287,9 +301,12 @@ function sessionItem(db, circleId, sessionId) {
   return db.prepare("SELECT owner_id, data FROM items WHERE circle_id = ? AND kind = 'session' AND id = ? AND data IS NOT NULL").bind(circleId, sessionId).first();
 }
 
-async function circlesOf(db, userId) {
-  const { results } = await db.prepare('SELECT c.id, c.name, m.role, m.permission FROM members m JOIN circles c ON c.id = m.circle_id WHERE m.user_id = ? ORDER BY m.joined_at').bind(userId).all();
-  return results;
+async function circlesOf(db, userId, env) {
+  const { results } = await db
+    .prepare('SELECT c.id, c.name, c.trial_ends_at, c.plan_status, c.plan_interval, m.role, m.permission FROM members m JOIN circles c ON c.id = m.circle_id WHERE m.user_id = ? ORDER BY m.joined_at')
+    .bind(userId)
+    .all();
+  return results.map((row) => ({ id: row.id, name: row.name, role: row.role, permission: row.permission, billing: billingOf(env, row) }));
 }
 
 async function activeInvite(db, token) {
@@ -312,7 +329,7 @@ const BUMP_SEQ = "UPDATE counters SET value = value + 1 WHERE name = 'seq'";
 const SEQ = "(SELECT value FROM counters WHERE name = 'seq')";
 
 /** Everything that changed for the user since the cursors: items per circle, and every handoff, snapshot and suggestion. */
-async function sync(db, me, url) {
+async function sync(db, me, url, env) {
   let since = {};
   try {
     since = JSON.parse(url.searchParams.get('since') ?? '{}') ?? {};
@@ -320,8 +337,12 @@ async function sync(db, me, url) {
     fail(400, 'Bad since.');
   }
   const circles = [];
-  for (const circle of await circlesOf(db, me.id)) {
+  for (const circle of await circlesOf(db, me.id, env)) {
     const after = Number(since[circle.id] ?? 0) || 0;
+    if (circle.billing.status === 'locked') {
+      circles.push({ ...circle, members: await membersOf(db, circle.id), items: [], cursor: after, handoffs: [], snapshots: [] });
+      continue;
+    }
     const [{ results: items }, members, { results: handoffs }, { results: snapshots }] = await Promise.all([
       db.prepare('SELECT kind, id, owner_id AS owner, data, seq FROM items WHERE circle_id = ? AND seq > ? ORDER BY seq').bind(circle.id, after).all(),
       membersOf(db, circle.id),

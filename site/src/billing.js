@@ -1,0 +1,142 @@
+// Roost Team billing: one Stripe subscription per circle, one seat per member, servers included.
+// A circle is free for 14 days. After that, with BILLING=on, a circle without a paid subscription is locked: its members
+// still see who is in it and can subscribe, but nothing is shared until an admin pays.
+// Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Vars: BILLING, CURRENCY, TEAM_MONTH_CENTS, TEAM_YEAR_CENTS, STRIPE_TAX.
+
+export const TRIAL_MS = 14 * 24 * 3600_000;
+const STRIPE = 'https://api.stripe.com/v1';
+const PAID = new Set(['active', 'trialing', 'past_due']);
+const SIGNATURE_TOLERANCE_S = 300;
+
+/** What the members see about a circle's plan. */
+export function billingOf(env, circle) {
+  const enabled = env.BILLING === 'on';
+  const paid = PAID.has(circle.plan_status);
+  const trial = Date.now() < circle.trial_ends_at;
+  return {
+    enabled,
+    status: paid ? 'active' : trial || !enabled ? 'trial' : 'locked',
+    trialEndsAt: circle.trial_ends_at,
+    interval: circle.plan_interval ?? null,
+  };
+}
+
+export const isLocked = (env, circle) => billingOf(env, circle).status === 'locked';
+
+export async function stripe(env, method, path, params) {
+  if (!env.STRIPE_SECRET_KEY) throw Object.assign(new Error('Payments are not set up yet.'), { status: 503 });
+  const response = await fetch(`${STRIPE}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'content-type': 'application/x-www-form-urlencoded', 'stripe-version': '2024-06-20' },
+    body: params ? form(params).toString() : undefined,
+  });
+  const body = await response.json();
+  if (!response.ok) throw new Error(`Stripe: ${body.error?.message ?? response.status}`);
+  return body;
+}
+
+/** Stripe's form encoding: nested objects and arrays become key[sub][0]=value. */
+export function form(params, prefix = '', out = new URLSearchParams()) {
+  for (const [key, value] of Object.entries(params)) {
+    const name = prefix ? `${prefix}[${key}]` : key;
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'object') form(value, name, out);
+    else out.append(name, String(value));
+  }
+  return out;
+}
+
+const seatsOf = async (db, circleId) => (await db.prepare('SELECT COUNT(*) AS n FROM members WHERE circle_id = ?').bind(circleId).first()).n;
+
+/** A Stripe Checkout page for the circle's subscription; the trial days that are left stay free. */
+export async function checkout(env, db, circle, origin, interval) {
+  if (interval !== 'month' && interval !== 'year') throw Object.assign(new Error('Pick month or year.'), { status: 400 });
+  const tax = env.STRIPE_TAX === 'on';
+  const cents = Number(interval === 'year' ? env.TEAM_YEAR_CENTS || 19200 : env.TEAM_MONTH_CENTS || 2000);
+  // Stripe accepts a trial end only 48 hours or more ahead.
+  const trialEnd = Math.floor(circle.trial_ends_at / 1000);
+  const keepTrial = trialEnd > Date.now() / 1000 + 48 * 3600;
+  const session = await stripe(env, 'POST', '/checkout/sessions', {
+    mode: 'subscription',
+    client_reference_id: circle.id,
+    customer: circle.stripe_customer ?? undefined,
+    line_items: [{
+      quantity: await seatsOf(db, circle.id),
+      price_data: {
+        currency: env.CURRENCY || 'usd',
+        unit_amount: cents,
+        recurring: { interval },
+        ...(tax ? { tax_behavior: 'exclusive' } : {}),
+        product_data: { name: 'Roost Team', description: 'Per member of the circle, servers included.' },
+      },
+    }],
+    subscription_data: { description: `Roost Team: ${circle.name}`, metadata: { circle_id: circle.id }, ...(keepTrial ? { trial_end: trialEnd } : {}) },
+    metadata: { circle_id: circle.id },
+    allow_promotion_codes: true,
+    success_url: `${origin}/app?subscribed=1`,
+    cancel_url: `${origin}/app`,
+    ...(tax ? { automatic_tax: { enabled: true }, billing_address_collection: 'required', tax_id_collection: { enabled: true } } : {}),
+  });
+  return session.url;
+}
+
+/** Stripe's own page to change the card, see invoices, switch to yearly or cancel. */
+export async function portal(env, circle, origin) {
+  if (!circle.stripe_customer) throw Object.assign(new Error('This circle has no subscription yet.'), { status: 404 });
+  const session = await stripe(env, 'POST', '/billing_portal/sessions', { customer: circle.stripe_customer, return_url: `${origin}/app` });
+  return session.url;
+}
+
+/** After someone joins or leaves: the subscription counts the members. */
+export async function syncSeats(env, db, circleId) {
+  const circle = await db.prepare('SELECT stripe_subscription FROM circles WHERE id = ?').bind(circleId).first();
+  if (!circle?.stripe_subscription || !env.STRIPE_SECRET_KEY) return;
+  try {
+    const subscription = await stripe(env, 'GET', `/subscriptions/${circle.stripe_subscription}`);
+    const item = subscription.items.data[0];
+    const seats = await seatsOf(db, circleId);
+    if (!item || item.quantity === seats || subscription.status === 'canceled') return;
+    await stripe(env, 'POST', `/subscriptions/${subscription.id}`, { items: [{ id: item.id, quantity: seats }], proration_behavior: 'create_prorations' });
+  } catch (error) {
+    console.error(`seats ${circleId}: ${error.message}`);
+  }
+}
+
+/** Stripe's events about subscriptions, checked against the signing secret. */
+export async function webhook(request, env, db) {
+  const payload = await request.text();
+  if (!env.STRIPE_WEBHOOK_SECRET || !(await verifySignature(payload, request.headers.get('stripe-signature') ?? '', env.STRIPE_WEBHOOK_SECRET))) {
+    throw Object.assign(new Error('Bad signature.'), { status: 400 });
+  }
+  const event = JSON.parse(payload);
+  const object = event.data?.object ?? {};
+  if (event.type === 'checkout.session.completed' && object.mode === 'subscription' && object.metadata?.circle_id) {
+    await db.prepare('UPDATE circles SET stripe_customer = ?, stripe_subscription = ? WHERE id = ?').bind(object.customer, object.subscription, object.metadata.circle_id).run();
+  }
+  if (event.type?.startsWith('customer.subscription.') && object.metadata?.circle_id) {
+    const status = event.type === 'customer.subscription.deleted' ? 'canceled' : object.status;
+    const interval = object.items?.data?.[0]?.price?.recurring?.interval ?? null;
+    await db
+      .prepare('UPDATE circles SET plan_status = ?, plan_interval = ?, stripe_customer = ?, stripe_subscription = ? WHERE id = ?')
+      .bind(status, interval, object.customer, object.id, object.metadata.circle_id)
+      .run();
+  }
+  return { received: true };
+}
+
+export async function verifySignature(payload, header, secret, now = Date.now()) {
+  const fields = header.split(',').map((part) => part.split('='));
+  const time = Number(fields.find(([key]) => key === 't')?.[1]);
+  const signatures = fields.filter(([key]) => key === 'v1').map(([, value]) => value);
+  if (!time || !signatures.length || Math.abs(now / 1000 - time) > SIGNATURE_TOLERANCE_S) return false;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${time}.${payload}`)));
+  const expected = [...mac].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return signatures.some((signature) => signature.length === expected.length && timingSafe(signature, expected));
+}
+
+function timingSafe(a, b) {
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
