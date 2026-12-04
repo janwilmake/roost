@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { closedSessions, isSnoozed, parkCandidates, RESUME_RETRY_MS, resumeCandidates } from '../src/park.js';
+import { closedSessions, isSnoozed, parkCandidates, RESUME_RETRY_MS, resumeCandidates, sameOpenSessions } from '../src/park.js';
 
 const NOW = Date.UTC(2026, 11, 3, 12);
 const tab = { windowId: 1, index: 1, tty: 'ttys001' };
@@ -34,4 +34,17 @@ test('closed: a session that left a tab keeps its tile, unless Roost parked or q
   const before = new Map([['gone', { cwd: '/x' }], ['still', { cwd: '/x' }], ['parked', { cwd: '/x' }], ['quit', { cwd: '/x' }]]);
   const saved = { gone: {}, still: {}, parked: { parked: { cwd: '/x' } }, quit: {} };
   assert.deepEqual(closedSessions(before, new Set(['still']), (id) => saved[id], new Set(['quit'])), [{ id: 'gone', cwd: '/x' }]);
+});
+
+test('open sessions: a new status time is the same list, a new session or new work is not', () => {
+  const before = new Map([['a', { cwd: '/x', args: null, rearm: false, since: 1 }]]);
+  assert.equal(sameOpenSessions(before, new Map([['a', { cwd: '/x', args: null, rearm: false, since: 2 }]])), true);
+  assert.equal(sameOpenSessions(before, new Map([['a', { cwd: '/x', args: null, rearm: true, since: 1 }]])), false);
+  assert.equal(sameOpenSessions(before, new Map([...before, ['b', { cwd: '/x', args: null, rearm: false, since: 1 }]])), false);
+});
+
+test('open sessions: a session saved as open that is gone when Roost starts again keeps its tile', () => {
+  const saved = JSON.parse(JSON.stringify({ open: Object.fromEntries([['gone', { cwd: '/x' }], ['back', { cwd: '/y' }]]) }));
+  const before = new Map(Object.entries(saved.open));
+  assert.deepEqual(closedSessions(before, new Set(['back']), () => ({}), new Set()), [{ id: 'gone', cwd: '/x' }]);
 });

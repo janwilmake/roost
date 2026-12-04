@@ -1621,6 +1621,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// The server is a process of its own. Left running after a quit, it keeps the old state in memory, writes it over
+    /// any change made while Roost is closed, and serves the old code to a rebuilt app. It saves before it stops.
+    func applicationWillTerminate(_ notification: Notification) {
+        var request = URLRequest(url: serverURL.appendingPathComponent("api/stop"), timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = Data("{}".utf8)
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { _, _, _ in done.signal() }.resume()
+        _ = done.wait(timeout: .now() + 2)
+    }
+
     @objc private func screensChanged() { layoutStrips() }
 
     /// Without these menu items, Cmd+C, Cmd+V and Cmd+Q do nothing in a text field.

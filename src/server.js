@@ -26,7 +26,7 @@ import {
   lightColor,
   restartArgs,
 } from './sessions.js';
-import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, UNTIL_REOPENED } from './park.js';
+import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { restartAll, restartPlan, restartScene, shellChildren, stopSession } from './restart.js';
 import { attachBackground, closeTab, focusTab, listProcesses, listTabs, openViewer, paintTab, startClaude } from './terminal.js';
@@ -111,8 +111,9 @@ function hadWork(file, processes) {
 // Sessions that Roost stops now, so a poll does not start a second stop, and when a stop last failed.
 const parking = new Set();
 const parkFailedAt = new Map();
-// What the last poll knew of each session in a Terminal tab, to keep its tile when it ends.
-let lastInTabs = new Map();
+// What the last poll knew of each session in a Terminal tab, to keep its tile when it ends. It is saved: a restart of the
+// computer ends the sessions and Roost at once, so the sessions it finds gone when it starts again keep their tiles too.
+let lastInTabs = new Map(Object.entries(store.state.open ?? {}));
 // Sessions the user quits from Roost: they end without a tile.
 const quitting = new Set();
 const PARK_RETRY_MS = 10 * 60_000;
@@ -216,11 +217,16 @@ async function snapshot() {
     store.update(id, { parked: { ...parked, at: now, closed: !wasSnoozed }, ...(wasSnoozed ? {} : { snoozeUntil: UNTIL_REOPENED }) });
     changed = true;
   }
-  lastInTabs = new Map(
+  const inTabs = new Map(
     live
       .filter(({ tab, screenName, jobId }) => tab && !screenName && !jobId)
       .map(({ file }) => [file.sessionId, { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? now }]),
   );
+  if (!sameOpenSessions(lastInTabs, inTabs)) {
+    store.state.open = Object.fromEntries(inTabs);
+    changed = true;
+  }
+  lastInTabs = inTabs;
   for (const candidate of parkCandidates(live, store.get, now)) {
     const id = candidate.file.sessionId;
     if (!parking.has(id) && !(now - (parkFailedAt.get(id) ?? 0) < PARK_RETRY_MS)) park(candidate, processes).catch((error) => console.error(`park: ${error.message}`));
@@ -325,9 +331,8 @@ async function snapshot() {
   return { sessions, topics: store.state.topics, terminalFailed };
 }
 
-for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
-  process.on(signal, () => store.save().finally(() => process.exit(0)));
-}
+const stopServer = () => store.save().finally(() => process.exit(0));
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, stopServer);
 
 // The app polls every second; one `ps` and one `osascript` serve every screen.
 let cached = null;
@@ -536,6 +541,11 @@ async function handleApi(req, url) {
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
 
+  // The app stops its server when it quits.
+  if (url.pathname === '/api/stop') {
+    setImmediate(stopServer);
+    return { status: 200, body: { ok: true } };
+  }
   if (url.pathname === '/api/topics') return createTopic(body);
   if (url.pathname === '/api/start') return startSession(body.cwd);
   if (url.pathname === '/api/resume') return resumeSession(body.id);
