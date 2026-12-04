@@ -26,6 +26,7 @@ const keys = Object.fromEntries(Object.entries(state.circles).map(([id, circle])
 const $ = (id) => document.getElementById(id);
 const closed = new Set(JSON.parse(localStorage.getItem('roost.closedTopics') ?? '[]'));
 let last = null;
+let drawn = '';
 let show = 'all';
 
 function ago(at) {
@@ -134,8 +135,13 @@ async function render() {
     return;
   }
   try {
-    last = await syncAll(state.token, keys);
+    const next = await syncAll(state.token, keys);
     $('error').textContent = '';
+    // Redraw only on a change, so pictures do not flicker and a hover stays put.
+    const seen = JSON.stringify(next);
+    if (seen === drawn) return;
+    drawn = seen;
+    last = next;
     draw();
   } catch (failure) {
     $('error').textContent = failure.message;
