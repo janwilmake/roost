@@ -166,7 +166,13 @@ function add(entry) {
     div.innerHTML = `<span>${escapeHtml(event)}</span>`;
   } else if (entry.who === 'user') {
     div.className = 'turn user';
-    div.innerHTML = `<div class="bubble">${escapeHtml(entry.text)}</div>${entry.at ? `<time>${time(entry.at)}</time>` : ''}`;
+    // A long prompt, such as an agent's brief, folds so the conversation stays readable.
+    const long = entry.text.length > 700;
+    div.innerHTML = `<div class="bubble prose${long ? ' folded' : ''}">${markdown(entry.text)}</div>${long ? '<button class="more">Show all</button>' : ''}${entry.at ? `<time>${time(entry.at)}</time>` : ''}`;
+    div.querySelector('.more')?.addEventListener('click', (click) => {
+      const folded = div.querySelector('.bubble').classList.toggle('folded');
+      click.currentTarget.textContent = folded ? 'Show all' : 'Show less';
+    });
   } else {
     div.className = 'turn claude';
     div.innerHTML = `<div class="prose">${markdown(entry.text)}</div>`;

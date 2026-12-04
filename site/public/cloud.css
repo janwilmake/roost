@@ -182,3 +182,7 @@ body.join-page > main.join { max-width: 640px; width: auto; margin: 0 auto; padd
 .join-page.dead .join-web, .join-page.dead .join-ways { display: none; }
 .join-page.dead .invite-card h1 { font-size: 32px; }
 @media (max-width: 560px) { .join-ways { grid-template-columns: 1fr; } .invite-card { padding: 32px 20px 24px; } }
+.watch-log .turn.user .bubble.prose { white-space: normal; font-size: 15px; }
+.watch-log .turn.user .bubble.prose code { background: color-mix(in srgb, var(--bg) 45%, transparent); }
+.watch-log .turn.user .bubble.folded { max-height: 240px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 65%, transparent); mask-image: linear-gradient(#000 65%, transparent); }
+.watch-log .turn.user .more { align-self: flex-end; margin: 2px 4px 0; padding: 2px 4px; border: 0; background: none; color: var(--link); font: 600 13px var(--sans); cursor: pointer; }
