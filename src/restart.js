@@ -1,7 +1,7 @@
 import { appendFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseProcesses, restartArgs, workingTabCount } from './sessions.js';
-import { closeIdleWindows, launchTerminal, listProcesses, listTabs, quitTerminal, startClaude, terminalRunning } from './terminal.js';
+import { closeIdleWindows, launchTerminal, listProcesses, listTabs, quitTerminal, startClaude, terminalRunning } from './platform.js';
 
 const POLL_MS = 2000;
 const WAIT_MAX_MS = 60 * 60_000;

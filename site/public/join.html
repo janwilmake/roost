@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join a circle · Roost</title>
+<link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cloud.css">
+<meta name="robots" content="noindex">
+</head>
+<body>
+<main class="cloud">
+  <a href="/" class="muted">← Roost</a>
+  <h1>You're invited to a Roost circle</h1>
+  <p class="muted">The people in a circle see the Claude Code sessions they share with each other, and can take one over.</p>
+
+  <h3>On your Mac</h3>
+  <p>Right-click the rooster on your strip, choose <strong>Circles › Join Circle…</strong>, and paste this link.</p>
+  <div class="row"><button id="copy">Copy invite link</button><span id="copied" class="muted"></span></div>
+  <p class="muted">No Roost yet? <a href="/download">Download it</a>.</p>
+
+  <h3>On a server</h3>
+  <p class="muted">Install Roost on it, then: <code>roost-host join '&lt;this link&gt;' --name Cody</code></p>
+
+  <h3>In this browser</h3>
+  <p class="muted">Watch the shared sessions and suggest prompts, without a Mac.</p>
+  <div class="row"><input id="name" placeholder="Your name" maxlength="60"><button id="web">Join here</button></div>
+  <p id="error" class="error"></p>
+</main>
+<script type="module">
+import { api, load, save } from '/cloud-web.js';
+// The link holds the invite and the circle key after #; neither reaches the server with the page.
+const link = location.href;
+const match = /#([0-9a-f]+)\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
+if (!match) document.getElementById('error').textContent = 'This link has no invite in it.';
+history.replaceState(null, '', '/join');
+document.getElementById('copy').onclick = async () => {
+  await navigator.clipboard.writeText(link);
+  document.getElementById('copied').textContent = 'Copied. Paste it in Roost.';
+};
+const state = load();
+if (state.user) document.getElementById('name').value = state.user.name;
+document.getElementById('web').onclick = async () => {
+  const error = document.getElementById('error');
+  error.textContent = '';
+  try {
+    if (!match) throw new Error('This link has no invite in it.');
+    if (!state.token) {
+      const { user, token } = await api('POST', 'users', { body: { name: document.getElementById('name').value } });
+      Object.assign(state, { user, token });
+      save(state);
+    }
+    const { circle } = await api('POST', 'join', { body: { invite: match[1] } });
+    state.circles[circle.id] = { key: match[2], name: circle.name };
+    save(state);
+    location.href = '/app';
+  } catch (failure) {
+    error.textContent = failure.message;
+  }
+};
+</script>
+</body>
+</html>

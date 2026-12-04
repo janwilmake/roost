@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your circles · Roost</title>
+<link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cloud.css">
+<meta name="robots" content="noindex">
+</head>
+<body>
+<main class="cloud">
+  <a href="/" class="muted">← Roost</a>
+  <h1>Your circles</h1>
+  <p id="who" class="muted"></p>
+  <div id="circles"></div>
+  <p id="error" class="error"></p>
+</main>
+<script type="module">
+import { escapeHtml, initials, load, syncAll } from '/cloud-web.js';
+const state = load();
+const keys = Object.fromEntries(Object.entries(state.circles).map(([id, circle]) => [id, circle.key]));
+
+function tile(session) {
+  const status = session.status === 'working' ? 'working' : '';
+  const line = session.wip || (session.notes ?? '').split('\n').find((text) => text.trim() && !text.startsWith('#')) || session.folder || '';
+  return `<a class="tile" href="/watch?c=${encodeURIComponent(session.circle)}&s=${encodeURIComponent(session.id)}">
+    <div class="face">${escapeHtml(session.emoji || '💬')}<span class="owner" title="${escapeHtml(session.owner)}">${escapeHtml(initials(session.owner))}</span></div>
+    <div><div class="title"><span class="dot ${status}"></span>${escapeHtml(session.title)}</div><div class="sub">${escapeHtml(session.owner)} · ${escapeHtml(line.replace(/^\s*[-*•]\s*/, '').slice(0, 120))}</div></div></a>`;
+}
+
+async function render() {
+  if (!state.token) {
+    document.getElementById('who').innerHTML = 'Open an invite link to join a circle.';
+    return;
+  }
+  try {
+    const { user, circles } = await syncAll(state.token, keys);
+    document.getElementById('who').textContent = `Signed in as ${user.name}.`;
+    document.getElementById('circles').innerHTML = circles.map((circle) => {
+      const rank = new Map(circle.layout.map((id, index) => [id, index]));
+      const sessions = circle.sessions.map((session) => ({ ...session, circle: circle.id })).sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
+      const topics = new Map(circle.topics.map((topic) => [topic.id, topic]));
+      const groups = [];
+      for (const session of sessions) {
+        const key = topics.has(session.topic) ? session.topic : null;
+        let group = groups.find((candidate) => candidate.key === key && key !== null);
+        if (!group) groups.push((group = { key, sessions: [] }));
+        group.sessions.push(session);
+      }
+      return `<section class="circle"><h2>${escapeHtml(circle.name)}</h2>${
+        groups.map((group) => `${group.key ? `<div class="topic">${escapeHtml(topics.get(group.key).name)}</div>` : ''}${group.sessions.map(tile).join('')}`).join('') || '<p class="muted">Nothing shared yet.</p>'
+      }</section>`;
+    }).join('');
+  } catch (failure) {
+    document.getElementById('error').textContent = failure.message;
+  }
+}
+render();
+setInterval(render, 10_000);
+</script>
+</body>
+</html>

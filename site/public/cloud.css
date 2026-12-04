@@ -1,0 +1,29 @@
+/* The pages of Roost multiplayer: join, the strip in a browser, and watch. */
+.cloud { max-width: 760px; margin: 0 auto; padding: 32px 20px 80px; font-family: var(--sans); color: var(--text); text-align: left; }
+.cloud h1 { font-family: var(--serif); font-weight: 600; margin: 8px 0 4px; }
+.cloud .muted { color: var(--muted); }
+.cloud input, .cloud textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font: inherit; }
+.cloud textarea { min-height: 72px; resize: vertical; }
+.cloud button { padding: 10px 16px; border-radius: 10px; border: 0; background: var(--terracotta); color: var(--button-text); font: inherit; font-weight: 600; cursor: pointer; }
+.cloud button.quiet { background: var(--surface-2); color: var(--text); }
+.cloud .row { display: flex; gap: 8px; align-items: center; margin: 12px 0; }
+.cloud .error { color: var(--red); }
+.cloud .circle { margin-top: 28px; }
+.cloud .circle h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 10px; }
+.cloud .topic { margin: 14px 0 6px; font-weight: 600; color: var(--text-2); }
+.cloud .tile { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); margin: 6px 0; text-decoration: none; color: inherit; }
+.cloud .tile:hover { border-color: var(--line-strong); }
+.cloud .face { position: relative; width: 44px; height: 44px; flex: none; border-radius: 10px; display: grid; place-items: center; font-size: 22px; background: var(--tile); }
+.cloud .owner { position: absolute; right: -5px; bottom: -5px; width: 20px; height: 20px; border-radius: 50%; background: var(--folder); color: var(--cream); font-size: 9px; font-weight: 700; display: grid; place-items: center; border: 2px solid var(--surface); }
+.cloud .title { font-weight: 600; }
+.cloud .sub { color: var(--muted); font-size: 13px; }
+.cloud .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--muted); }
+.cloud .dot.working { background: var(--orange); }
+.cloud .dot.needs-me { background: var(--red); }
+.cloud .messages { margin: 20px 0; }
+.cloud .message { padding: 10px 14px; border-radius: 12px; margin: 8px 0; white-space: pre-wrap; word-wrap: break-word; line-height: 1.45; }
+.cloud .message.user { background: var(--surface-2); margin-left: 15%; }
+.cloud .message.claude { background: var(--surface); border: 1px solid var(--line); margin-right: 8%; }
+.cloud .message.tool { color: var(--muted); font-family: var(--mono); font-size: 12px; padding: 2px 14px; margin: 2px 0; }
+.cloud .notes { white-space: pre-wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; color: var(--text-2); }
+.cloud .suggest { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; }

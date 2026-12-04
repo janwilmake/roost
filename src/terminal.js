@@ -102,6 +102,17 @@ on run argv
 end run
 `;
 
+// Types a line into a session's tab and sends it, the way a person types a prompt.
+const SEND_TEXT = `
+on run argv
+  tell application "Terminal"
+    set t to tab ((item 2 of argv) as integer) of window id ((item 1 of argv) as integer)
+    if tty of t is not (item 3 of argv) then error "This tab now shows another session."
+    do script (item 4 of argv) in t
+  end tell
+end run
+`;
+
 const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 export async function listProcesses() {
@@ -172,4 +183,12 @@ export async function terminalRunning() {
 export async function openViewer(screenName) {
   const { stdout } = await run('/usr/bin/osascript', ['-e', OPEN_VIEWER, screenName], { timeout: 5000 });
   return parseBounds(stdout);
+}
+
+/** Types a line into a session, in its tab or its screen, and sends it. */
+export async function sendText({ tab, screenName }, text) {
+  const line = text.replace(/\s*\n\s*/g, ' ');
+  if (tab) return void (await run('/usr/bin/osascript', ['-e', SEND_TEXT, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`, line], { timeout: 5000 }));
+  if (screenName) return void (await run('/usr/bin/screen', ['-S', screenName, '-p', '0', '-X', 'stuff', `${line}\r`]));
+  throw new Error('This session is not in a Terminal tab or a screen.');
 }

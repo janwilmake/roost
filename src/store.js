@@ -67,6 +67,7 @@ export function validateTopicPatch(body) {
     if (typeof body.collapsed !== 'boolean') throw new Error('Bad collapsed');
     patch.collapsed = body.collapsed;
   }
+  if ('share' in body) patch.share = validShare(body.share);
   return patch;
 }
 
@@ -122,9 +123,16 @@ export function validatePatch(body) {
     if (body.deadline !== null && !Number.isFinite(body.deadline)) throw new Error('Bad deadline');
     patch.deadline = body.deadline;
   }
+  if ('share' in body) patch.share = validShare(body.share);
   if ('snoozeUntil' in body) {
     if (body.snoozeUntil !== null && !Number.isFinite(body.snoozeUntil)) throw new Error('Bad snoozeUntil');
     patch.snoozeUntil = body.snoozeUntil;
   }
   return patch;
+}
+
+/** The circles a session or topic is shared with: a list of circle ids, empty for private. */
+function validShare(share) {
+  if (!Array.isArray(share) || share.length > 20 || !share.every((id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id))) throw new Error('Bad share');
+  return [...new Set(share)];
 }

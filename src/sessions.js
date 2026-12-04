@@ -131,7 +131,7 @@ function findScreenName(pid, processes) {
   for (let current = processes.get(pid); current && !seen.has(current.pid); current = processes.get(current.ppid)) {
     seen.add(current.pid);
     // Anchored to the executable: a parent shell can mention `screen` in its own arguments.
-    const match = /^(?:\S*\/)?screen\s.*?\s-[a-z]*S\s+([\w.-]+)/i.exec(current.command);
+    const match = /^(?:\S*\/)?screen\s+(?:.*?\s)?-[a-z]*S\s+([\w.-]+)/i.exec(current.command);
     if (match) return match[1];
   }
   return null;

@@ -29,7 +29,9 @@ import {
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { restartAll, restartPlan, restartScene, shellChildren, stopSession } from './restart.js';
-import { attachBackground, closeTab, focusTab, listProcesses, listTabs, openViewer, paintTab, startClaude } from './terminal.js';
+import { attachBackground, closeTab, focusTab, isHeadless, listProcesses, listTabs, openViewer, paintTab, sendText, startClaude } from './platform.js';
+import { createCloud } from './cloud.js';
+import { execFile } from 'node:child_process';
 
 const PORT = Number(process.env.ROOST_PORT ?? 4777);
 const HOME = process.env.ROOST_HOME ?? join(homedir(), '.roost');
@@ -48,6 +50,7 @@ const FLASH_WAIT_MS = 25_000;
 const flashWaiters = new Set();
 
 const store = await openStore(HOME);
+const CLOUD_TICK_MS = 3000;
 
 let tabList = null;
 let tabListAt = 0;
@@ -290,6 +293,7 @@ async function snapshot() {
         title,
         autoTitle: tabTitle || file.name || '',
         folder: basename(file.cwd ?? ''),
+        cwd: file.cwd ?? null,
         status: deriveStatus({ ...facts, snoozeUntil: saved.snoozeUntil, snoozedByRule, wip: wipText != null, lastSeenAt: saved.lastSeenAt }),
         // What a snoozed tile shows under the cursor: its status as if it were awake.
         awakeStatus: deriveStatus({ ...facts, wip: wipText != null, lastSeenAt: saved.lastSeenAt }),
@@ -328,7 +332,9 @@ async function snapshot() {
 
   styledTabs = tabsToPaint;
   if (changed) await store.save();
-  return { sessions, topics: store.state.topics, terminalFailed };
+  // The circles add their sessions and topics, and what they ask of yours.
+  const shown = cloud.decorate({ sessions, topics: store.state.topics, order: store.state.order });
+  return { sessions: shown.sessions, topics: shown.topics, terminalFailed, cloud: cloud.status(), headless: isHeadless };
 }
 
 const stopServer = () => store.save().finally(() => process.exit(0));
@@ -412,6 +418,34 @@ async function topLocations() {
   }
   return found;
 }
+
+const cloud = await createCloud({
+  home: HOME,
+  store,
+  projectsDir: PROJECTS_DIR,
+  actions: {
+    liveSessions: () => loadLive(),
+    /** Stops a session for a take-over, the way a closed window does, and closes its tab. */
+    async stopForHandoff({ file, tab }) {
+      const { processes } = await loadLive();
+      if (!(await stopSession(file.pid, shellChildren(file.pid, processes)))) throw new Error('The session did not stop.');
+      if (tab) await closeTab(tab).catch(() => {});
+      cached = null;
+    },
+    startClaude: (cwd, id, prompt) => startClaude(cwd, id, undefined, prompt, 30_000).then((bounds) => flashWindow(bounds)),
+    async sendText(id, text) {
+      const session = await findLive(id);
+      if (!session) throw Object.assign(new Error('This session is not running. Open it first.'), { status: 409 });
+      await sendText(session, text);
+    },
+    async historyFolders() {
+      const folders = new Set((await readHistory()).locations);
+      for (const saved of Object.values(store.state.sessions)) if (saved.parked?.cwd) folders.add(saved.parked.cwd);
+      return [...folders];
+    },
+  },
+});
+setInterval(() => latestSnapshot().then(() => cloud.tick()).catch((error) => console.error(`cloud: ${error.message}`)), CLOUD_TICK_MS).unref?.();
 
 /** Reads only the end of a transcript: they grow to many megabytes, and Claude repeats its title often. */
 async function claudeTitle(cwd, id) {
@@ -522,6 +556,7 @@ async function handleApi(req, url) {
     if (appearance) paintTabs(appearance === 'dark');
     return { status: 200, body };
   }
+  if (req.method === 'GET' && url.pathname === '/api/cloud') return { status: 200, body: cloud.status() };
   if (req.method === 'GET' && url.pathname === '/api/flash') return { status: 200, body: { bounds: await nextFlash() } };
   if (req.method === 'GET' && url.pathname === '/api/locations') return { status: 200, body: { locations: await topLocations() } };
   if (req.method === 'GET' && url.pathname === '/api/recent') return { status: 200, body: { sessions: await recentSessions() } };
@@ -536,7 +571,10 @@ async function handleApi(req, url) {
     // A parked session has a tile too, so it moves like a live one.
     const { live } = await loadLive();
     const parked = Object.keys(store.state.sessions).filter((id) => store.get(id).parked);
-    store.setOrder(applyNewOrder(store.state.order, body.ids, [...live.map(({ file }) => file.sessionId), ...parked]));
+    // Moving a tile of the circles makes the order your own: it no longer follows the admin's layout.
+    const remote = cloud.remoteIds();
+    if (body.ids.some((id) => remote.includes(id))) await cloud.setSettings({ follow: false });
+    store.setOrder(applyNewOrder(store.state.order, body.ids, [...live.map(({ file }) => file.sessionId), ...parked, ...remote]));
     await store.save();
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
@@ -546,6 +584,8 @@ async function handleApi(req, url) {
     setImmediate(stopServer);
     return { status: 200, body: { ok: true } };
   }
+  const cloudResult = await cloudRoute(url.pathname, body);
+  if (cloudResult) return cloudResult;
   if (url.pathname === '/api/topics') return createTopic(body);
   if (url.pathname === '/api/start') return startSession(body.cwd);
   if (url.pathname === '/api/resume') return resumeSession(body.id);
@@ -568,17 +608,39 @@ async function handleApi(req, url) {
       for (const [id, saved] of Object.entries(store.state.sessions).filter(([, saved]) => saved.topic === topicId)) {
         store.update(id, snooze ?? { snoozeUntil: null, awakeUntil: ruleSnoozeEnd(saved.snoozeRules, new Date(now)) });
       }
-    } else if (!store.updateTopic(topicId, validateTopicPatch(body))) return { status: 404, body: { error: 'Not found' } };
+    } else {
+      const patch = validateTopicPatch(body);
+      if (!store.updateTopic(topicId, patch)) {
+        // A topic of the circles: you can only open or shut it on your own strip.
+        if (!('collapsed' in patch)) return { status: 404, body: { error: 'Not found' } };
+        store.state.remoteTopics = { ...store.state.remoteTopics, [topicId]: { collapsed: patch.collapsed } };
+      }
+    }
     await store.save();
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
 
-  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit))?$/.exec(url.pathname);
+  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide))?$/.exec(url.pathname);
   if (!route) return { status: 404, body: { error: 'Not found' } };
   const [, id, action] = route;
   const now = Date.now();
   const wake = () => ({ snoozeUntil: null, awakeUntil: ruleSnoozeEnd(store.get(id).snoozeRules, new Date(now)) });
   if (action === 'quit') return quitSession(id);
+  const remote = cloud.remoteIds().includes(id);
+  if (action === 'takeover') return { status: 202, body: await cloud.takeOver(id) };
+  if (action === 'takeover-cancel') return { status: 200, body: await cloud.cancelTakeOver(id).then(() => ({ ok: true })) };
+  if (action === 'handto') return { status: 200, body: await cloud.handTo(id, String(body.userId ?? '')) };
+  if (action === 'suggest') return { status: 200, body: await cloud.suggest(id, body.text) };
+  if (action === 'hide') {
+    store.state.hidden = [...new Set([...(store.state.hidden ?? []), id])];
+    await store.save();
+    return { status: 200, body: await freshSnapshotAfterWrite() };
+  }
+  if (action === 'watch' || (action === 'open' && remote)) {
+    const link = cloud.watchLink(id);
+    if (!isHeadless) execFile('/usr/bin/open', [link], () => {});
+    return { status: 200, body: { url: link } };
+  }
   if (action === 'open') {
     // Opening a snoozed tile wakes it: it is back in use.
     if (isSnoozed(store.get(id), now)) {
@@ -622,6 +684,30 @@ async function handleApi(req, url) {
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
+/** The routes of Roost multiplayer: the account, the circles, and their settings. Null for any other path. */
+async function cloudRoute(path, body) {
+  // A cloud setting changes what the strip shows: the next poll builds it anew.
+  const done = async (result) => {
+    cached = null;
+    return { status: 200, body: result ?? (await freshSnapshotAfterWrite()) };
+  };
+  if (path === '/api/cloud/signup') return done(await cloud.signUp(String(body.name ?? ''), { bot: body.bot === true }));
+  if (path === '/api/cloud/join') return done({ circle: await cloud.join(body.link) });
+  if (path === '/api/cloud/settings') return done(await cloud.setSettings(body));
+  if (path === '/api/cloud/folder-rule') {
+    if (typeof body.prefix !== 'string' || !isAbsolute(body.prefix) || !Array.isArray(body.circles)) return { status: 400, body: { error: 'Bad rule' } };
+    return done(await cloud.setFolderRule(body.prefix, body.circles.filter((id) => typeof id === 'string')));
+  }
+  if (path === '/api/cloud/circles') return done(await cloud.createCircle(String(body.name ?? '')));
+  const circle = /^\/api\/cloud\/circles\/([\w-]+)\/(invite|leave)$/.exec(path);
+  if (circle) return done(circle[2] === 'invite' ? { link: await cloud.invite(circle[1], body.permission === 'watch' ? 'watch' : 'takeover') } : await cloud.leave(circle[1]).then(() => cloud.status()));
+  const member = /^\/api\/cloud\/circles\/([\w-]+)\/members\/([\w-]+)$/.exec(path);
+  if (member) return done(await cloud.setMember(member[1], member[2], body));
+  const suggestion = /^\/api\/suggestions\/([\w-]+)\/(send|dismiss)$/.exec(path);
+  if (suggestion) return done(await cloud.answerSuggestion(suggestion[1], suggestion[2] === 'send'));
+  return null;
+}
+
 const server = createServer(async (req, res) => {
   const send = (status, body) => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -634,6 +720,8 @@ const server = createServer(async (req, res) => {
     return send(status, body);
   } catch (error) {
     console.error(error.message);
+    // The cloud and take-over errors say what to do, so the strip shows them as they are.
+    if (Number.isInteger(error.status)) return send(error.status >= 400 && error.status < 600 ? error.status : 500, { error: error.message });
     return send(error instanceof SyntaxError || /^Bad |^Expected|too large/.test(error.message) ? 400 : 500, { error: 'The request failed.' });
   }
 });

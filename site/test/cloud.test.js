@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import worker from '../src/worker.js';
+import { testDb, testKv } from './d1.js';
+
+function setup() {
+  const env = { DB: testDb(), SNAPSHOTS: testKv(), ASSETS: { fetch: async () => new Response('static') } };
+  const call = async (method, path, { token, body, raw } = {}) => {
+    const headers = {};
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const response = await worker.fetch(new Request(`https://roost.test/api/cloud/${path}`, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) }), env);
+    const type = response.headers.get('content-type') ?? '';
+    return { status: response.status, body: type.includes('json') ? await response.json() : new Uint8Array(await response.arrayBuffer()) };
+  };
+  const signUp = async (name, bot = false) => (await call('POST', 'users', { body: { name, bot } })).body;
+  return { env, call, signUp };
+}
+
+async function circleWithMember(permission = 'takeover') {
+  const t = setup();
+  const jan = await t.signUp('Jan');
+  const marco = await t.signUp('Marco');
+  const circle = (await t.call('POST', 'circles', { token: jan.token, body: { name: 'Hyre' } })).body.circle;
+  const { invite } = (await t.call('POST', `circles/${circle.id}/invites`, { token: jan.token, body: { permission } })).body;
+  const joined = await t.call('POST', 'join', { token: marco.token, body: { invite } });
+  assert.equal(joined.status, 200);
+  return { ...t, jan, marco, circle };
+}
+
+const SESSION = '3a5a690b-094c-4741-b433-50b658a53d82';
+
+test('an account needs its token, and a wrong token is refused', async () => {
+  const { call, signUp } = setup();
+  const jan = await signUp('Jan');
+  assert.equal((await call('GET', 'me', { token: jan.token })).body.user.name, 'Jan');
+  assert.equal((await call('GET', 'me', { token: `${jan.user.id}.00ff` })).status, 401);
+  assert.equal((await call('GET', 'me')).status, 401);
+  assert.equal((await call('POST', 'users', { body: { name: '' } })).status, 400);
+});
+
+test('an invite adds a member with its permission; only an admin invites', async () => {
+  const { call, jan, marco, circle } = await circleWithMember('watch');
+  const circles = (await call('GET', 'me', { token: marco.token })).body.circles;
+  assert.deepEqual(circles.map(({ name, role, permission }) => ({ name, role, permission })), [{ name: 'Hyre', role: 'member', permission: 'watch' }]);
+  assert.equal((await call('POST', `circles/${circle.id}/invites`, { token: marco.token, body: {} })).status, 403);
+  assert.equal((await call('POST', 'join', { token: jan.token, body: { invite: 'nope' } })).status, 404);
+});
+
+test('an item belongs to whoever shared it; sync returns what changed since the cursor', async () => {
+  const { call, jan, marco, circle } = await circleWithMember();
+  assert.equal((await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'sealed-1' } })).status, 200);
+  assert.equal((await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: marco.token, body: { data: 'x' } })).status, 403);
+  assert.equal((await call('PUT', `circles/${circle.id}/items/layout/layout`, { token: marco.token, body: { data: 'x' } })).status, 403);
+  let sync = (await call('GET', 'sync', { token: marco.token })).body;
+  const mine = sync.circles[0];
+  assert.deepEqual(mine.items.map(({ kind, id, data, owner }) => [kind, id, data, owner]), [['session', SESSION, 'sealed-1', jan.user.id]]);
+  assert.deepEqual(mine.members.map((member) => member.name), ['Jan', 'Marco']);
+  sync = (await call('GET', `sync?since=${encodeURIComponent(JSON.stringify({ [circle.id]: mine.cursor }))}`, { token: marco.token })).body;
+  assert.equal(sync.circles[0].items.length, 0);
+  await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: null } });
+  sync = (await call('GET', `sync?since=${encodeURIComponent(JSON.stringify({ [circle.id]: mine.cursor }))}`, { token: marco.token })).body;
+  assert.deepEqual(sync.circles[0].items.map(({ data }) => data), [null]);
+});
+
+test('take over: the owner online prepares, the taker claims, and the session becomes the taker\'s', async () => {
+  const { call, jan, marco, circle } = await circleWithMember();
+  await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'sealed' } });
+  assert.equal((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: jan.token, body: { action: 'request' } })).status, 409);
+  const asked = await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'request' } });
+  assert.deepEqual(asked.body, { state: 'requested', stale: false });
+  assert.equal((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'claim' } })).status, 409);
+  assert.equal((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'force' } })).status, 409);
+  const janSees = (await call('GET', 'sync', { token: jan.token })).body.circles[0].handoffs;
+  assert.deepEqual(janSees.map(({ session, state, to }) => [session, state, to]), [[SESSION, 'requested', marco.user.id]]);
+
+  const snapshot = new Uint8Array([1, 2, 3, 4]);
+  assert.equal((await call('PUT', `circles/${circle.id}/snapshots/${SESSION}`, { token: marco.token, raw: snapshot })).status, 403);
+  assert.equal((await call('PUT', `circles/${circle.id}/snapshots/${SESSION}`, { token: jan.token, raw: snapshot })).status, 200);
+  await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: jan.token, body: { action: 'ready' } });
+  assert.deepEqual([...(await call('GET', `circles/${circle.id}/snapshots/${SESSION}`, { token: marco.token })).body], [1, 2, 3, 4]);
+  assert.deepEqual((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'claim' } })).body, { state: 'claimed' });
+
+  const after = (await call('GET', 'sync', { token: jan.token })).body.circles[0];
+  assert.equal(after.items.find((item) => item.id === SESSION).owner, marco.user.id);
+  assert.equal(after.handoffs.length, 0);
+  assert.equal((await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'x' } })).status, 403);
+  assert.equal((await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: marco.token, body: { data: 'y' } })).status, 200);
+  // Jan's code does not stay on the server once Marco runs the session.
+  assert.equal(after.snapshots.length, 0);
+  assert.equal((await call('GET', `circles/${circle.id}/snapshots/${SESSION}`, { token: marco.token })).status, 404);
+});
+
+test('take over: an owner that is offline is not waited for', async () => {
+  const { env, call, jan, marco, circle } = await circleWithMember();
+  await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'sealed' } });
+  await env.DB.prepare('UPDATE users SET last_seen = 0 WHERE id = ?').bind(jan.user.id).run();
+  // With no saved copy there is nothing to take over.
+  assert.equal((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'request' } })).status, 409);
+  await env.DB.prepare('UPDATE users SET last_seen = ? WHERE id = ?').bind(Date.now(), jan.user.id).run();
+  await call('PUT', `circles/${circle.id}/snapshots/${SESSION}`, { token: jan.token, raw: new Uint8Array([7]) });
+  await env.DB.prepare('UPDATE users SET last_seen = 0 WHERE id = ?').bind(jan.user.id).run();
+  const asked = await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'request' } });
+  assert.deepEqual(asked.body, { state: 'ready', stale: true });
+});
+
+test('hand to: the owner offers a session to one member, who can claim it at once', async () => {
+  const { call, signUp, jan, marco, circle } = await circleWithMember();
+  await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'sealed' } });
+  assert.equal((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: jan.token, body: { action: 'offer', to: (await signUp('Stranger')).user.id } })).status, 400);
+  assert.deepEqual((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: jan.token, body: { action: 'offer', to: marco.user.id } })).body, { state: 'ready' });
+  const offered = (await call('GET', 'sync', { token: marco.token })).body.circles[0].handoffs[0];
+  assert.equal(offered.offered, true);
+  assert.equal((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'claim' } })).status, 200);
+});
+
+test('a watcher cannot take over or download a snapshot', async () => {
+  const { call, jan, marco, circle } = await circleWithMember('watch');
+  await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'sealed' } });
+  assert.equal((await call('POST', `circles/${circle.id}/handoffs/${SESSION}`, { token: marco.token, body: { action: 'request' } })).status, 403);
+  await call('PUT', `circles/${circle.id}/snapshots/${SESSION}`, { token: jan.token, raw: new Uint8Array([1]) });
+  assert.equal((await call('GET', `circles/${circle.id}/snapshots/${SESSION}`, { token: marco.token })).status, 403);
+});
+
+test('transcripts append and page; suggestions reach the owner and leave when done', async () => {
+  const { call, jan, marco, circle } = await circleWithMember('watch');
+  await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'sealed' } });
+  assert.deepEqual((await call('POST', `circles/${circle.id}/transcripts/${SESSION}`, { token: jan.token, body: { chunks: ['a', 'b'] } })).body, { last: 2 });
+  assert.equal((await call('POST', `circles/${circle.id}/transcripts/${SESSION}`, { token: marco.token, body: { chunks: ['x'] } })).status, 403);
+  const page = (await call('GET', `circles/${circle.id}/transcripts/${SESSION}?after=1`, { token: marco.token })).body.chunks;
+  assert.deepEqual(page, [{ n: 2, data: 'b', reset: 0 }]);
+  // A reset goes on counting, and marks its first chunk, so a Watch page at n=2 sees it and starts over.
+  assert.deepEqual((await call('POST', `circles/${circle.id}/transcripts/${SESSION}`, { token: jan.token, body: { chunks: ['c'], reset: true } })).body, { last: 3 });
+  assert.deepEqual((await call('GET', `circles/${circle.id}/transcripts/${SESSION}?after=0`, { token: marco.token })).body.chunks, [{ n: 3, data: 'c', reset: 1 }]);
+
+  await call('POST', `circles/${circle.id}/suggestions/${SESSION}`, { token: marco.token, body: { data: 'sealed-text' } });
+  const [suggestion] = (await call('GET', 'sync', { token: jan.token })).body.suggestions;
+  assert.equal(suggestion.from, marco.user.id);
+  assert.equal(suggestion.data, 'sealed-text');
+  await call('POST', `suggestions/${suggestion.id}/done`, { token: jan.token });
+  assert.equal((await call('GET', 'sync', { token: jan.token })).body.suggestions.length, 0);
+});
+
+test('a member leaves, and what they shared leaves the circle with them', async () => {
+  const { call, jan, marco, circle } = await circleWithMember();
+  await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: marco.token, body: { data: 'sealed' } });
+  await call('POST', `circles/${circle.id}/transcripts/${SESSION}`, { token: marco.token, body: { chunks: ['a'] } });
+  await call('PUT', `circles/${circle.id}/snapshots/${SESSION}`, { token: marco.token, raw: new Uint8Array([1]) });
+  const cursor = (await call('GET', 'sync', { token: jan.token })).body.circles[0].cursor;
+  assert.equal((await call('DELETE', `circles/${circle.id}/members/${marco.user.id}`, { token: marco.token })).status, 200);
+  assert.equal((await call('GET', `circles/${circle.id}/members`, { token: marco.token })).status, 404);
+  assert.equal((await call('GET', 'sync', { token: marco.token })).body.circles.length, 0);
+  const after = (await call('GET', `sync?since=${encodeURIComponent(JSON.stringify({ [circle.id]: cursor }))}`, { token: jan.token })).body.circles[0];
+  assert.deepEqual(after.items.map(({ id, data }) => [id, data]), [[SESSION, null]]);
+  assert.equal(after.snapshots.length, 0);
+  assert.deepEqual((await call('GET', `circles/${circle.id}/transcripts/${SESSION}`, { token: jan.token })).body.chunks, []);
+});

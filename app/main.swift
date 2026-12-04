@@ -174,6 +174,23 @@ struct Face {
     let deadlines: [Deadline]
     /// The deadline you set from the menu, in ms.
     let deadline: Double?
+    /// A session of someone in your circles, which runs on their computer.
+    let remote: Bool
+    let owner: Person?
+    let canTakeOver: Bool
+    /// On a teammate's tile: what waits on the owner, shown as a grey count.
+    let waitingOthers: Int
+    /// The circles your own session is shared with.
+    let share: [String]
+    /// Prompts teammates suggested for your session.
+    let suggestions: [Suggestion]
+    /// A take-over of this session: "requested" or "ready", and the person who takes it.
+    let handoffState: String?
+    let handoffBy: String?
+    let handoffOffered: Bool
+    /// Your own take-over of a teammate's session: "waiting", "restoring", "need-repo" or "failed".
+    let takeoverState: String?
+    let takeoverError: String?
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
@@ -205,11 +222,24 @@ struct Face {
         topic = json["topic"] as? String
         deadlines = (json["deadlines"] as? [[String: Any]] ?? []).compactMap(Deadline.init)
         deadline = json["deadline"] as? Double
+        remote = json["remote"] as? Bool ?? false
+        owner = (json["owner"] as? [String: Any]).flatMap(Person.init)
+        canTakeOver = json["canTakeOver"] as? Bool ?? false
+        waitingOthers = json["waitingOthers"] as? Int ?? 0
+        share = json["share"] as? [String] ?? []
+        suggestions = (json["suggestions"] as? [[String: Any]] ?? []).compactMap(Suggestion.init)
+        let handoff = json["handoff"] as? [String: Any]
+        handoffState = handoff?["state"] as? String
+        handoffBy = handoff?["by"] as? String
+        handoffOffered = handoff?["offered"] as? Bool ?? false
+        let takeover = json["takeover"] as? [String: Any]
+        takeoverState = takeover?["state"] as? String
+        takeoverError = takeover?["error"] as? String
     }
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -223,7 +253,10 @@ struct Face {
         let noted = Face.duration(notesAt).map { "notes \($0) old" } ?? ""
         let repeats = Face.rulesText(snoozeRules).map { "snoozes \($0)" } ?? ""
         let teamText = team > 0 ? "waiting for team: \(team)" : ""
-        return [status, teamText, repeats, folder, screenName ?? "", opened, noted]
+        let ownerText = owner.map { "\($0.name)'s session" + (waitingOthers > 0 ? ", waiting on \($0.name): \(waitingOthers)" : "") } ?? ""
+        let suggested = suggestions.isEmpty ? "" : "suggestions: \(suggestions.count)"
+        let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
+        return [ownerText, status, handoff, suggested, teamText, repeats, folder, screenName ?? "", opened, noted]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -277,6 +310,34 @@ struct Face {
         if minutes < 60 { return "\(minutes)m" }
         if minutes < 1440 { return "\(minutes / 60)h" }
         return "\(minutes / 1440)d"
+    }
+}
+
+/// A member of one of your circles.
+struct Person {
+    let id: String
+    let name: String
+    let initials: String
+
+    init?(_ json: [String: Any]) {
+        guard let id = json["id"] as? String, let name = json["name"] as? String else { return nil }
+        self.id = id
+        self.name = name
+        initials = json["initials"] as? String ?? String(name.prefix(1)).uppercased()
+    }
+}
+
+/// A prompt a teammate suggested for your session; you send it or dismiss it.
+struct Suggestion {
+    let id: String
+    let from: String
+    let text: String
+
+    init?(_ json: [String: Any]) {
+        guard let id = json["id"] as? String, let text = json["text"] as? String else { return nil }
+        self.id = id
+        self.text = text
+        from = json["from"] as? String ?? "Someone"
     }
 }
 
@@ -372,6 +433,10 @@ struct Topic {
     let id: String
     let name: String
     var collapsed: Bool
+    /// The circles your own topic is shared with.
+    var share: [String] = []
+    /// A topic of someone in your circles.
+    var remote = false
 
     init(id: String, name: String, collapsed: Bool) {
         self.id = id
@@ -384,9 +449,11 @@ struct Topic {
         self.id = id
         self.name = name
         collapsed = json["collapsed"] as? Bool ?? false
+        share = json["share"] as? [String] ?? []
+        remote = json["remote"] as? Bool ?? false
     }
 
-    var signature: String { "\(id)|\(name)|\(collapsed)" }
+    var signature: String { "\(id)|\(name)|\(collapsed)|\(share)" }
 }
 
 /// One tile of the strip, below the rooster.
@@ -1061,7 +1128,7 @@ class TileView: StripItemView {
         }
     }
 
-    private func drawPill(_ text: String, color: NSColor) {
+    func drawPill(_ text: String, color: NSColor) {
         let height = bounds.width * 0.38
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: height * 0.68, weight: .semibold), .foregroundColor: NSColor.white,
@@ -1132,6 +1199,23 @@ final class FaceView: TileView {
         NSGraphicsContext.restoreGraphicsState()
         drawFrontBorder()
         drawNotificationDot()
+        // A teammate's tile: what waits on its owner, in grey, and the owner's initials.
+        if face.remote, face.waiting == 0, face.waitingOthers > 0, !["working", "needs-me", "snoozed"].contains(face.status) {
+            drawPill(face.waitingOthers > 99 ? "99+" : String(face.waitingOthers), color: .systemGray)
+        }
+        if let owner = face.owner { drawOwner(owner.initials) }
+    }
+
+    private func drawOwner(_ initials: String) {
+        let side = bounds.width * 0.36
+        let circle = NSRect(x: bounds.maxX - side, y: bounds.minY, width: side, height: side)
+        NSColor.windowBackgroundColor.setFill()
+        NSBezierPath(ovalIn: circle).fill()
+        Palette.folder.setFill()
+        NSBezierPath(ovalIn: circle.insetBy(dx: 1.5, dy: 1.5)).fill()
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: side * 0.4, weight: .bold), .foregroundColor: Palette.cream]
+        let size = (initials as NSString).size(withAttributes: attributes)
+        (initials as NSString).draw(at: NSPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attributes)
     }
 }
 
@@ -1562,6 +1646,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var flashes: [NSPanel] = []
     private var faces: [Face] = []
     private var topics: [Topic] = []
+    /// Roost multiplayer: the account, the circles and their members, the filter and the layout you follow.
+    private var cloud: [String: Any] = [:]
     private var signature = ""
     private var terminalFailed = false
     private var latest: [String: Face] = [:]
@@ -1968,6 +2054,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(ActionItem("Restart All Sessions…") { [weak self] in self?.confirmRestartAll() })
         menu.addItem(ActionItem("Connect to Claude Code…") { [weak self] in self?.connectClaude() })
         menu.addItem(.separator())
+        menu.addItem(circlesMenu(beside: view))
+        if cloud["signedIn"] as? Bool == true, !cloudCircles.isEmpty {
+            menu.addItem(showMenu())
+            if cloud["follow"] as? Bool == false, let name = cloud["followName"] as? String {
+                menu.addItem(ActionItem("Reset to \(name)'s Order") { [weak self] in self?.call("api/cloud/settings", ["follow": true]) })
+            }
+        }
+        menu.addItem(.separator())
         if License.isLicensed {
             let licensed = NSMenuItem(title: "Licensed. Thank you!", action: nil, keyEquivalent: "")
             licensed.isEnabled = false
@@ -2203,8 +2297,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func buildMenu(for face: Face, beside view: NSView) -> NSMenu {
+        if face.remote { return remoteMenu(for: face, beside: view) }
         let menu = NSMenu()
         let path = "api/sessions/\(face.id)"
+        // What teammates suggested for this session: send it as if you typed it, or dismiss it.
+        for suggestion in face.suggestions {
+            let short = suggestion.text.count > 48 ? "\(suggestion.text.prefix(47))…" : suggestion.text
+            let item = NSMenuItem(title: "\(suggestion.from) suggests: \(short)", action: nil, keyEquivalent: "")
+            let choices = NSMenu()
+            choices.addItem(ActionItem("Send to Session") { [weak self] in self?.call("api/suggestions/\(suggestion.id)/send") })
+            choices.addItem(ActionItem("Dismiss") { [weak self] in self?.call("api/suggestions/\(suggestion.id)/dismiss") })
+            item.submenu = choices
+            item.toolTip = suggestion.text
+            menu.addItem(item)
+        }
+        if !face.suggestions.isEmpty { menu.addItem(.separator()) }
         // Quit ends the session and removes its tile; closing its Terminal window only snoozes it.
         menu.addItem(ActionItem("Quit") { [weak self] in self?.post("\(path)/quit") })
         let untilReopened = ActionItem("Snooze") { [weak self] in self?.post(path, ["snoozeUntil": Face.untilReopened]) }
@@ -2252,9 +2359,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         deadline.submenu = dates
         menu.addItem(deadline)
 
+        if cloud["signedIn"] as? Bool == true, !cloudCircles.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(shareMenu(face.share) { [weak self] share in self?.post(path, ["share": share]) })
+            if let handTo = handToMenu(face) { menu.addItem(handTo) }
+        }
+
         let move = NSMenuItem(title: "Move to Topic", action: nil, keyEquivalent: "")
         let destinations = NSMenu()
-        for topic in topics where topic.id != face.topic {
+        for topic in topics where topic.id != face.topic && !topic.remote {
             destinations.addItem(ActionItem(topic.name) { [weak self] in self?.post(path, ["topic": topic.id]) })
         }
         if !topics.isEmpty { destinations.addItem(.separator()) }
@@ -2270,6 +2383,255 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         move.submenu = destinations
         menu.addItem(move)
         return menu
+    }
+
+    // MARK: Circles
+
+    private var cloudCircles: [[String: Any]] { cloud["circles"] as? [[String: Any]] ?? [] }
+    private var myId: String? { (cloud["user"] as? [String: Any])?["id"] as? String }
+
+    /// A teammate's session: watch it, take it over, or suggest a prompt to its owner.
+    private func remoteMenu(for face: Face, beside view: NSView) -> NSMenu {
+        let menu = NSMenu()
+        let path = "api/sessions/\(face.id)"
+        let owner = face.owner?.name ?? "the owner"
+        menu.addItem(ActionItem("Watch") { [weak self] in self?.post("\(path)/watch") })
+        switch face.takeoverState {
+        case "need-repo":
+            menu.addItem(ActionItem("Choose Your Clone…") { [weak self] in self?.chooseClone(face) })
+            menu.addItem(ActionItem("Cancel Take Over") { [weak self] in self?.call("\(path)/takeover-cancel") })
+        case "failed":
+            menu.addItem(ActionItem("Take Over Again") { [weak self] in self?.call("\(path)/takeover") })
+            menu.addItem(ActionItem("Cancel Take Over") { [weak self] in self?.call("\(path)/takeover-cancel") })
+        case "waiting", "restoring":
+            menu.addItem(ActionItem("Cancel Take Over") { [weak self] in self?.call("\(path)/takeover-cancel") })
+        default:
+            if face.canTakeOver, face.handoffState == nil || face.handoffOffered {
+                // The owner's Roost stops the session once its turn ends; this Mac resumes it in a worktree of your clone.
+                menu.addItem(ActionItem(face.handoffOffered ? "Take Over (\(owner) handed it to you)" : "Take Over") { [weak self] in self?.call("\(path)/takeover") })
+            } else if let by = face.handoffBy {
+                let busy = NSMenuItem(title: "\(by) is taking it over", action: nil, keyEquivalent: "")
+                busy.isEnabled = false
+                menu.addItem(busy)
+            }
+        }
+        menu.addItem(ActionItem("Suggest a Prompt…") { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.askForText("", placeholder: "A prompt for \(owner)'s session", beside: view) { text in
+                if !text.isEmpty { self.call("\(path)/suggest", ["text": text]) }
+            }
+        })
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Hide") { [weak self] in self?.post("\(path)/hide") })
+        return menu
+    }
+
+    /// The clone a take-over restores into, when Roost found none with the same remote.
+    private func chooseClone(_ face: Face) {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Use This Clone"
+        panel.message = face.takeoverError ?? "Choose your clone of this repo."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        call("api/cloud/settings", ["repo": ["path": url.path]])
+    }
+
+    /// Which circles see a session or topic: one checkmark per circle.
+    private func shareMenu(_ share: [String], set: @escaping ([String]) -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: share.isEmpty ? "Share With" : "Shared With", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for circle in cloudCircles {
+            guard let id = circle["id"] as? String, let name = circle["name"] as? String else { continue }
+            let isOn = share.contains(id)
+            let toggle = ActionItem(name) { set(isOn ? share.filter { $0 != id } : share + [id]) }
+            toggle.state = isOn ? .on : .off
+            menu.addItem(toggle)
+        }
+        item.submenu = menu
+        return item
+    }
+
+    /// The members who can take over a session in the circles it is shared with.
+    private func handToMenu(_ face: Face) -> NSMenuItem? {
+        var people: [(id: String, name: String)] = []
+        for circle in cloudCircles where face.share.contains(circle["id"] as? String ?? "") {
+            for member in circle["members"] as? [[String: Any]] ?? [] {
+                guard let id = member["id"] as? String, id != myId, member["permission"] as? String == "takeover",
+                    !people.contains(where: { $0.id == id }), let name = member["name"] as? String
+                else { continue }
+                people.append((id, member["bot"] as? Bool == true ? "\(name) (bot)" : name))
+            }
+        }
+        guard !people.isEmpty else { return nil }
+        let item = NSMenuItem(title: "Hand To", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for person in people {
+            menu.addItem(ActionItem(person.name) { [weak self] in self?.call("api/sessions/\(face.id)/handto", ["userId": person.id]) })
+        }
+        item.submenu = menu
+        return item
+    }
+
+    private func circlesMenu(beside view: NSView) -> NSMenuItem {
+        let item = NSMenuItem(title: "Circles", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        item.submenu = menu
+        guard cloud["signedIn"] as? Bool == true else {
+            menu.addItem(ActionItem("Sign In…") { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.askForText(NSFullUserName(), placeholder: "Your name, as your team sees it", beside: view) { name in
+                    if !name.isEmpty { self.call("api/cloud/signup", ["name": name]) }
+                }
+            })
+            return item
+        }
+        let user = cloud["user"] as? [String: Any]
+        let signedIn = NSMenuItem(title: "Signed in as \(user?["name"] as? String ?? "you")", action: nil, keyEquivalent: "")
+        signedIn.isEnabled = false
+        menu.addItem(signedIn)
+        if let error = cloud["error"] as? String {
+            let problem = NSMenuItem(title: "Not synced: \(error)", action: nil, keyEquivalent: "")
+            problem.isEnabled = false
+            menu.addItem(problem)
+        }
+        menu.addItem(.separator())
+        for circle in cloudCircles {
+            guard let id = circle["id"] as? String, let name = circle["name"] as? String else { continue }
+            let entry = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            entry.submenu = circleMenu(id: id, name: name, admin: circle["role"] as? String == "admin", members: circle["members"] as? [[String: Any]] ?? [])
+            menu.addItem(entry)
+        }
+        if !cloudCircles.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(ActionItem("New Circle…") { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.askForText("", placeholder: "Circle name, such as your team", beside: view) { name in
+                guard !name.isEmpty else { return }
+                self.call("api/cloud/circles", ["name": name]) { root in self.copyInvite(root["link"] as? String, circle: name, watchOnly: false) }
+            }
+        })
+        menu.addItem(ActionItem("Join Circle…") { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.askForText(NSPasteboard.general.string(forType: .string)?.contains("/join#") == true ? NSPasteboard.general.string(forType: .string)! : "", placeholder: "Invite link", beside: view) { link in
+                if !link.isEmpty { self.call("api/cloud/join", ["link": link]) }
+            }
+        })
+        let accept = ActionItem("Take Sessions Handed to Me at Once") { [weak self] in
+            self?.call("api/cloud/settings", ["autoAccept": !(self?.cloud["autoAccept"] as? Bool ?? false)])
+        }
+        accept.state = cloud["autoAccept"] as? Bool == true ? .on : .off
+        menu.addItem(accept)
+        return item
+    }
+
+    private func circleMenu(id: String, name: String, admin: Bool, members: [[String: Any]]) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ActionItem("Copy Invite Link") { [weak self] in
+            self?.call("api/cloud/circles/\(id)/invite", ["permission": "takeover"]) { root in self?.copyInvite(root["link"] as? String, circle: name, watchOnly: false) }
+        })
+        menu.addItem(ActionItem("Copy Watch-Only Invite Link") { [weak self] in
+            self?.call("api/cloud/circles/\(id)/invite", ["permission": "watch"]) { root in self?.copyInvite(root["link"] as? String, circle: name, watchOnly: true) }
+        })
+        menu.addItem(ActionItem("Share New Sessions in a Folder…") { [weak self] in self?.chooseSharedFolder(circle: id, name: name) })
+        menu.addItem(.separator())
+        let header = NSMenuItem(title: "Members", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        for member in members {
+            guard let memberId = member["id"] as? String, let memberName = member["name"] as? String else { continue }
+            let canTakeOver = member["permission"] as? String == "takeover"
+            var title = memberName + (member["bot"] as? Bool == true ? " (bot)" : "")
+            if member["role"] as? String == "admin" { title += " · admin" }
+            if !canTakeOver { title += " · watches" }
+            if member["online"] as? Bool != true { title += " · offline" }
+            let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            if admin && memberId != myId {
+                let choices = NSMenu()
+                let toggle = ActionItem("Can Take Over") { [weak self] in
+                    self?.call("api/cloud/circles/\(id)/members/\(memberId)", ["permission": canTakeOver ? "watch" : "takeover"])
+                }
+                toggle.state = canTakeOver ? .on : .off
+                choices.addItem(toggle)
+                row.submenu = choices
+            } else {
+                row.isEnabled = false
+            }
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Leave \(name)…") { [weak self] in
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Leave \(name)?"
+            alert.informativeText = "Its sessions leave your strip, and yours leave theirs. You need a new invite link to come back."
+            alert.addButton(withTitle: "Leave")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn { self?.call("api/cloud/circles/\(id)/leave") }
+        })
+        return menu
+    }
+
+    private func showMenu() -> NSMenuItem {
+        let item = NSMenuItem(title: "Show", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for (view, title) in [("all", "Everything"), ("mine-waiting", "Mine and What Waits on Me"), ("mine", "Mine Only")] {
+            let choice = ActionItem(title) { [weak self] in self?.call("api/cloud/settings", ["view": view]) }
+            choice.state = (cloud["view"] as? String ?? "all") == view ? .on : .off
+            menu.addItem(choice)
+        }
+        if let hidden = cloud["hidden"] as? Int, hidden > 0 {
+            menu.addItem(.separator())
+            menu.addItem(ActionItem("Show \(hidden) Hidden Session\(hidden == 1 ? "" : "s") Again") { [weak self] in self?.call("api/cloud/settings", ["unhide": true]) })
+        }
+        item.submenu = menu
+        return item
+    }
+
+    /// New sessions under the folder share with the circle; the sessions there now keep what they had.
+    private func chooseSharedFolder(circle id: String, name: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Share with \(name)"
+        panel.message = "New Claude sessions in this folder, and the folders inside it, share with \(name)."
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        let rules = cloud["rules"] as? [[String: Any]] ?? []
+        let existing = rules.first { $0["prefix"] as? String == path }?["circles"] as? [String] ?? []
+        call("api/cloud/folder-rule", ["prefix": path, "circles": Array(Set(existing + [id]))])
+    }
+
+    private func copyInvite(_ link: String?, circle: String, watchOnly: Bool) {
+        guard let link else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link, forType: .string)
+        tell("Invite link copied", "Anyone with this link can join \(circle) and \(watchOnly ? "watch its sessions" : "take over its sessions"). It holds the circle's key, so send it in a private message. It works for 7 days.")
+    }
+
+    private func tell(_ title: String, _ text: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.runModal()
+    }
+
+    /// Like post, and says what went wrong: a take-over or a circle change can fail for reasons the user can fix.
+    private func call(_ path: String, _ body: [String: Any] = [:], done: @escaping ([String: Any]) -> Void = { _ in }) {
+        var request = URLRequest(url: serverURL.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            let root = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            let ok = ((response as? HTTPURLResponse)?.statusCode ?? 500) < 400
+            DispatchQueue.main.async {
+                self?.appliesNextPoll = true
+                self?.pollFaces()
+                if ok { done(root) } else { self?.tell("Roost could not do that", root["error"] as? String ?? "The Roost server did not answer.") }
+            }
+        }.resume()
     }
 
     /// Snooze, on top of the menu, snoozes until the session is opened again; this submenu holds the snoozes that end by themselves.
@@ -2302,6 +2664,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(ActionItem(topic.collapsed ? "Expand" : "Collapse") { [weak self] in
             self?.setCollapsed(topic.id, !topic.collapsed)
         })
+        // A teammate's topic: its name and sessions are theirs.
+        if topic.remote { return menu }
+        if cloud["signedIn"] as? Bool == true, !cloudCircles.isEmpty {
+            menu.addItem(shareMenu(topic.share) { [weak self] share in self?.post(path, ["share": share]) })
+        }
         menu.addItem(ActionItem("Rename…") { [weak self, weak view] in
             guard let self, let view else { return }
             self.askForText(topic.name, placeholder: "Topic name", beside: view) { name in
@@ -2463,7 +2830,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let faces = sessions.compactMap(Face.init)
             let topics = (root["topics"] as? [[String: Any]] ?? []).compactMap(Topic.init)
             let terminalFailed = root["terminalFailed"] as? Bool ?? false
-            DispatchQueue.main.async { autoreleasepool { self?.show(faces: faces, topics: topics, terminalFailed: terminalFailed) } }
+            let cloud = root["cloud"] as? [String: Any] ?? [:]
+            DispatchQueue.main.async { autoreleasepool { self?.cloud = cloud; self?.show(faces: faces, topics: topics, terminalFailed: terminalFailed) } }
         }.resume()
     }
 
@@ -2563,6 +2931,19 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--verify-licen
 
 if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--render-icon", let pixels = Int(CommandLine.arguments[2]) {
     try renderIcon(pixels: pixels, to: CommandLine.arguments[3])
+    exit(0)
+}
+
+// Draws one tile from the JSON of a session, as the strip shows it, for screenshots and checks.
+if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--render-tile", let pixels = Int(CommandLine.arguments[2]),
+    let data = FileManager.default.contents(atPath: CommandLine.arguments[3]),
+    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let face = Face(json)
+{
+    let view = FaceView(frame: NSRect(x: 0, y: 0, width: pixels, height: pixels), face: face)
+    view.appearance = NSAppearance(named: .darkAqua)
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[4]))
     exit(0)
 }
 

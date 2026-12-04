@@ -5,7 +5,8 @@
   "description": "A sidebar where your open Claude Code terminal sessions come home to.",
   "type": "module",
   "bin": {
-    "roost": "bin/roost.js"
+    "roost": "bin/roost.js",
+    "roost-host": "bin/roost-host.js"
   },
   "scripts": {
     "start": "node bin/roost.js",

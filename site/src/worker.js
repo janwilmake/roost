@@ -2,7 +2,9 @@
 //   /buy       creates a Stripe Checkout session and sends the buyer there
 //   /thanks    after payment: shows the license key, with a button that activates Roost
 //   /download  the latest DMG on GitHub
+//   /api/cloud the multiplayer API (src/cloud.js)
 // Secrets: STRIPE_SECRET_KEY (a restricted key with Checkout Sessions write is enough) and LICENSE_PRIVATE_KEY (the Ed25519 JWK).
+import { handleCloud } from './cloud.js';
 import { newLicenseId, signLicense } from './license.js';
 
 const STRIPE = 'https://api.stripe.com/v1';
@@ -11,6 +13,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.hostname.startsWith('www.')) return Response.redirect(`https://${url.hostname.slice(4)}${url.pathname}${url.search}`, 301);
+    if (url.pathname.startsWith('/api/cloud')) return handleCloud(request, env, url);
     try {
       if (url.pathname === '/buy') return await buy(url, env);
       if (url.pathname === '/thanks') return await thanks(url, env);

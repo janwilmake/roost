@@ -9,6 +9,9 @@
     "CURRENCY": "usd",
     "STRIPE_TAX": "off",
     "DOWNLOAD_URL": "https://github.com/janwilmake/roost/releases/latest/download/Roost.dmg"
-  }
+  },
+  // Roost multiplayer (src/cloud.js): the rows in D1, the take-over snapshots in KV. Migrations: `wrangler d1 migrations apply roost-cloud --remote`.
+  "d1_databases": [{ "binding": "DB", "database_name": "roost-cloud", "database_id": "f5aa46ce-63e7-4477-b971-e57b34643879", "migrations_dir": "migrations" }],
+  "kv_namespaces": [{ "binding": "SNAPSHOTS", "id": "680dc2ea08594ae2bc7b24d7db159854" }]
   // Secrets, set once with `wrangler secret put`: STRIPE_SECRET_KEY and LICENSE_PRIVATE_KEY.
 }

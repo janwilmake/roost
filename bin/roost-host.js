@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// Roost without a strip, for a server such as the one that runs Cody: it shares the server's Claude sessions with your
+// circles, and takes over the sessions a teammate hands to it. The sessions run in detached `screen`s.
+//
+//   roost-host join <invite link> [--name Cody] [--no-auto-accept]   sign in as a bot account and join a circle
+//   roost-host share <folder> <circle name or id> [...]                new sessions under the folder share with the circles
+//   roost-host repo <folder>                                           a clone that sessions handed to this host restore into
+//   roost-host status                                                  the account, the circles and the rules
+//   roost-host run                                                     the server; run it under systemd (see `roost-host unit`)
+//   roost-host unit                                                    prints a systemd user unit for `run`
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+process.env.ROOST_HEADLESS = '1';
+const HOME = process.env.ROOST_HOME ?? join(homedir(), '.roost');
+const [command, ...args] = process.argv.slice(2);
+
+function flag(name) {
+  const index = args.indexOf(name);
+  if (index < 0) return null;
+  const [, value] = args.splice(index, 2);
+  return value ?? '';
+}
+
+const SERVER = `http://127.0.0.1:${process.env.ROOST_PORT ?? 4777}`;
+
+/**
+ * The account and settings: through the running `roost-host run` when it is up, so its own copy of cloud.json stays
+ * the only one and the change applies at once; else straight in the files.
+ */
+async function connect() {
+  const up = await fetch(`${SERVER}/api/health`, { signal: AbortSignal.timeout(2000) }).then((response) => response.ok).catch(() => false);
+  if (up) {
+    const call = async (path, body) => {
+      const response = await fetch(`${SERVER}${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? `The Roost server answered ${response.status}.`);
+      return result;
+    };
+    return {
+      status: () => call('/api/cloud'),
+      signUp: (name, { bot }) => call('/api/cloud/signup', { name, bot }),
+      join: async (link) => (await call('/api/cloud/join', { link })).circle,
+      setSettings: (patch) => call('/api/cloud/settings', patch),
+      setFolderRule: (prefix, circles) => call('/api/cloud/folder-rule', { prefix, circles }),
+    };
+  }
+  const { openStore } = await import('../src/store.js');
+  const { createCloud } = await import('../src/cloud.js');
+  const store = await openStore(HOME);
+  const actions = { liveSessions: async () => ({ live: [] }), historyFolders: async () => [] };
+  const cloud = await createCloud({ home: HOME, store, actions });
+  return { ...cloud, status: async () => cloud.status() };
+}
+
+async function main() {
+  if (command === 'run') return import('../src/server.js');
+  if (command === 'unit') {
+    const script = resolve(fileURLToPath(import.meta.url));
+    return console.log(`# ~/.config/systemd/user/roost-host.service, then: systemctl --user daemon-reload && systemctl --user enable --now roost-host && loginctl enable-linger $USER
+[Unit]
+Description=Roost host: shares this server's Claude sessions with your circles
+After=network-online.target
+
+[Service]
+ExecStart=${process.execPath} ${script} run
+Environment=PATH=${dirname(process.execPath)}:${join(homedir(), '.local', 'bin')}:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target`);
+  }
+  const cloud = await connect();
+  if (command === 'join') {
+    const name = flag('--name') ?? 'Host';
+    const noAccept = args.includes('--no-auto-accept');
+    const link = args.find((arg) => !arg.startsWith('--'));
+    if (!link) return fail('Usage: roost-host join <invite link> [--name Cody]');
+    if (!(await cloud.status()).signedIn) await cloud.signUp(name, { bot: true });
+    const circle = await cloud.join(link);
+    const status = await cloud.setSettings({ autoAccept: !noAccept });
+    return console.log(`Joined ${circle.name} as ${status.user.name}.${noAccept ? '' : ' Sessions handed to this host start here at once.'}`);
+  }
+  if (command === 'share') {
+    const [folder, ...names] = args;
+    if (!folder || !names.length) return fail('Usage: roost-host share <folder> <circle name or id> [...]');
+    const { known } = await cloud.status();
+    const ids = names.map((name) => known.find((circle) => circle.id === name || circle.name.toLowerCase() === name.toLowerCase())?.id);
+    if (ids.includes(undefined)) return fail(`Unknown circle. Known: ${known.map((circle) => circle.name).join(', ') || 'none'}`);
+    await cloud.setFolderRule(resolve(folder), ids);
+    return console.log(`New sessions under ${resolve(folder)} share with ${names.join(', ')}.`);
+  }
+  if (command === 'repo') {
+    if (!args[0]) return fail('Usage: roost-host repo <folder of a git clone>');
+    await cloud.setSettings({ repo: { path: resolve(args[0]) } });
+    return console.log(`Sessions of ${resolve(args[0])} handed to this host restore into worktrees of that clone. Open claude there once so it trusts the repo.`);
+  }
+  if (command === 'status') {
+    const status = await cloud.status();
+    console.log(status.signedIn ? `Signed in to ${status.server} as ${status.user.name}${status.user.bot ? ' (bot)' : ''}.` : 'Not signed in. Run: roost-host join <invite link> --name <name>');
+    for (const circle of status.known) console.log(`  circle ${circle.name} (${circle.id})`);
+    for (const [key, path] of Object.entries(status.repos ?? {})) console.log(`  repo ${key} -> ${path}`);
+    for (const rule of status.rules) console.log(`  ${rule.prefix} -> ${rule.circles.map((id) => status.known.find((circle) => circle.id === id)?.name ?? id).join(', ')}`);
+    console.log(`  take sessions handed to it: ${status.autoAccept ? 'yes' : 'no'}`);
+    return;
+  }
+  fail('Usage: roost-host join|share|repo|status|run|unit');
+}
+
+function fail(message) {
+  console.error(message);
+  process.exitCode = 1;
+}
+
+main().catch((error) => fail(error.message));

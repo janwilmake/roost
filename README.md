@@ -41,6 +41,11 @@ Roost is a strip of app-style tiles that stays on top in the top-left corner of 
 | Right-click the rooster   | Wide Mode, Restart All Sessions…, Connect to Claude Code…, Buy Roost… or Enter License…, Quit Roost. Quit Roost stops its server too; the sessions keep running. |
 | Drag the rooster          | The strip moves on every screen.                                              |
 | Click the + tile          | Start a session in a frequent folder or a new one, resume a recent one, or wake a snoozed one. |
+| Right-click the rooster, Circles | Sign in, make a circle, copy its invite link, join one, set who can take over, share the new sessions of a folder. |
+| Click a teammate's tile   | Watch: its conversation, live, in the browser.                                |
+| Right-click a teammate's tile | Watch, Take Over, Suggest a Prompt…, Hide.                                |
+
+**Circles** share sessions with your team. Right-click a session, Shared With, to pick its circles; a topic has the same menu. A teammate's tile carries their initials in the bottom-right corner. It turns red only when something waits on you: a line under `Waiting for <your name>` in its notes, or a session handed to you. What waits on its owner shows as a grey count. Take Over moves a session to your Mac: Roost stops it on the owner's computer, restores its commits and uncommitted changes in a worktree of your own clone, and resumes it. Hand To does the reverse, for example to a server that runs `roost-host`. A teammate's suggestion shows on your tile; right-click it to send it into the session or dismiss it. Everything is end-to-end encrypted with the circle's key. See [docs/multiplayer.md](docs/multiplayer.md).
 
 Each strip fills the height of its screen: its tiles share that height, counted as at least eight tiles, so a bigger screen gets bigger tiles. When the tiles would get smaller than 22 points, the strip shows what fits, the way the Dock does. The tile under the cursor still grows.
 
@@ -246,11 +251,13 @@ Do these steps in order. Tell the user what you did at the end. In the commands,
 
 The session files are an undocumented part of Claude Code. If the list goes empty after an update, look there first.
 
-Settings for tests: `ROOST_PORT`, `ROOST_HOME`, `ROOST_SESSIONS_DIR`. Run the tests with `npm test`.
+- Circles: `src/cloud.js` syncs with roostmac.com every 3 seconds once you sign in. The account and the circle keys are in `~/.roost/cloud.json`, readable only by you.
+
+Settings for tests: `ROOST_PORT`, `ROOST_HOME`, `ROOST_SESSIONS_DIR`, `ROOST_HISTORY_FILE`, `ROOST_CLOUD` (the circles server, such as a local `wrangler dev`) and `ROOST_HEADLESS=1` (sessions in `screen`, as on a server). Run the tests with `npm test`.
 
 ## Release
 
 - `scripts/package.sh` builds `build/dist/Roost.dmg`, with Node inside the app. With `SIGN_IDENTITY` (a Developer ID Application identity) and `NOTARY_PROFILE` (from `xcrun notarytool store-credentials`), it signs and notarizes the DMG too.
 - Upload the DMG as `Roost.dmg` to a GitHub release. The site's `/download` sends people to the latest one.
-- The website is in `site/`: a Cloudflare Worker with the landing page, Stripe Checkout at `/buy`, and the license key at `/thanks`. Run `npm test` there. Deploy with `npx wrangler deploy` after you set two secrets: `STRIPE_SECRET_KEY` and `LICENSE_PRIVATE_KEY`.
+- The website is in `site/`: a Cloudflare Worker with the landing page, Stripe Checkout at `/buy`, and the license key at `/thanks`. Run `npm test` there. Deploy with `npx wrangler d1 migrations apply roost-cloud --remote` and `npx wrangler deploy`, after you set two secrets: `STRIPE_SECRET_KEY` and `LICENSE_PRIVATE_KEY`.
 - A license key is an Ed25519 signature that the app checks offline. The public key is in `app/main.swift`. The private key never goes in this repository.

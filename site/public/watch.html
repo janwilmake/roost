@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watch · Roost</title>
+<link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cloud.css">
+<meta name="robots" content="noindex">
+</head>
+<body>
+<main class="cloud">
+  <a href="/app" class="muted">← Your circles</a>
+  <h1 id="title">Watch</h1>
+  <p id="meta" class="muted"></p>
+  <div id="notes" class="notes" hidden></div>
+  <div id="messages" class="messages"></div>
+  <div class="suggest">
+    <textarea id="text" placeholder="Suggest a prompt. The owner sends it with one click."></textarea>
+    <div class="row"><button id="send">Suggest</button><span id="sent" class="muted"></span></div>
+  </div>
+  <p id="error" class="error"></p>
+</main>
+<script type="module">
+import { api, escapeHtml, load, seal, syncAll, takeFragment, unseal } from '/cloud-web.js';
+// From Roost: #c=<circle>&s=<session>&k=<key>&t=<token>, kept for this tab only. From /app: ?c=&s= and this browser's keys.
+const fragment = takeFragment();
+const query = Object.fromEntries(new URLSearchParams(location.search));
+const saved = JSON.parse(sessionStorage.getItem('roost.watch') ?? 'null');
+const stored = load();
+// One source for all four: a link from Roost, a click in /app (this browser's own keys), or this tab's last link.
+const source = fragment.c ? fragment : query.c ? { c: query.c, s: query.s, k: stored.circles[query.c]?.key, t: stored.token } : (saved ?? {});
+const circle = source.c;
+const session = source.s;
+const key = source.k;
+const token = source.t;
+sessionStorage.setItem('roost.watch', JSON.stringify({ c: circle, s: session, k: key, t: token }));
+history.replaceState(null, '', '/watch');
+
+const error = (message) => (document.getElementById('error').textContent = message);
+let after = 0;
+const list = document.getElementById('messages');
+
+async function header() {
+  const { circles } = await syncAll(token, { [circle]: key });
+  const tile = circles[0]?.sessions.find((candidate) => candidate.id === session);
+  if (!tile) return error('This session is no longer shared with you.');
+  document.title = `${tile.title} · Roost`;
+  document.getElementById('title').textContent = tile.title;
+  document.getElementById('meta').textContent = `${tile.owner}'s session · ${circles[0].name} · ${tile.status === 'working' ? 'working' : 'idle'}${tile.folder ? ` · ${tile.folder}` : ''}`;
+  const notes = document.getElementById('notes');
+  notes.hidden = !tile.notes;
+  notes.textContent = tile.notes ?? '';
+}
+
+async function messages() {
+  for (;;) {
+    const { chunks } = await api('GET', `circles/${circle}/transcripts/${session}?after=${after}`, { token });
+    if (!chunks.length) return;
+    const nearBottom = innerHeight + scrollY >= document.body.scrollHeight - 80;
+    for (const chunk of chunks) {
+      after = chunk.n;
+      // The session moved to someone else, whose copy starts the conversation again.
+      if (chunk.reset) list.replaceChildren();
+      for (const entry of await unseal(key, chunk.data)) {
+        const div = document.createElement('div');
+        div.className = `message ${entry.who}`;
+        div.innerHTML = entry.who === 'tool' ? `↳ ${escapeHtml(entry.text)}` : escapeHtml(entry.text);
+        list.append(div);
+      }
+    }
+    if (nearBottom) scrollTo(0, document.body.scrollHeight);
+  }
+}
+
+document.getElementById('send').onclick = async () => {
+  const text = document.getElementById('text').value.trim();
+  if (!text) return;
+  try {
+    await api('POST', `circles/${circle}/suggestions/${session}`, { token, body: { data: await seal(key, { text }) } });
+    document.getElementById('text').value = '';
+    document.getElementById('sent').textContent = 'Sent. It shows on the owner\'s tile.';
+  } catch (failure) {
+    error(failure.message);
+  }
+};
+
+async function refresh() {
+  try {
+    await header();
+    await messages();
+  } catch (failure) {
+    error(failure.message);
+  }
+}
+if (!circle || !session || !key || !token) error('This page needs a link from Roost, or a circle you joined in this browser.');
+else {
+  await refresh();
+  scrollTo(0, document.body.scrollHeight);
+  setInterval(refresh, 3000);
+}
+</script>
+</body>
+</html>

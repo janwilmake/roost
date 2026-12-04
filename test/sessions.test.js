@@ -87,6 +87,14 @@ test('locate finds the tab that attaches to a background session', () => {
   assert.deepEqual(locate(80, processes, [], 'e5469e7e'), { tab: null, screenName: null, jobId: 'e5469e7e' });
 });
 
+test('locate finds a screen whose first flag names it, as roost-host starts them', () => {
+  const processes = parseProcesses(ps([
+    [40, 1, '??', 'SCREEN -dmS roost-ebaa55e4 bash -lc cd /x && exec claude'],
+    [41, 40, 'ttys030', 'claude'],
+  ]));
+  assert.deepEqual(locate(41, processes, []), { tab: null, screenName: 'roost-ebaa55e4', jobId: null });
+});
+
 test('a shell that only mentions screen in its arguments is not a screen session', () => {
   const processes = parseProcesses(ps([
     [70, 1, '??', "/bin/zsh -c eval '/usr/bin/screen -dmS roost-test /bin/sleep 9'"],
