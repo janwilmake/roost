@@ -2207,6 +2207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let path = "api/sessions/\(face.id)"
         // Quit ends the session and removes its tile; closing its Terminal window only snoozes it.
         menu.addItem(ActionItem("Quit") { [weak self] in self?.post("\(path)/quit") })
+        let untilReopened = ActionItem("Snooze") { [weak self] in self?.post(path, ["snoozeUntil": Face.untilReopened]) }
+        untilReopened.state = (face.snoozeUntil ?? 0) >= Face.untilReopened ? .on : .off
+        menu.addItem(untilReopened)
+        menu.addItem(snoozeForMenu(face, path: path))
         menu.addItem(.separator())
         menu.addItem(ActionItem("Open") { [weak self] in self?.post("\(path)/open") })
         menu.addItem(ActionItem("Rename…") { [weak self, weak view] in
@@ -2228,27 +2232,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // For work Claude waits on without saying so: the mark ends when the session starts its next turn.
             menu.addItem(ActionItem("Work in Progress (until it continues)") { [weak self] in self?.post(path, ["wip": "marked by you"]) })
         }
-        let snooze = NSMenuItem(title: "Snooze", action: nil, keyEquivalent: "")
-        let choices = NSMenu()
-        for (title, until) in Self.snoozeChoices() {
-            choices.addItem(ActionItem(title) { [weak self] in self?.post(path, ["snoozeUntil": until]) })
-        }
-        choices.addItem(.separator())
-        let header = NSMenuItem(title: "Every Week", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        choices.addItem(header)
-        for (rule, title, _) in Face.snoozeRuleTitles {
-            let isOn = face.snoozeRules.contains(rule)
-            let toggle = ActionItem(title) { [weak self] in
-                let rules = isOn ? face.snoozeRules.filter { $0 != rule } : face.snoozeRules + [rule]
-                self?.post(path, ["snoozeRules": rules])
-            }
-            toggle.state = isOn ? .on : .off
-            choices.addItem(toggle)
-        }
-        snooze.submenu = choices
-        menu.addItem(snooze)
-
         let deadline = NSMenuItem(title: face.deadline == nil ? "Deadline" : "Deadline: \(dueText(face.deadline!))", action: nil, keyEquivalent: "")
         let dates = NSMenu()
         for (title, at) in Self.deadlineChoices() {
@@ -2287,6 +2270,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         move.submenu = destinations
         menu.addItem(move)
         return menu
+    }
+
+    /// Snooze, on top of the menu, snoozes until the session is opened again; this submenu holds the snoozes that end by themselves.
+    private func snoozeForMenu(_ face: Face, path: String) -> NSMenuItem {
+        let snooze = NSMenuItem(title: "Snooze For", action: nil, keyEquivalent: "")
+        let choices = NSMenu()
+        for (title, until) in Self.snoozeChoices() where until < Face.untilReopened {
+            choices.addItem(ActionItem(title) { [weak self] in self?.post(path, ["snoozeUntil": until]) })
+        }
+        choices.addItem(.separator())
+        let header = NSMenuItem(title: "Every Week", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        choices.addItem(header)
+        for (rule, title, _) in Face.snoozeRuleTitles {
+            let isOn = face.snoozeRules.contains(rule)
+            let toggle = ActionItem(title) { [weak self] in
+                let rules = isOn ? face.snoozeRules.filter { $0 != rule } : face.snoozeRules + [rule]
+                self?.post(path, ["snoozeRules": rules])
+            }
+            toggle.state = isOn ? .on : .off
+            choices.addItem(toggle)
+        }
+        snooze.submenu = choices
+        return snooze
     }
 
     func buildMenu(for topic: Topic, beside view: NSView) -> NSMenu {
