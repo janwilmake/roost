@@ -20,10 +20,65 @@
 .cloud .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--muted); }
 .cloud .dot.working { background: var(--orange); }
 .cloud .dot.needs-me { background: var(--red); }
-.cloud .messages { margin: 20px 0; }
-.cloud .message { padding: 10px 14px; border-radius: 12px; margin: 8px 0; white-space: pre-wrap; word-wrap: break-word; line-height: 1.45; }
-.cloud .message.user { background: var(--surface-2); margin-left: 15%; }
-.cloud .message.claude { background: var(--surface); border: 1px solid var(--line); margin-right: 8%; }
-.cloud .message.tool { color: var(--muted); font-family: var(--mono); font-size: 12px; padding: 2px 14px; margin: 2px 0; }
 .cloud .notes { white-space: pre-wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; color: var(--text-2); }
-.cloud .suggest { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; }
+
+/* Watch: one session's conversation, live. */
+body.watch { display: block; place-items: normal; padding: 0; min-height: 100vh; background: var(--bg); color: var(--text); font-family: var(--sans); text-align: left; }
+body.watch > main { width: auto; border: 0; border-radius: 0; background: none; box-shadow: none; text-align: left; }
+.watch-head { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
+.watch-bar { max-width: 860px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 14px; }
+.watch-bar .back { color: var(--muted); text-decoration: none; font-size: 20px; padding: 4px 6px; border-radius: 8px; }
+.watch-bar .back:hover { background: var(--surface-2); color: var(--text); }
+.watch-face { position: relative; flex: none; width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; font-size: 21px; background: var(--tile); }
+.watch-face::after { content: attr(data-owner); position: absolute; right: -6px; bottom: -6px; min-width: 18px; height: 18px; padding: 0 3px; box-sizing: border-box; border-radius: 9px; background: var(--folder); color: var(--cream); font: 700 9px/18px var(--sans); text-align: center; border: 2px solid var(--bg); }
+.watch-face:not([data-owner])::after { display: none; }
+.watch-name { min-width: 0; flex: 1; }
+body.watch .watch-name h1 { font: 600 17px/1.25 var(--sans); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
+.watch-meta .state { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-weight: 600; }
+.watch-meta .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.watch-meta .state.working::before { background: var(--orange); animation: pulse 1.4s ease-in-out infinite; }
+.watch-meta .state.waiting::before { background: var(--red); }
+@keyframes pulse { 50% { opacity: 0.35; transform: scale(0.8); } }
+body.watch .chip { flex: none; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--text-2); font: 600 13px var(--sans); cursor: pointer; }
+body.watch .chip.on, body.watch .chip:hover { background: var(--surface-2); color: var(--text); }
+.watch-notes { max-width: 860px; margin: 0 auto; padding: 4px 20px 14px; font-size: 14px; color: var(--text-2); max-height: 40vh; overflow: auto; }
+
+body.watch > .watch-log { max-width: 860px; margin: 0 auto; padding: 8px 20px 150px; }
+.watch-log .day { display: flex; align-items: center; gap: 12px; margin: 28px 0 12px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.watch-log .day::before, .watch-log .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.watch-log .turn { margin: 18px 0; }
+.watch-log .turn.user { display: flex; flex-direction: column; align-items: flex-end; }
+.watch-log .turn.user .bubble { max-width: min(82%, 620px); padding: 10px 14px; border-radius: 16px 16px 4px 16px; background: color-mix(in srgb, var(--terracotta) 22%, var(--surface)); border: 1px solid color-mix(in srgb, var(--terracotta) 30%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.watch-log .turn.user time { margin-top: 4px; font-size: 11px; color: var(--muted); }
+.watch-log .prose { line-height: 1.6; font-size: 15px; color: var(--text); overflow-wrap: anywhere; }
+.watch-log .prose > :first-child, .watch-notes > :first-child { margin-top: 0; }
+.watch-log .prose > :last-child, .watch-notes > :last-child { margin-bottom: 0; }
+.watch .prose p, .watch-notes p { margin: 0 0 10px; color: inherit; }
+.watch .prose h3, .watch .prose h4, .watch .prose h5, .watch .prose h6, .watch-notes h3, .watch-notes h4, .watch-notes h5 { font: 700 15px/1.4 var(--sans); margin: 16px 0 6px; }
+.watch .prose ul, .watch .prose ol, .watch-notes ul, .watch-notes ol { margin: 0 0 10px; padding-left: 22px; }
+.watch .prose li, .watch-notes li { margin: 3px 0; }
+.watch .prose code, .watch-notes code { font: 0.88em var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
+.watch .prose pre { margin: 10px 0; padding: 12px 14px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); overflow-x: auto; }
+.watch .prose pre code { padding: 0; background: none; font-size: 13px; line-height: 1.5; }
+.watch .prose hr, .watch-notes hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.watch .prose blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--text-2); }
+.watch .prose a, .watch-notes a { color: var(--link); }
+.watch .prose .table { overflow-x: auto; margin: 10px 0; }
+.watch .prose table { border-collapse: collapse; font-size: 14px; }
+.watch .prose th, .watch .prose td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.watch .prose th { background: var(--surface); font-weight: 600; }
+.watch-log .tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.watch-log .tool { font: 12px var(--mono); color: var(--muted); padding: 2px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); }
+.watch-log .tool b { color: var(--text-2); font-weight: 600; }
+.watch-log .event { display: flex; justify-content: center; margin: 12px 0; }
+.watch-log .event span { max-width: 90%; font-size: 12.5px; color: var(--muted); padding: 4px 12px; border-radius: 999px; background: var(--surface); border: 1px dashed var(--line-strong); text-align: center; }
+.watch-log .error { color: var(--red); }
+
+.watch-compose { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; border-top: 0; color: inherit; padding: 14px 20px 18px; background: linear-gradient(transparent, var(--bg) 30%); }
+.watch-compose form { max-width: 820px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--shadow); }
+.watch-compose textarea { flex: 1; min-height: 0; max-height: 200px; padding: 8px 0; border: 0; outline: none; resize: none; background: transparent; color: var(--text); font: 15px/1.45 var(--sans); }
+.watch-compose button { flex: none; padding: 9px 16px; border-radius: 10px; border: 0; background: var(--terracotta); color: var(--button-text); font: 600 14px var(--sans); cursor: pointer; }
+.watch-compose button:disabled { opacity: 0.5; }
+.watch-sent { max-width: 820px; margin: 6px auto 0; min-height: 16px; font-size: 12px; color: var(--muted); text-align: center; }
+.latest { position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; z-index: 6; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font: 600 13px var(--sans); cursor: pointer; box-shadow: var(--shadow); }
