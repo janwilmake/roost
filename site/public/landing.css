@@ -236,3 +236,16 @@ footer span { margin-right: auto; }
 .coop.opening { overflow: visible; }
 .coop.shake { animation: px-shake 0.33s steps(4) 1; }
 @keyframes px-shake { 25% { transform: translate(-1%, 0.6%); } 50% { transform: translate(1%, -0.6%); } 75% { transform: translate(-0.6%, 0); } }
+
+/* Security */
+.trust { padding: 20px 0 100px; text-align: center; }
+.trust h2 em { font-style: italic; color: var(--flash); }
+.locks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 36px; text-align: left; }
+.lock { padding: 26px; border-radius: 22px; background: var(--bg-2); border: 1px solid var(--line); }
+.lock .ico { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); font: 600 18px var(--mono, monospace); color: var(--text-2); }
+.lock h3 { font: 600 20px/1.2 var(--serif); margin: 18px 0 6px; }
+.lock p { margin: 0; font-size: 14px; color: var(--muted); }
+.lock a { color: var(--text-2); }
+.trust .fine { margin-top: 22px; color: var(--muted); font-size: 14px; }
+@media (max-width: 900px) { .locks { grid-template-columns: 1fr; } }
+section[id] { scroll-margin-top: 72px; }
