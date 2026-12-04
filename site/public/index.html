@@ -12,7 +12,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Inter:wght@400;500;600;700&family=Press+Start+2P&display=swap">
 <link rel="stylesheet" href="/landing.css">
 </head>
 <body>
@@ -247,11 +247,11 @@ document.querySelectorAll('.reveal').forEach((el) => reveal.observe(el));
 </script>
 <script type="module">
 import { coop } from '/rooster.js';
+import { playIntro } from '/intro.js';
 document.getElementById('coop').innerHTML = coop(5);
-// The opening: the rooster walks in, its chicks pop up and it crows; then the scene takes its place above the headline.
+// The opening plays center stage; once the chicks stand in line it takes its place above the headline.
 const intro = document.getElementById('intro');
 const spot = document.getElementById('coopSpot');
-intro.innerHTML = coop(3, { intro: true });
 let done = false;
 function settle() {
   if (done) return;
@@ -264,11 +264,11 @@ function settle() {
     intro.remove();
     document.body.classList.add('ready');
     setTimeout(window.startStrip, 500);
-  }, 650);
+  }, 700);
 }
-const quick = matchMedia('(prefers-reduced-motion: reduce)').matches;
-setTimeout(settle, quick ? 0 : 2900);
-intro.addEventListener('click', settle);
+const player = playIntro(intro, { onSettled: settle });
+intro.addEventListener('click', () => player.skip());
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) player.skip();
 </script>
 </body>
 </html>

@@ -85,17 +85,17 @@ let roosterPixels = [
 let roosterColors: [Character: NSColor] = [
     "R": NSColor(srgbRed: 0.90, green: 0.28, blue: 0.23, alpha: 1),
     "W": NSColor(srgbRed: 0.90, green: 0.28, blue: 0.23, alpha: 1),
-    "B": Palette.cream,
-    "D": NSColor(srgbRed: 0.79, green: 0.63, blue: 0.23, alpha: 1),
+    "B": Palette.terracotta,
+    "D": Palette.deepTerracotta,
     "E": NSColor(srgbRed: 0.10, green: 0.07, blue: 0.05, alpha: 1),
     "Y": NSColor(srgbRed: 0.95, green: 0.69, blue: 0.20, alpha: 1),
     "O": NSColor(srgbRed: 0.91, green: 0.53, blue: 0.23, alpha: 1),
 ]
 
-/// Draws the logo filling a square: the rooster on a terracotta plate, rounded unless the plate fills the square.
+/// Draws the logo filling a square: the rooster on a cream plate, rounded unless the plate fills the square.
 func drawLogo(in rect: NSRect, rounded: Bool = true) {
     NSGraphicsContext.saveGraphicsState()
-    Palette.terracotta.setFill()
+    Palette.cream.setFill()
     if rounded {
         NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.24, yRadius: rect.height * 0.24).fill()
     } else {

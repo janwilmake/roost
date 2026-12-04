@@ -208,9 +208,9 @@ footer span { margin-right: auto; }
 @keyframes px-blink { 0%, 94% { opacity: 1; } 95%, 100% { opacity: 0; } }
 
 /* The opening scene, then the hero */
-.intro { position: absolute; z-index: 3; left: 50%; top: 120px; width: min(620px, 84vw); margin-left: calc(min(620px, 84vw) / -2); transform-origin: top left; transition: transform 0.65s cubic-bezier(0.6, 0, 0.2, 1); cursor: pointer; }
+.intro { position: absolute; z-index: 3; left: 50%; top: 90px; width: min(760px, 90vw); margin-left: calc(min(760px, 90vw) / -2); transform-origin: top left; transition: transform 0.7s cubic-bezier(0.65, 0, 0.25, 1); cursor: pointer; }
 .intro .coop { width: 100%; margin: 0; }
-.coop-spot { width: 210px; margin-bottom: 14px; }
+.coop-spot { width: 250px; margin: -12px 0 10px -8px; }
 .coop-spot .coop { width: 100%; margin: 0; }
 .coop .walk { animation: px-walk 0.7s steps(7) both; }
 .coop .enter { animation: px-up 0.35s steps(4) both; }
@@ -226,3 +226,6 @@ footer span { margin-right: auto; }
 @keyframes px-walk { from { transform: translateX(-16px); } to { transform: none; } }
 @keyframes px-up { from { transform: translateY(7px); opacity: 0; } 25% { opacity: 1; } to { transform: none; opacity: 1; } }
 .peek:empty { opacity: 0; }
+.coop.opening { overflow: visible; }
+.coop.shake { animation: px-shake 0.33s steps(4) 1; }
+@keyframes px-shake { 25% { transform: translate(-1%, 0.6%); } 50% { transform: translate(1%, -0.6%); } 75% { transform: translate(-0.6%, 0); } }

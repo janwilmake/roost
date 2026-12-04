@@ -17,7 +17,7 @@ export const ROOSTER = [
 ];
 // A chick is one Claude Code session.
 export const CHICK = ['..QQQQ..', '.QQQQQQ.', '.QEQQEQ.', 'QQQOOQQQ', 'QQQQQQQQ', '.QQQQQQ.', '..O..O..'];
-const COLORS = { R: '#e5483b', W: '#e5483b', B: '#cc542b', D: '#99381c', E: '#1a120d', Y: '#f2b134', O: '#e8873a', Q: '#ffd84a' };
+export const COLORS = { R: '#e5483b', W: '#e5483b', B: '#cc542b', D: '#99381c', E: '#1a120d', Y: '#f2b134', O: '#e8873a', Q: '#ffd84a' };
 
 export function sprite(rows, x, y, cls = '', colors = COLORS) {
   let rects = '';
