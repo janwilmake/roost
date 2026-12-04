@@ -168,8 +168,15 @@ footer span { margin-right: auto; }
 @media (max-width: 900px) {
   .hero .wrap, .beats .wrap, .plans { grid-template-columns: 1fr; }
   .nav nav { display: none; }
+  .nav .btn { margin-left: auto; }
   .screen { height: 460px; }
   .chaos { height: 520px; }
+}
+@media (max-width: 600px) {
+  .screen { height: 600px; }
+  .strip { right: 16px; width: auto; bottom: auto; }
+  .peek { left: 16px; right: 16px; top: auto !important; bottom: 76px; }
+  .team { left: 16px; right: 16px; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
