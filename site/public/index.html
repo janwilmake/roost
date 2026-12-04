@@ -27,15 +27,17 @@
 
 <main>
 <section class="hero">
+  <div class="intro" id="intro" aria-hidden="true"></div>
   <div class="wrap">
     <div>
-      <span class="eyebrow">Claude Code, for teams</span>
-      <h1>See what your team's <em>agents</em> are working on.</h1>
-      <p class="lede">Every session, yours and your team's, on one strip. Grouped by goal.</p>
-      <div class="cta"><a class="btn primary" href="/download">Download for Mac</a><a class="btn" href="#how">See how</a></div>
-      <p class="fine">Free to start · macOS 13+ · Apple Silicon</p>
+      <div class="coop-spot" id="coopSpot"></div>
+      <span class="eyebrow late">Claude Code, for teams</span>
+      <h1 class="late">See what your team's <em>agents</em> are working on.</h1>
+      <p class="lede late">Every session, yours and your team's, on one strip. Grouped by goal.</p>
+      <div class="cta late"><a class="btn primary" href="/download">Download for Mac</a><a class="btn" href="#how">See how</a></div>
+      <p class="fine late">Free to start · macOS 13+ · Apple Silicon</p>
     </div>
-    <div class="screen" role="img" aria-label="The Roost strip with three goals, Launch v2, Customers and Security, each holding session tiles of different teammates. Some tiles work, some wait for you.">
+    <div class="screen late" role="img" aria-label="The Roost strip with three goals, Launch v2, Customers and Security, each holding session tiles of different teammates. Some tiles work, some wait for you.">
       <div class="strip" id="strip"></div>
       <div class="peek" id="peek"></div>
       <div class="team"><div class="faces" id="faces"></div><span id="count"></span></div>
@@ -96,7 +98,7 @@
 
 <section class="end">
   <div class="wrap reveal">
-    <img src="/favicon.svg" alt="">
+    <div id="coop"></div>
     <h2>Know what everyone is working on.</h2>
     <div class="cta"><a class="btn primary" href="/download">Download for Mac</a></div>
   </div>
@@ -146,6 +148,7 @@ const inner = (tile) => tile.photo
 // The hero strip: goals and tiles pop in, then the peek walks over them.
 const strip = document.getElementById('strip');
 let delay = 0.2;
+window.startStrip = function startStrip() {
 for (const goal of GOALS) {
   strip.insertAdjacentHTML('beforeend', `<div class="goal" style="animation-delay:${delay}s">${goal.name} <small>${goal.tiles.length}</small></div>`);
   delay += 0.1;
@@ -162,7 +165,7 @@ document.getElementById('faces').innerHTML = Object.entries(PEOPLE).map(([key, [
 document.getElementById('count').textContent = `${Object.keys(PEOPLE).length} people · ${all.length} sessions`;
 
 const peek = document.getElementById('peek');
-const tileEls = [...document.querySelectorAll('.t')];
+let tileEls = [];
 let at = 0;
 function showPeek() {
   const tile = all[at];
@@ -173,7 +176,9 @@ function showPeek() {
   peek.innerHTML = `<div class="row"><span class="em">${tile.photo ? `<img src="${tile.photo}" alt="">` : tile.e}</span><div><b>${tile.t}</b><div class="meta"><i class="dot ${dot}"></i>${text} · ${tile.goal}</div></div></div><p>${tile.note}</p><div class="owner"><span>${face(tile.who)}</span>${name.split(',')[0]}'s session</div>`;
   at = (at + 1) % all.length;
 }
+tileEls = [...document.querySelectorAll('.t')];
 setTimeout(() => { showPeek(); setInterval(showPeek, 2600); }, delay * 1000 + 400);
+}
 
 // The pain: scattered terminal windows sort themselves into goals, and back.
 const chaos = document.getElementById('chaos');
@@ -239,6 +244,31 @@ new IntersectionObserver(([entry]) => {
 
 const reveal = new IntersectionObserver((entries) => entries.forEach((entry) => entry.isIntersecting && entry.target.classList.add('in')), { threshold: 0.15 });
 document.querySelectorAll('.reveal').forEach((el) => reveal.observe(el));
+</script>
+<script type="module">
+import { coop } from '/rooster.js';
+document.getElementById('coop').innerHTML = coop(5);
+// The opening: the rooster walks in, its chicks pop up and it crows; then the scene takes its place above the headline.
+const intro = document.getElementById('intro');
+const spot = document.getElementById('coopSpot');
+intro.innerHTML = coop(3, { intro: true });
+let done = false;
+function settle() {
+  if (done) return;
+  done = true;
+  const from = intro.getBoundingClientRect();
+  const to = spot.getBoundingClientRect();
+  intro.style.transform = `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width})`;
+  setTimeout(() => {
+    spot.append(intro.firstElementChild);
+    intro.remove();
+    document.body.classList.add('ready');
+    setTimeout(window.startStrip, 500);
+  }, 650);
+}
+const quick = matchMedia('(prefers-reduced-motion: reduce)').matches;
+setTimeout(settle, quick ? 0 : 2900);
+intro.addEventListener('click', settle);
 </script>
 </body>
 </html>

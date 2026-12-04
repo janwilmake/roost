@@ -145,7 +145,6 @@ h2 { font: 600 clamp(34px, 4.6vw, 54px)/1.08 var(--serif); letter-spacing: -0.02
 
 /* Closing */
 .end { padding: 100px 0 120px; text-align: center; border-top: 1px solid var(--line); background: radial-gradient(60% 80% at 50% 100%, rgba(204, 84, 43, 0.18), transparent 70%); }
-.end img { width: 64px; height: 64px; animation: bob 3s ease-in-out infinite; }
 .end .cta { justify-content: center; margin-top: 28px; }
 footer { padding: 28px 0; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 footer .wrap { display: flex; gap: 20px; }
@@ -193,3 +192,37 @@ footer span { margin-right: auto; }
 .win .em img.logo { position: absolute; right: 6px; bottom: 6px; width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--bg); }
 .chaos.sorted .win .em .who { position: absolute; right: 6px; bottom: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--bg); background: #1e2a4a; font-size: 13px; overflow: hidden; }
 .win .who img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* The coop: the rooster and its chicks, in pixels */
+.coop { display: block; width: min(440px, 90%); height: auto; margin: 0 auto 28px; image-rendering: pixelated; }
+.coop .bob { animation: px-bob 1.6s steps(2) infinite; }
+.coop .hop { animation: px-hop 0.9s steps(3) infinite; }
+.coop .h1 { animation-delay: 0.3s; }
+.coop .h2 { animation-delay: 0.6s; }
+.coop .crow { opacity: 0; animation: px-crow 4s steps(1) infinite; }
+.coop .blink { animation: px-blink 3.2s steps(1) infinite; }
+.brand img { image-rendering: pixelated; }
+@keyframes px-bob { 50% { transform: translateY(-1px); } }
+@keyframes px-hop { 33% { transform: translateY(-2px); } 66% { transform: none; } }
+@keyframes px-crow { 0%, 70% { opacity: 0; } 72%, 92% { opacity: 1; } }
+@keyframes px-blink { 0%, 94% { opacity: 1; } 95%, 100% { opacity: 0; } }
+
+/* The opening scene, then the hero */
+.intro { position: absolute; z-index: 3; left: 50%; top: 120px; width: min(620px, 84vw); margin-left: calc(min(620px, 84vw) / -2); transform-origin: top left; transition: transform 0.65s cubic-bezier(0.6, 0, 0.2, 1); cursor: pointer; }
+.intro .coop { width: 100%; margin: 0; }
+.coop-spot { width: 210px; margin-bottom: 14px; }
+.coop-spot .coop { width: 100%; margin: 0; }
+.coop .walk { animation: px-walk 0.7s steps(7) both; }
+.coop .enter { animation: px-up 0.35s steps(4) both; }
+.coop.opening .crow { animation-delay: -1.1s; }
+.late { opacity: 0; transform: translateY(18px); transition: opacity 0.7s, transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.screen.late { transform: translateX(40px) scale(0.97); transition-duration: 0.9s; }
+.ready .late { opacity: 1; transform: none; }
+.ready h1.late { transition-delay: 0.1s; }
+.ready .lede.late { transition-delay: 0.25s; }
+.ready .cta.late { transition-delay: 0.4s; }
+.ready .fine.late { transition-delay: 0.5s; }
+.ready .screen.late { transition-delay: 0.35s; }
+@keyframes px-walk { from { transform: translateX(-16px); } to { transform: none; } }
+@keyframes px-up { from { transform: translateY(7px); opacity: 0; } 25% { opacity: 1; } to { transform: none; opacity: 1; } }
+.peek:empty { opacity: 0; }
