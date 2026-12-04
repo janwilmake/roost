@@ -44,7 +44,7 @@ node bin/roost-host.js unit > ~/.config/systemd/user/roost-host.service
 systemctl --user daemon-reload && systemctl --user enable --now roost-host && loginctl enable-linger $USER
 ```
 
-Open `claude` once in each clone, so Claude trusts the repo before a handed session starts there. Each session runs in a detached `screen` named `roost-<id>`; `screen -r roost-<id>` shows it.
+Add the roost skill and the picture hook, as in steps 5 and 6 of the README's install, so the sessions on the server set their own title, notes and picture. Open `claude` once in each clone, so Claude trusts the repo before a handed session starts there. Each session runs in a detached `screen` named `roost-<id>`; `screen -r roost-<id>` shows it.
 
 ## Parts
 

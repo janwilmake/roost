@@ -26,7 +26,7 @@ if [ -n "$missing" ]; then
       if .color then empty else "\"color\": \"#<dark color in the hue of the picture, every channel at hex 32 or below>\"" end,
       if .notes then empty else "\"notes\": \"About: <one line on what this session is for>\"" end
     ] | join(", ")' <<<"$session")
-  message="Roost (the session strip on this Mac) has no $missing for this session yet. Set them in this turn with this one command. Fill in each <…>, and write \\n for a new line in the notes. If the subject is not clear yet, pick an emoji for what the user asked; you can change it later. For one person or one organization, a photo or logo is better: see the roost skill.
+  message="Roost (the strip of session tiles) has no $missing for this session yet. Set them in this turn with this one command. Fill in each <…>, and write \\n for a new line in the notes. If the subject is not clear yet, pick an emoji for what the user asked; you can change it later. For one person or one organization, a photo or logo is better: see the roost skill.
 
 curl -s -o /dev/null -w '%{http_code}\\n' -X POST -H 'content-type: application/json' --data-binary @- http://127.0.0.1:4777/api/sessions/$id <<'JSON'
 {$fields}
