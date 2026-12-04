@@ -5,7 +5,7 @@
   "routes": [{ "pattern": "roostmac.com", "custom_domain": true }, { "pattern": "www.roostmac.com", "custom_domain": true }],
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
-    "BILLING": "off",
+    "BILLING": "on",
     "TEAM_MONTH_CENTS": "2000",
     "TEAM_YEAR_CENTS": "19200",
     "CURRENCY": "usd",
