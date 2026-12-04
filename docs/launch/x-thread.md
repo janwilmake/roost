@@ -50,7 +50,7 @@ Limits: Terminal.app only (no iTerm2/Ghostty yet), macOS 13+, Apple Silicon. It 
 
 The code is MIT on GitHub: https://github.com/janwilmake/roost
 
-The app: 14-day trial with everything, then free for up to 3 sessions. $49 once for unlimited sessions and all 1.x updates. You pay for the ready-made app; you can also build it yourself.
+Price: the Mac app is free for your own sessions, with no limit, and the source is MIT on GitHub (https://github.com/janwilmake/roost). Roost Team, for circles, is $20 per member a month ($16 yearly), with 14 days free per circle.
 
 ---
 

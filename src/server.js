@@ -731,6 +731,8 @@ async function cloudRoute(path, body) {
     return done(await cloud.setFolderRule(body.prefix, body.circles.filter((id) => typeof id === 'string')));
   }
   if (path === '/api/cloud/circles') return done(await cloud.createCircle(String(body.name ?? '')));
+  const plan = /^\/api\/cloud\/circles\/([\w-]+)\/(checkout|portal)$/.exec(path);
+  if (plan) return done({ url: await cloud.billing(plan[1], plan[2], body.interval === 'year' ? 'year' : 'month') });
   const circle = /^\/api\/cloud\/circles\/([\w-]+)\/(invite|leave)$/.exec(path);
   if (circle) return done(circle[2] === 'invite' ? { link: await cloud.invite(circle[1], body.permission === 'watch' ? 'watch' : 'takeover') } : await cloud.leave(circle[1]).then(() => cloud.status()));
   const member = /^\/api\/cloud\/circles\/([\w-]+)\/members\/([\w-]+)$/.exec(path);

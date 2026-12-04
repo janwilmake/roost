@@ -10,7 +10,7 @@ Roost is for one person who runs many Claude Code sessions at once in Terminal o
 
 Download the app from [roostmac.com](https://roostmac.com): open the DMG and drag Roost to Applications. Roost needs a Mac with Apple Silicon, macOS 13 or later, and Claude Code in Terminal.app. On first launch it offers to connect to Claude Code: it adds the `roost` skill and the picture hook, so sessions set their own pictures, notes and badges.
 
-Roost is free for 14 days with every session. After that it shows 3 sessions; a $49 license shows them all, on all your Macs, with every 1.x update. To enter a key, right-click the rooster and choose Enter License…, or use the Activate button on the page after payment.
+The Mac app is free for your own sessions, with no limit. Roost Team, for circles, is $20 per member a month, or $16 when paid yearly. Every circle starts with 14 days free; an admin subscribes from the circle's menu (right-click the rooster, Circles).
 
 The code stays open source under the MIT license. You can also build Roost yourself from this repository.
 
@@ -38,7 +38,7 @@ Roost is a strip of app-style tiles that stays on top in the top-left corner of 
 | Click a topic             | It expands or collapses.                                                      |
 | Right-click a topic       | Expand or Collapse, Rename, Delete Topic. Deleting keeps the sessions.        |
 | Click the rooster         | Fold every tile into the rooster, or bring them back.                         |
-| Right-click the rooster   | Wide Mode, Restart All Sessions…, Connect to Claude Code…, Buy Roost… or Enter License…, Quit Roost. Quit Roost stops its server too; the sessions keep running. |
+| Right-click the rooster   | Wide Mode, Restart All Sessions…, Connect to Claude Code…, Circles, Quit Roost. Quit Roost stops its server too; the sessions keep running. |
 | Drag the rooster          | The strip moves on every screen.                                              |
 | Click the + tile          | Start a session in a frequent folder or a new one, resume a recent one, or wake a snoozed one. |
 | Right-click the rooster, Circles | Sign in, make a circle, copy its invite link, join one, set who can take over, share the new sessions of a folder. |
@@ -259,5 +259,4 @@ Settings for tests: `ROOST_PORT`, `ROOST_HOME`, `ROOST_SESSIONS_DIR`, `ROOST_HIS
 
 - `scripts/package.sh` builds `build/dist/Roost.dmg`, with Node inside the app. With `SIGN_IDENTITY` (a Developer ID Application identity) and `NOTARY_PROFILE` (from `xcrun notarytool store-credentials`), it signs and notarizes the DMG too.
 - Upload the DMG as `Roost.dmg` to a GitHub release. The site's `/download` sends people to the latest one.
-- The website is in `site/`: a Cloudflare Worker with the landing page, Stripe Checkout at `/buy`, and the license key at `/thanks`. Run `npm test` there. Deploy with `npx wrangler d1 migrations apply roost-cloud --remote` and `npx wrangler deploy`, after you set two secrets: `STRIPE_SECRET_KEY` and `LICENSE_PRIVATE_KEY`.
-- A license key is an Ed25519 signature that the app checks offline. The public key is in `app/main.swift`. The private key never goes in this repository.
+- The website is in `site/`: a Cloudflare Worker with the landing page, the circles API and Roost Team billing (`site/src/billing.js`). Run `npm test` there. Deploy with `npx wrangler d1 migrations apply roost-cloud --remote` and `npx wrangler deploy`. Billing needs two secrets, `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (a Stripe webhook to `/api/cloud/stripe` for `checkout.session.completed` and `customer.subscription.*`), and the var `BILLING=on`.

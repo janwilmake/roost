@@ -186,3 +186,7 @@ body.join-page > main.join { max-width: 640px; width: auto; margin: 0 auto; padd
 .watch-log .turn.user .bubble.prose code { background: color-mix(in srgb, var(--bg) 45%, transparent); }
 .watch-log .turn.user .bubble.folded { max-height: 240px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 65%, transparent); mask-image: linear-gradient(#000 65%, transparent); }
 .watch-log .turn.user .more { align-self: flex-end; margin: 2px 4px 0; padding: 2px 4px; border: 0; background: none; color: var(--link); font: 600 13px var(--sans); cursor: pointer; }
+
+.plan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 4px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); font-size: 13px; color: var(--muted); }
+.plan-bar span { margin-right: auto; }
+.plan-bar.locked { border-color: color-mix(in srgb, var(--red, #ff453a) 50%, transparent); color: var(--text); }

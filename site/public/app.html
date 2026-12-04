@@ -20,7 +20,7 @@
   <p id="error" class="error"></p>
 </main>
 <script type="module">
-import { avatar, escapeHtml, initials, load, syncAll } from '/cloud-web.js';
+import { api, avatar, escapeHtml, initials, load, syncAll } from '/cloud-web.js';
 const state = load();
 const keys = Object.fromEntries(Object.entries(state.circles).map(([id, circle]) => [id, circle.key]));
 const $ = (id) => document.getElementById(id);
@@ -59,6 +59,21 @@ function tile(session, me) {
     <span class="pic${session.photo ? ' photo' : ''}" style="${session.color && !session.photo ? `background:${escapeHtml(session.color)}` : ''}">${face}${count}<span class="who" title="${escapeHtml(session.owner)}">${avatar(session.ownerPhoto, initials(session.owner))}</span></span>
     <span class="txt"><span class="name">${escapeHtml(session.title)}</span><span class="line"><i class="dot"></i>${escapeHtml(label)}${session.since && cls !== 'snoozed' ? ` · ${ago(session.since)}` : ''}</span></span>
   </a>`;
+}
+
+/** The circle's plan: the trial days left, or a lock, with the admin's buttons to subscribe or manage it. */
+function planBar(circle) {
+  const plan = circle.billing;
+  if (!plan?.enabled) return '';
+  const admin = circle.role === 'admin';
+  const days = Math.max(0, Math.ceil((plan.trialEndsAt - Date.now()) / 86_400_000));
+  const text = plan.status === 'active' ? `Roost Team, paid ${plan.interval === 'year' ? 'yearly' : 'monthly'}`
+    : plan.status === 'locked' ? 'The free trial has ended. Nothing is shared until an admin subscribes.'
+    : `Free trial: ${days} day${days === 1 ? '' : 's'} left`;
+  const buttons = !admin ? '' : plan.status === 'active'
+    ? `<button class="pill" data-plan="portal" data-circle="${escapeHtml(circle.id)}">Manage plan</button>`
+    : `<button class="pill on" data-plan="month" data-circle="${escapeHtml(circle.id)}">Subscribe: $20 per member a month</button><button class="pill" data-plan="year" data-circle="${escapeHtml(circle.id)}">Yearly: $16 a month</button>`;
+  return `<div class="plan-bar ${plan.status}"><span>${text}</span>${buttons}</div>`;
 }
 
 function matches(session, me) {
@@ -102,6 +117,7 @@ function draw() {
         <div><h1>${escapeHtml(circle.name)}</h1><div class="sc-sub">${all.length} shared session${all.length === 1 ? '' : 's'} · ${circle.members.length} member${circle.members.length === 1 ? '' : 's'} · click a session to watch it live</div></div>
         <div class="people">${people}</div>
       </div>
+      ${planBar(circle)}
       <div class="pills">${chip('all', 'Everything', all.length)}${chip('waiting', 'Waiting for you', waiting)}${chip('working', 'Working', working)}${chip('mine', 'Mine', all.filter((session) => session.ownerId === user.id).length)}</div>
       ${body || '<p class="empty">Nothing to show here.</p>'}
     </div>`;
@@ -115,7 +131,20 @@ function filter() {
   for (const group of document.querySelectorAll('[data-group]')) group.hidden = Boolean(words) && !group.querySelector('.stile:not([hidden])');
 }
 
-$('circles').addEventListener('click', (event) => {
+$('circles').addEventListener('click', async (event) => {
+  const plan = event.target.closest('[data-plan]');
+  if (plan) {
+    plan.disabled = true;
+    try {
+      const page = plan.dataset.plan === 'portal' ? 'portal' : 'checkout';
+      const { url } = await api('POST', `circles/${plan.dataset.circle}/billing/${page}`, { body: { interval: plan.dataset.plan } });
+      location.href = url;
+    } catch (failure) {
+      $('error').textContent = failure.message;
+      plan.disabled = false;
+    }
+    return;
+  }
   const head = event.target.closest('.shead');
   const pick = event.target.closest('[data-show]');
   if (head) {

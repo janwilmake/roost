@@ -27,7 +27,7 @@ What it doesn't do (yet):
 - Those session files aren't a documented format, so a Claude Code update can break it until I push a fix.
 - Not notarized yet, so the first launch needs System Settings → Privacy & Security → Open Anyway.
 
-Price: the source is MIT on GitHub (https://github.com/janwilmake/roost), so you can build it yourself. The ready-made app has a 14-day trial with everything, then stays free for up to 3 sessions. A $49 one-time license gives unlimited sessions and all 1.x updates, with a 14-day refund.
+Price: the Mac app is free for your own sessions, with no limit, and the source is MIT on GitHub (https://github.com/janwilmake/roost). Roost Team, for circles, is $20 per member a month ($16 yearly), with 14 days free per circle.
 
 https://roostmac.com
 

@@ -189,7 +189,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       seen.add(remote.id);
       const key = keyOf(remote.id);
       const circle = circles.get(remote.id) ?? { items: new Map(), cursor: 0 };
-      Object.assign(circle, { id: remote.id, name: remote.name, role: remote.role, permission: remote.permission, members: remote.members, handoffs: remote.handoffs, snapshots: remote.snapshots, cursor: remote.cursor });
+      Object.assign(circle, { id: remote.id, name: remote.name, role: remote.role, permission: remote.permission, billing: remote.billing ?? null, members: remote.members, handoffs: remote.handoffs, snapshots: remote.snapshots, cursor: remote.cursor });
       for (const item of remote.items) {
         const itemKey = `${item.kind}:${item.id}`;
         if (item.data === null || !key) {
@@ -665,6 +665,12 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return circle;
   }
 
+  /** A Stripe page for the circle's plan: checkout to subscribe, or the portal to manage it. */
+  async function billing(circleId, page, interval) {
+    const { url } = await api('POST', `circles/${circleId}/billing/${page}`, { body: { interval } });
+    return url;
+  }
+
   async function leave(circleId) {
     await api('DELETE', `circles/${circleId}/members/${me()}`);
     delete config.circles[circleId];
@@ -781,7 +787,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       signedIn: signedIn(),
       server: config.server,
       user: config.user,
-      circles: [...circles.values()].map(({ id, name, role, permission, members }) => ({ id, name, role, permission, members })),
+      circles: [...circles.values()].map(({ id, name, role, permission, billing, members }) => ({ id, name, role, permission, billing, members })),
       known: Object.entries(config.circles).map(([id, circle]) => ({ id, name: circle.name })),
       rules: config.rules,
       repos: config.repos,
@@ -804,5 +810,5 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   const remoteIds = () => [...remoteTiles().keys()];
 
-  return { tick, decorate, status, signUp, setPhoto, createCircle, invite, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
+  return { tick, decorate, status, signUp, setPhoto, createCircle, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
 }

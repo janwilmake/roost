@@ -24,17 +24,24 @@
 
 <main class="wrap doc">
   <h1>Privacy</h1>
-  <p class="muted">Last updated 2 December 2026</p>
+  <p class="muted">Last updated 4 December 2026</p>
 
-  <p>The short version: the Roost app sends nothing anywhere, and this website does not track you.</p>
+  <p>The short version: the Roost app keeps your sessions on your Mac. What you share with a circle is encrypted on your Mac, so our server cannot read it. This website does not track you.</p>
 
   <h2>The app</h2>
   <ul>
-    <li>Roost runs only on your Mac. It has no account and no cloud.</li>
-    <li>It sends no data anywhere: no telemetry, no analytics, no crash reports.</li>
-    <li>It checks your license key offline, on your Mac.</li>
-    <li>What Roost stores, such as session titles, pictures, colors and notes, stays on your Mac in <code>~/.roost</code>.</li>
+    <li>Roost reads the files Claude Code writes on your Mac. What it stores, such as session titles, pictures, colors and notes, stays in <code>~/.roost</code>.</li>
+    <li>It sends no telemetry, no analytics and no crash reports.</li>
     <li>Its local API listens only on <code>127.0.0.1</code>, so only programs on your own Mac can reach it.</li>
+    <li>Nothing leaves your Mac until you join a circle and share a session with it.</li>
+  </ul>
+
+  <h2>Circles</h2>
+  <ul>
+    <li>A circle runs through our server at roostmac.com, hosted by Cloudflare.</li>
+    <li>What you share with a circle, such as session titles, notes, pictures, transcripts, code changes and suggested prompts, is encrypted on your Mac with the circle's key. The key travels only in the invite link, after the #, which browsers do not send to a server. Our server stores this data but cannot read it.</li>
+    <li>Our server can read: your name and picture, the names of your circles, who is in them, and when you were last online.</li>
+    <li>When you leave a circle, what you shared leaves it with you and is deleted from the server.</li>
   </ul>
 
   <h2>This website</h2>
@@ -44,17 +51,17 @@
     <li>The fonts load from Google Fonts, which sees the request for them.</li>
   </ul>
 
-  <h2>Buying a license</h2>
-  <p>Stripe handles the payment. Your card details go to Stripe and never reach Wilmake B.V. Stripe shares the details of the sale with the seller, such as your name, email address, country and the amount paid. Those are used only to deliver your license, answer your questions, handle refunds and keep the records that tax law requires. They are not sold or shared for marketing.</p>
+  <h2>Paying</h2>
+  <p>Stripe handles the payment. Your card details go to Stripe and never reach W. Stripe shares the details of the subscription with W, such as your name, email address, country and the amounts paid. Those are used only to run your plan, answer your questions, handle refunds and keep the records that tax law requires. They are not sold or shared for marketing.</p>
   <p>Stripe's own privacy policy applies to what Stripe does with your data.</p>
 
   <h2>Your rights</h2>
-  <p>You can ask what data about you is kept, ask to correct it, or ask to delete it, except for records the law requires to be kept. Reply to your receipt email to ask.</p>
+  <p>You can ask what data about you is kept, ask to correct it, or ask to delete it, except for records the law requires to be kept. Mail <a href="mailto:jan@wilmake.com">jan@wilmake.com</a> to ask.</p>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>Sold by Wilmake B.V., Amsterdam · KvK 42216559 · <a href="mailto:jan@wilmake.com">jan@wilmake.com</a></span>
+    <span>Sold by W, Groningen · KvK 64843769 · VAT NL002291615B66 · <a href="mailto:jan@wilmake.com">jan@wilmake.com</a></span>
     <nav aria-label="Footer">
       <a href="/">Home</a>
       <a href="/terms">Terms</a>

@@ -25,7 +25,7 @@ Limits, so you don't have to find out yourself:
 - The session files aren't documented by Anthropic, so a Claude Code update can break the list until I ship a fix.
 - The app isn't notarized yet, so the first open needs System Settings → Privacy & Security → Open Anyway.
 
-Pricing: the source is MIT on GitHub (https://github.com/janwilmake/roost), and you can build it yourself. The ready-made app is a 14-day trial with everything, then free for up to 3 sessions. A $49 one-time license unlocks unlimited sessions and includes every 1.x update. That money is what pays for my time on it.
+Price: the Mac app is free for your own sessions, with no limit, and the source is MIT on GitHub (https://github.com/janwilmake/roost). Roost Team, for circles, is $20 per member a month ($16 yearly), with 14 days free per circle.
 
 The obvious question is whether Anthropic will ship this inside Claude Code. They might. Roost adds no lock-in, so if they do, you uninstall it and nothing about your sessions changes.
 

@@ -1,7 +1,5 @@
 # Product Hunt
 
-The pricing lines below assume the plan that is waiting for a decision: the Mac app free, Team free during the beta.
-
 ## Name
 
 Roost
@@ -16,7 +14,7 @@ Developer Tools, Artificial Intelligence, Productivity
 
 ## Description (260 characters max)
 
-One strip with every Claude Code session, yours and your team's, grouped by goal. See which one waits for you, watch any session live, and hand one to a teammate or a server for the night. End-to-end encrypted, open source, free during the beta.
+One strip with every Claude Code session, yours and your team's, grouped by goal. See which one waits for you, watch any session live, and hand one to a teammate or a server for the night. End-to-end encrypted, open source, the Mac app free.
 
 ## Gallery (1270 × 760)
 
@@ -55,6 +53,6 @@ The first question is always security, so:
 
 The limits, to be upfront: Terminal.app only for now (no iTerm2 or Ghostty yet), macOS 13+ on Apple Silicon, and it reads Claude Code's own session files, so an update on their side can break it until I ship a fix.
 
-The Mac app is free. Circles for your team are free during the beta.
+The Mac app is free. Roost Team, for circles, is $20 per member a month ($16 yearly), and every circle starts with 14 days free.
 
 How does your team keep track of its agents today?
