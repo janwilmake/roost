@@ -296,6 +296,14 @@ export function ruleSnoozeEnd(rules, date) {
   return null;
 }
 
+/** The topic a new session in this folder joins: the one of the longest folder rule that holds the folder. */
+export function topicForFolder(rules, cwd) {
+  const rule = (rules ?? [])
+    .filter((candidate) => cwd && (cwd === candidate.prefix || cwd.startsWith(`${candidate.prefix.replace(/\/$/, '')}/`)))
+    .sort((a, b) => b.prefix.length - a.prefix.length)[0];
+  return rule?.topic ?? null;
+}
+
 /** Moves a session that joins a topic to just after the topic's last session, so the topic keeps its place. */
 export function moveIntoTopic(order, id, memberIds) {
   const members = new Set(memberIds);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyNewOrder, parseBounds, cleanTitle, deriveStatus, isSameProcess, locate, mergeOrder, parseProcesses, parseTabs, summarizeHistory, lastAiTitle, waitingForUs, ruleSnoozes, ruleSnoozeEnd, moveIntoTopic, isShownSession, wipStart, wipChange, WIP_MAX_MS, waitingForTeam, inProgress, deadlines, restartArgs, workingTabCount, lightColor } from '../src/sessions.js';
+import { applyNewOrder, parseBounds, cleanTitle, deriveStatus, isSameProcess, locate, mergeOrder, parseProcesses, parseTabs, summarizeHistory, lastAiTitle, waitingForUs, ruleSnoozes, ruleSnoozeEnd, moveIntoTopic, isShownSession, wipStart, wipChange, WIP_MAX_MS, waitingForTeam, inProgress, deadlines, restartArgs, workingTabCount, lightColor, topicForFolder } from '../src/sessions.js';
 import { validatePatch, validateTopicPatch } from '../src/store.js';
 import { otherTabs, shellChildren } from '../src/restart.js';
 
@@ -323,4 +323,13 @@ test('a dark color turns pale in its own hue for light mode, and a gray stays gr
   assert.equal(lightColor('#3c1612'), '#f5c3be');
   assert.equal(lightColor('#0c2d12'), '#bef5c8');
   assert.equal(lightColor('#202020'), '#eeeeee');
+});
+
+test('a new session joins the topic of the longest folder rule that holds its folder', () => {
+  const rules = [{ prefix: '/home/cody', topic: 'cody' }, { prefix: '/home/cody/work/private', topic: 'private' }];
+  assert.equal(topicForFolder(rules, '/home/cody/work/hyre'), 'cody');
+  assert.equal(topicForFolder(rules, '/home/cody'), 'cody');
+  assert.equal(topicForFolder(rules, '/home/cody/work/private/x'), 'private');
+  assert.equal(topicForFolder(rules, '/home/codyx'), null);
+  assert.equal(topicForFolder(undefined, '/home/cody'), null);
 });

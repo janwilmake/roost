@@ -12,6 +12,7 @@ import {
   locate,
   mergeOrder,
   moveIntoTopic,
+  topicForFolder,
   parseProcesses,
   parseTabs,
   lastAiTitle,
@@ -245,9 +246,14 @@ async function snapshot() {
       parked: true,
     }));
 
+  const known = new Set(store.state.order);
   const merged = mergeOrder(store.state.order, [...live, ...parkedTiles].map(({ file }) => file.sessionId));
   if (merged.length !== store.state.order.length) {
     store.setOrder(merged);
+    // A new session in a folder with a topic rule joins that topic.
+    for (const { file } of live) {
+      if (!known.has(file.sessionId)) fileIntoFolderTopic(file);
+    }
     changed = true;
   }
 
@@ -521,6 +527,28 @@ function nextFlash() {
   });
 }
 
+function fileIntoFolderTopic(file) {
+  const topic = topicForFolder(store.state.folderTopics, file.cwd);
+  if (!topic || store.get(file.sessionId).topic || !store.state.topics.some((candidate) => candidate.id === topic)) return;
+  const members = Object.entries(store.state.sessions).filter(([, saved]) => saved.topic === topic).map(([other]) => other);
+  store.setOrder(moveIntoTopic(store.state.order, file.sessionId, members));
+  store.update(file.sessionId, { topic });
+}
+
+/** Sessions in the folder go into the topic of that name: the ones there now without a topic, and every new one. */
+async function setFolderTopic(body) {
+  if (typeof body.prefix !== 'string' || !isAbsolute(body.prefix)) return { status: 400, body: { error: 'Bad folder' } };
+  const prefix = body.prefix.replace(/\/+$/, '') || '/';
+  const { name, share } = validateTopicPatch({ name: body.name, ...('share' in body ? { share: body.share } : {}) });
+  const topic = store.state.topics.find((candidate) => candidate.name === name) ?? store.addTopic(name);
+  if (share) store.updateTopic(topic.id, { share });
+  store.state.folderTopics = [...(store.state.folderTopics ?? []).filter((rule) => rule.prefix !== prefix), { prefix, topic: topic.id }];
+  const { live } = await loadLive();
+  for (const { file } of live) fileIntoFolderTopic(file);
+  await store.save();
+  return { status: 200, body: { id: topic.id, ...(await freshSnapshotAfterWrite()) } };
+}
+
 async function createTopic(body) {
   const { name } = validateTopicPatch({ name: body.name });
   const sessionIds = body.sessionIds ?? [];
@@ -587,6 +615,7 @@ async function handleApi(req, url) {
   const cloudResult = await cloudRoute(url.pathname, body);
   if (cloudResult) return cloudResult;
   if (url.pathname === '/api/topics') return createTopic(body);
+  if (url.pathname === '/api/folder-topic') return setFolderTopic(body);
   if (url.pathname === '/api/start') return startSession(body.cwd);
   if (url.pathname === '/api/resume') return resumeSession(body.id);
   if (url.pathname === '/api/restart-all') {

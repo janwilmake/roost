@@ -4,6 +4,7 @@
 //
 //   roost-host join <invite link> [--name Cody] [--no-auto-accept]   sign in as a bot account and join a circle
 //   roost-host share <folder> <circle name or id> [...]                new sessions under the folder share with the circles
+//   roost-host topic <folder> <topic> [circle ...]                    sessions under the folder go into the topic, shared with the circles
 //   roost-host repo <folder>                                           a clone that sessions handed to this host restore into
 //   roost-host status                                                  the account, the circles and the rules
 //   roost-host run                                                     the server; run it under systemd (see `roost-host unit`)
@@ -44,6 +45,7 @@ async function connect() {
       join: async (link) => (await call('/api/cloud/join', { link })).circle,
       setSettings: (patch) => call('/api/cloud/settings', patch),
       setFolderRule: (prefix, circles) => call('/api/cloud/folder-rule', { prefix, circles }),
+      setFolderTopic: (prefix, name, share) => call('/api/folder-topic', { prefix, name, ...(share.length ? { share } : {}) }),
     };
   }
   const { openStore } = await import('../src/store.js');
@@ -92,6 +94,16 @@ WantedBy=default.target`);
     await cloud.setFolderRule(resolve(folder), ids);
     return console.log(`New sessions under ${resolve(folder)} share with ${names.join(', ')}.`);
   }
+  if (command === 'topic') {
+    const [folder, name, ...names] = args;
+    if (!folder || !name) return fail('Usage: roost-host topic <folder> <topic name> [circle name or id ...]');
+    const { known } = await cloud.status();
+    const ids = names.map((circle) => known.find((candidate) => candidate.id === circle || candidate.name.toLowerCase() === circle.toLowerCase())?.id);
+    if (ids.includes(undefined)) return fail(`Unknown circle. Known: ${known.map((circle) => circle.name).join(', ') || 'none'}`);
+    if (!cloud.setFolderTopic) return fail('Start the server first: roost-host run, or systemctl --user start roost-host.');
+    await cloud.setFolderTopic(resolve(folder), name, ids);
+    return console.log(`Sessions under ${resolve(folder)} go into the topic ${name}${names.length ? `, shared with ${names.join(', ')}` : ''}.`);
+  }
   if (command === 'repo') {
     if (!args[0]) return fail('Usage: roost-host repo <folder of a git clone>');
     await cloud.setSettings({ repo: { path: resolve(args[0]) } });
@@ -106,7 +118,7 @@ WantedBy=default.target`);
     console.log(`  take sessions handed to it: ${status.autoAccept ? 'yes' : 'no'}`);
     return;
   }
-  fail('Usage: roost-host join|share|repo|status|run|unit');
+  fail('Usage: roost-host join|share|topic|repo|status|run|unit');
 }
 
 function fail(message) {
