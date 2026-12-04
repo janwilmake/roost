@@ -64,56 +64,53 @@ enum Palette {
 
 func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: y) }
 
-func eggPath() -> NSBezierPath {
-    let egg = NSBezierPath()
-    egg.move(to: point(50, 97))
-    egg.curve(to: point(90, 38), controlPoint1: point(73, 97), controlPoint2: point(90, 63))
-    egg.curve(to: point(50, 3), controlPoint1: point(90, 15), controlPoint2: point(72, 3))
-    egg.curve(to: point(10, 38), controlPoint1: point(28, 3), controlPoint2: point(10, 15))
-    egg.curve(to: point(50, 97), controlPoint1: point(10, 63), controlPoint2: point(27, 97))
-    egg.close()
-    return egg
-}
+/// The logo, a pixel rooster: one letter per pixel, the top row first. The site draws the same rows (site/public/rooster.js).
+let roosterPixels = [
+    "......RR.R....",
+    ".....RRRRR....",
+    ".....BBBBB....",
+    "....BBBEBBYY..",
+    "....BBBBBBYYY.",
+    "....BBBBBW....",
+    ".D..BBBBBW....",
+    "DDD.BBBBBB....",
+    "DDDBBBBBBBB...",
+    ".DDBBBDDBBBB..",
+    "..BBBBBDDBBB..",
+    "...BBBBBBBB...",
+    ".....O..O.....",
+    "....OO.OO.....",
+]
 
-/// One closed line from beak to comb to tail. The y axis points up.
-func chickenPath() -> NSBezierPath {
-    let line = NSBezierPath()
-    line.move(to: point(85, 62))
-    line.line(to: point(72, 68))
-    line.curve(to: point(70, 75), controlPoint1: point(72, 71), controlPoint2: point(71, 73))
-    line.curve(to: point(61, 78), controlPoint1: point(73, 85), controlPoint2: point(62, 87))
-    line.curve(to: point(50, 78), controlPoint1: point(60, 89), controlPoint2: point(49, 89))
-    line.curve(to: point(43, 71), controlPoint1: point(46, 85), controlPoint2: point(38, 81))
-    line.curve(to: point(31, 53), controlPoint1: point(39, 62), controlPoint2: point(37, 55))
-    line.curve(to: point(11, 77), controlPoint1: point(25, 52), controlPoint2: point(20, 66))
-    line.curve(to: point(48, 20), controlPoint1: point(5, 50), controlPoint2: point(16, 20))
-    line.curve(to: point(71, 51), controlPoint1: point(68, 20), controlPoint2: point(80, 36))
-    line.line(to: point(74, 56))
-    line.close()
-    line.lineJoinStyle = .round
-    line.lineCapStyle = .round
-    return line
-}
+let roosterColors: [Character: NSColor] = [
+    "R": NSColor(srgbRed: 0.90, green: 0.28, blue: 0.23, alpha: 1),
+    "W": NSColor(srgbRed: 0.90, green: 0.28, blue: 0.23, alpha: 1),
+    "B": Palette.cream,
+    "D": NSColor(srgbRed: 0.79, green: 0.63, blue: 0.23, alpha: 1),
+    "E": NSColor(srgbRed: 0.10, green: 0.07, blue: 0.05, alpha: 1),
+    "Y": NSColor(srgbRed: 0.95, green: 0.69, blue: 0.20, alpha: 1),
+    "O": NSColor(srgbRed: 0.91, green: 0.53, blue: 0.23, alpha: 1),
+]
 
-/// Draws the logo, an outlined chicken in an egg, filling a square.
-func drawLogo(in rect: NSRect, egg: Bool = true) {
+/// Draws the logo filling a square: the rooster on a terracotta plate, rounded unless the plate fills the square.
+func drawLogo(in rect: NSRect, rounded: Bool = true) {
     NSGraphicsContext.saveGraphicsState()
-    let toRect = NSAffineTransform()
-    toRect.translateX(by: rect.minX, yBy: rect.minY)
-    toRect.scale(by: rect.width / 100)
-    toRect.concat()
-    if egg { NSGradient(starting: Palette.terracotta, ending: Palette.deepTerracotta)?.draw(in: eggPath(), angle: -90) }
-
-    let toEgg = NSAffineTransform()
-    toEgg.translateX(by: 17.7, yBy: 10.3)
-    toEgg.scale(by: 0.68)
-    toEgg.concat()
-    let chicken = chickenPath()
-    chicken.lineWidth = 6
-    Palette.cream.setStroke()
-    chicken.stroke()
-    Palette.cream.setFill()
-    NSBezierPath(ovalIn: NSRect(x: 58.5, y: 62, width: 7, height: 7)).fill()
+    Palette.terracotta.setFill()
+    if rounded {
+        NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.24, yRadius: rect.height * 0.24).fill()
+    } else {
+        rect.fill()
+    }
+    // Pixel art: hard edges, and each pixel a little larger than its cell so no hairline shows between two.
+    NSGraphicsContext.current?.shouldAntialias = false
+    let unit = rect.width / 18
+    for (row, line) in roosterPixels.enumerated() {
+        for (column, letter) in line.enumerated() {
+            guard let color = roosterColors[letter] else { continue }
+            color.setFill()
+            NSRect(x: rect.minX + CGFloat(column + 2) * unit, y: rect.maxY - CGFloat(row + 3) * unit, width: unit + 0.5, height: unit + 0.5).fill()
+        }
+    }
     NSGraphicsContext.restoreGraphicsState()
 }
 
@@ -129,10 +126,8 @@ func renderIcon(pixels: Int, to path: String) throws {
     toPixels.scale(by: CGFloat(pixels) / 1024)
     toPixels.concat()
 
-    // The logo on a full-bleed cream square: macOS rounds the corners itself, and puts an icon with transparent edges on a gray plate.
-    Palette.cream.setFill()
-    NSRect(x: 0, y: 0, width: 1024, height: 1024).fill()
-    drawLogo(in: NSRect(x: 76, y: 76, width: 872, height: 872))
+    // Full bleed: macOS rounds the corners itself, and puts an icon with transparent edges on a gray plate.
+    drawLogo(in: NSRect(x: 0, y: 0, width: 1024, height: 1024), rounded: false)
     NSGraphicsContext.restoreGraphicsState()
 
     guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
