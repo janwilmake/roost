@@ -155,3 +155,16 @@ test('a member leaves, and what they shared leaves the circle with them', async 
   assert.equal(after.snapshots.length, 0);
   assert.deepEqual((await call('GET', `circles/${circle.id}/transcripts/${SESSION}`, { token: jan.token })).body.chunks, []);
 });
+
+test('a member sets a picture that the circle sees; a session picture belongs to its session', async () => {
+  const { call, jan, marco, circle } = await circleWithMember();
+  assert.equal((await call('PATCH', 'me', { token: jan.token, body: { photo: 'data:image/jpeg;base64,/9j/4AAQ' } })).status, 200);
+  assert.equal((await call('PATCH', 'me', { token: marco.token, body: { photo: '🦀' } })).body.user.photo, '🦀');
+  assert.equal((await call('PATCH', 'me', { token: marco.token, body: { photo: '<img src=x>' } })).status, 400);
+  assert.equal((await call('PATCH', 'me', { token: marco.token, body: { photo: 'data:image/svg+xml;base64,AAAA' } })).status, 400);
+  const members = (await call('GET', 'sync', { token: marco.token })).body.circles[0].members;
+  assert.deepEqual(members.map(({ name, photo }) => [name, photo]).sort(), [['Jan', 'data:image/jpeg;base64,/9j/4AAQ'], ['Marco', '🦀']]);
+  assert.equal((await call('GET', 'me', { token: jan.token })).body.user.name, 'Jan');
+  assert.equal((await call('PUT', `circles/${circle.id}/items/photo/${SESSION}`, { token: jan.token, body: { data: 'sealed-photo' } })).status, 200);
+  assert.equal((await call('PUT', `circles/${circle.id}/items/photo/${SESSION}`, { token: marco.token, body: { data: 'x' } })).status, 403);
+});

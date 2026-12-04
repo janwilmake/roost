@@ -725,6 +725,7 @@ async function cloudRoute(path, body) {
   if (path === '/api/cloud/signup') return done(await cloud.signUp(String(body.name ?? ''), { bot: body.bot === true }));
   if (path === '/api/cloud/join') return done({ circle: await cloud.join(body.link) });
   if (path === '/api/cloud/settings') return done(await cloud.setSettings(body));
+  if (path === '/api/cloud/photo') return done(await cloud.setPhoto(body.photo ?? null));
   if (path === '/api/cloud/folder-rule') {
     if (typeof body.prefix !== 'string' || !isAbsolute(body.prefix) || !Array.isArray(body.circles)) return { status: 400, body: { error: 'Bad rule' } };
     return done(await cloud.setFolderRule(body.prefix, body.circles.filter((id) => typeof id === 'string')));

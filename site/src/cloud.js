@@ -7,8 +7,8 @@ const FORCE_AFTER_MS = 120_000;
 const INVITE_MS = 14 * 24 * 3600_000;
 const SEEN_EVERY_MS = 20_000;
 const TRANSCRIPT_KEEP = 400;
-const LIMITS = { name: 60, item: 200_000, chunk: 300_000, chunks: 20, suggestion: 20_000, snapshot: 25 * 1024 * 1024 };
-const KINDS = new Set(['session', 'topic', 'layout']);
+const LIMITS = { name: 60, photo: 80_000, item: 200_000, chunk: 300_000, chunks: 20, suggestion: 20_000, snapshot: 25 * 1024 * 1024 };
+const KINDS = new Set(['session', 'topic', 'layout', 'photo']);
 const ID = /^[\w-]{1,64}$/;
 
 class HttpError extends Error {
@@ -30,6 +30,14 @@ async function sha256(text) {
 
 function randomToken() {
   return [...crypto.getRandomValues(new Uint8Array(24))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** A member's picture: a PNG, JPEG or WebP data URL, or a short emoji; null clears it. */
+function cleanPhoto(photo) {
+  if (photo === null) return null;
+  if (typeof photo === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(photo) && photo.length <= LIMITS.photo) return photo;
+  if (typeof photo === 'string' && photo.trim() && [...photo.trim()].length <= 4 && !/[<>"'&]/.test(photo)) return photo.trim();
+  fail(400, 'A picture is a PNG, JPEG or WebP under 60 KB, or an emoji.');
 }
 
 function cleanName(name) {
@@ -78,8 +86,14 @@ async function route(request, env, url) {
   if (first === 'me' && parts.length === 1) {
     if (method === 'PATCH') {
       const input = await body(request);
-      await db.prepare('UPDATE users SET name = ? WHERE id = ?').bind(cleanName(input.name), me.id).run();
-      me.name = input.name.trim();
+      if ('name' in input) {
+        me.name = cleanName(input.name);
+        await db.prepare('UPDATE users SET name = ? WHERE id = ?').bind(me.name, me.id).run();
+      }
+      if ('photo' in input) {
+        me.photo = cleanPhoto(input.photo);
+        await db.prepare('UPDATE users SET photo = ? WHERE id = ?').bind(me.photo, me.id).run();
+      }
     }
     return json({ user: publicUser(me), circles: await circlesOf(db, me.id) });
   }
@@ -250,7 +264,7 @@ async function authenticate(request, db) {
   return user;
 }
 
-const publicUser = (user) => ({ id: user.id, name: user.name, bot: Boolean(user.bot) });
+const publicUser = (user) => ({ id: user.id, name: user.name, bot: Boolean(user.bot), photo: user.photo ?? null });
 
 function membership(db, circleId, userId) {
   return db.prepare('SELECT * FROM members WHERE circle_id = ? AND user_id = ?').bind(circleId, userId).first();
@@ -267,10 +281,10 @@ async function circlesOf(db, userId) {
 
 async function membersOf(db, circleId) {
   const { results } = await db.prepare(
-    'SELECT u.id, u.name, u.bot, u.last_seen, m.role, m.permission FROM members m JOIN users u ON u.id = m.user_id WHERE m.circle_id = ? ORDER BY m.joined_at',
+    'SELECT u.id, u.name, u.bot, u.photo, u.last_seen, m.role, m.permission FROM members m JOIN users u ON u.id = m.user_id WHERE m.circle_id = ? ORDER BY m.joined_at, m.rowid',
   ).bind(circleId).all();
   const now = Date.now();
-  return results.map((row) => ({ id: row.id, name: row.name, bot: Boolean(row.bot), role: row.role, permission: row.permission, online: now - row.last_seen < ONLINE_MS }));
+  return results.map((row) => ({ id: row.id, name: row.name, bot: Boolean(row.bot), photo: row.photo ?? null, role: row.role, permission: row.permission, online: now - row.last_seen < ONLINE_MS }));
 }
 
 // A write that moves items takes its sequence number in the same batch, a transaction: writes commit in the order of
@@ -357,8 +371,8 @@ async function handoff(db, env, me, member, circleId, sessionId, input) {
       // The session moves to the taker in every circle the taker is in, and leaves the circles the taker is not in.
       await db.batch([
         db.prepare(BUMP_SEQ),
-        db.prepare(`UPDATE items SET owner_id = ?, seq = ${SEQ}, updated_at = ? WHERE kind = 'session' AND id = ? AND owner_id = ? AND circle_id IN (SELECT circle_id FROM members WHERE user_id = ?)`).bind(me.id, now, sessionId, row.from_user, me.id),
-        db.prepare(`UPDATE items SET data = NULL, seq = ${SEQ}, updated_at = ? WHERE kind = 'session' AND id = ? AND owner_id = ?`).bind(now, sessionId, row.from_user),
+        db.prepare(`UPDATE items SET owner_id = ?, seq = ${SEQ}, updated_at = ? WHERE kind IN ('session', 'photo') AND id = ? AND owner_id = ? AND circle_id IN (SELECT circle_id FROM members WHERE user_id = ?)`).bind(me.id, now, sessionId, row.from_user, me.id),
+        db.prepare(`UPDATE items SET data = NULL, seq = ${SEQ}, updated_at = ? WHERE kind IN ('session', 'photo') AND id = ? AND owner_id = ?`).bind(now, sessionId, row.from_user),
         db.prepare('DELETE FROM handoffs WHERE session_id = ? AND from_user = ?').bind(sessionId, row.from_user),
         db.prepare('DELETE FROM snapshots WHERE session_id = ? AND owner_id = ?').bind(sessionId, row.from_user),
       ]);

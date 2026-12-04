@@ -239,7 +239,7 @@ struct Face {
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -318,13 +318,23 @@ struct Person {
     let id: String
     let name: String
     let initials: String
+    /// Their picture: an image data URL, or an emoji.
+    let photo: String?
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let name = json["name"] as? String else { return nil }
         self.id = id
         self.name = name
         initials = json["initials"] as? String ?? String(name.prefix(1)).uppercased()
+        photo = json["photo"] as? String
     }
+
+    var image: NSImage? {
+        guard let photo, photo.hasPrefix("data:image/"), let base64 = photo.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
+        return NSImage(data: data)
+    }
+
+    var emoji: String? { photo.flatMap { $0.hasPrefix("data:") ? nil : $0 } }
 }
 
 /// A prompt a teammate suggested for your session; you send it or dismiss it.
@@ -1203,16 +1213,30 @@ final class FaceView: TileView {
         if face.remote, face.waiting == 0, face.waitingOthers > 0, !["working", "needs-me", "snoozed"].contains(face.status) {
             drawPill(face.waitingOthers > 99 ? "99+" : String(face.waitingOthers), color: .systemGray)
         }
-        if let owner = face.owner { drawOwner(owner.initials) }
+        if let owner = face.owner { drawOwner(owner) }
     }
 
-    private func drawOwner(_ initials: String) {
+    /// The owner's picture, or their initials, in a round badge at the bottom right.
+    private func drawOwner(_ owner: Person) {
         let side = bounds.width * 0.36
         let circle = NSRect(x: bounds.maxX - side, y: bounds.minY, width: side, height: side)
         NSColor.windowBackgroundColor.setFill()
         NSBezierPath(ovalIn: circle).fill()
         Palette.folder.setFill()
-        NSBezierPath(ovalIn: circle.insetBy(dx: 1.5, dy: 1.5)).fill()
+        let inner = circle.insetBy(dx: 1.5, dy: 1.5)
+        NSBezierPath(ovalIn: inner).fill()
+        if let image = owner.image {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(ovalIn: inner).addClip()
+            image.draw(in: inner, from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            return
+        }
+        if let emoji = owner.emoji {
+            drawEmoji(emoji, in: inner.insetBy(dx: inner.width * 0.12, dy: inner.height * 0.12))
+            return
+        }
+        let initials = owner.initials
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: side * 0.4, weight: .bold), .foregroundColor: Palette.cream]
         let size = (initials as NSString).size(withAttributes: attributes)
         (initials as NSString).draw(at: NSPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attributes)

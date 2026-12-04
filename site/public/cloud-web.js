@@ -34,31 +34,53 @@ export function takeFragment() {
 }
 
 /** Everything the circles share, decrypted: { circles: [{ id, name, members, sessions, topics, layout, handoffs }] }. */
+// What this page already read, per circle: the next sync asks only for what changed since.
+const held = new Map();
+
+/** The circles this browser holds keys for, with their sessions, topics, layout and pictures, opened. */
 export async function syncAll(token, keys) {
-  const result = await api('GET', 'sync', { token });
+  const since = Object.fromEntries([...held].map(([id, circle]) => [id, circle.cursor]));
+  const result = await api('GET', `sync?since=${encodeURIComponent(JSON.stringify(since))}`, { token });
   const circles = [];
   for (const circle of result.circles) {
     const key = keys[circle.id];
     if (!key) continue;
+    const mine = held.get(circle.id) ?? { cursor: 0, items: new Map() };
+    for (const item of circle.items) {
+      const slot = `${item.kind}:${item.id}`;
+      if (item.data === null) {
+        mine.items.delete(slot);
+        continue;
+      }
+      try {
+        mine.items.set(slot, { kind: item.kind, id: item.id, owner: item.owner, data: await unseal(key, item.data) });
+      } catch {
+        mine.items.delete(slot);
+      }
+    }
+    mine.cursor = circle.cursor;
+    held.set(circle.id, mine);
     const sessions = [];
     const topics = [];
     let layout = [];
-    for (const item of circle.items) {
-      if (item.data === null) continue;
-      let data;
-      try {
-        data = await unseal(key, item.data);
-      } catch {
-        continue;
-      }
+    for (const item of mine.items.values()) {
       const owner = circle.members.find((member) => member.id === item.owner);
-      if (item.kind === 'session') sessions.push({ ...data, id: item.id, owner: owner?.name ?? 'Someone' });
-      if (item.kind === 'topic') topics.push({ ...data, id: item.id });
-      if (item.kind === 'layout') layout = data.ids ?? [];
+      if (item.kind === 'session') {
+        const photo = mine.items.get(`photo:${item.id}`)?.data?.photo ?? null;
+        sessions.push({ ...item.data, id: item.id, photo, owner: owner?.name ?? 'Someone', ownerId: item.owner, ownerPhoto: owner?.photo ?? null });
+      }
+      if (item.kind === 'topic') topics.push({ ...item.data, id: item.id });
+      if (item.kind === 'layout') layout = item.data.ids ?? [];
     }
     circles.push({ ...circle, sessions, topics, layout });
   }
   return { user: result.user, circles };
+}
+
+/** A person's or a session's picture: an image when it is one, else the emoji or initials. */
+export function avatar(photo, fallback) {
+  if (typeof photo === 'string' && photo.startsWith('data:image/')) return `<img src="${escapeHtml(photo)}" alt="">`;
+  return escapeHtml(photo || fallback);
 }
 
 export { seal, unseal };

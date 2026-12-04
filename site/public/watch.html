@@ -32,7 +32,7 @@
   <div id="sent" class="watch-sent"></div>
 </footer>
 <script type="module">
-import { api, escapeHtml, initials, load, seal, syncAll, takeFragment, unseal } from '/cloud-web.js';
+import { api, avatar, escapeHtml, initials, load, seal, syncAll, takeFragment, unseal } from '/cloud-web.js';
 // From Roost: #c=<circle>&s=<session>&k=<key>&t=<token>, kept for this tab only. From /app: ?c=&s= and this browser's keys.
 const fragment = takeFragment();
 const query = Object.fromEntries(new URLSearchParams(location.search));
@@ -186,9 +186,9 @@ async function header() {
   document.title = `${tile.title} · Roost`;
   $('title').textContent = tile.title;
   const face = $('face');
-  face.textContent = tile.emoji ?? '';
-  face.style.background = tile.color ?? '';
-  face.dataset.owner = initials(tile.owner);
+  face.innerHTML = `${tile.photo ? avatar(tile.photo) : escapeHtml(tile.emoji ?? '💬')}<span class="who" title="${escapeHtml(tile.owner)}">${avatar(tile.ownerPhoto, initials(tile.owner))}</span>`;
+  face.classList.toggle('photo', Boolean(tile.photo));
+  face.style.background = tile.photo ? '' : (tile.color ?? '');
   const working = tile.status === 'working';
   const waiting = tile.status === 'needs-me';
   $('meta').innerHTML = `<span class="state ${working ? 'working' : waiting ? 'waiting' : ''}">${working ? 'Working' : waiting ? `Waiting for ${escapeHtml(tile.owner)}` : 'Idle'}</span>`

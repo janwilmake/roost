@@ -276,6 +276,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       for (const tile of mine) {
         const shared = shareOf(tile.id, tile.cwd).includes(circleId);
         const ours = await put(circleId, 'session', tile.id, shared ? tilePayload(tile, circleId, sharedTopics) : null);
+        // The picture travels on its own, so a status change does not send it again.
+        if (ours) await put(circleId, 'photo', tile.id, shared && tile.photo ? { v: 1, photo: tile.photo } : null);
         // Only a session the circle holds as this user's counts as published: handoffs() may stop it once it is not.
         if (shared && ours) store.update(tile.id, { publishedPid: tile.pid ?? store.get(tile.id).publishedPid ?? null });
       }
@@ -284,9 +286,9 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       }
       // A session that left your strip (it ended, or you quit it) and a topic you deleted leave the circle too;
       // a session stopped for a handoff stays until the taker claims it.
-      const present = new Set([...mine.map((tile) => `session:${tile.id}`), ...local.topics.map((topic) => `topic:${topic.id}`), ...(circles.get(circleId).handoffs ?? []).map((handoff) => `session:${handoff.session}`)]);
+      const present = new Set([...mine.flatMap((tile) => [`session:${tile.id}`, `photo:${tile.id}`]), ...local.topics.map((topic) => `topic:${topic.id}`), ...(circles.get(circleId).handoffs ?? []).map((handoff) => `session:${handoff.session}`)]);
       for (const item of [...circles.get(circleId).items.values()]) {
-        if (item.owner !== me() || (item.kind !== 'session' && item.kind !== 'topic') || present.has(`${item.kind}:${item.id}`)) continue;
+        if (item.owner !== me() || !['session', 'topic', 'photo'].includes(item.kind) || present.has(`${item.kind}:${item.id}`)) continue;
         published.set(`${circleId}:${item.kind}:${item.id}`, 'gone');
         await put(circleId, item.kind, item.id, null);
       }
@@ -554,7 +556,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
           snoozeUntil: null,
           snoozeRules: [],
           emoji: data.emoji ?? '💬',
-          photo: null,
+          photo: circle.items.get(`photo:${item.id}`)?.data?.photo ?? null,
           color: data.color ?? null,
           lightColor: data.lightColor ?? null,
           pictureSet: true,
@@ -573,7 +575,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
           front: null,
           remote: true,
           circle: circle.id,
-          owner: { id: item.owner, name: ownerName, initials: initials(ownerName) },
+          owner: { id: item.owner, name: ownerName, initials: initials(ownerName), photo: circle.members?.find((member) => member.id === item.owner)?.photo ?? null },
           canTakeOver: circle.permission === 'takeover' && Boolean(data.repo),
           live: data.live !== false,
           handoff: handoff ? { state: handoff.state, toMe: handoff.to === me(), offered: handoff.offered, by: memberName(circle, handoff.to) } : null,
@@ -668,6 +670,15 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   async function setMember(circleId, userId, fields) {
     return api('PATCH', `circles/${circleId}/members/${userId}`, { body: fields });
+  }
+
+  /** Your picture in the circles: a small image data URL, or an emoji. */
+  async function setPhoto(photo) {
+    if (!signedIn()) throw Object.assign(new Error('Sign in first.'), { status: 409 });
+    config.user = (await api('PATCH', 'me', { body: { photo } })).user;
+    await save();
+    await tick();
+    return status();
   }
 
   async function setSettings(patch) {
@@ -783,5 +794,5 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   const remoteIds = () => [...remoteTiles().keys()];
 
-  return { tick, decorate, status, signUp, createCircle, invite, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
+  return { tick, decorate, status, signUp, setPhoto, createCircle, invite, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
 }

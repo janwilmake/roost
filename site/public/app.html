@@ -6,56 +6,143 @@
 <link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cloud.css">
 <meta name="robots" content="noindex">
 </head>
-<body>
-<main class="cloud">
-  <a href="/" class="muted">← Roost</a>
-  <h1>Your circles</h1>
-  <p id="who" class="muted"></p>
+<body class="watch strip-page">
+<header class="watch-head">
+  <div class="watch-bar">
+    <a href="/" class="brand" title="Roost"><img src="/favicon.svg" alt="">Roost</a>
+    <div class="grow"></div>
+    <input id="filter" class="filter" type="search" placeholder="Find a session" hidden>
+  </div>
+</header>
+<main class="strip-log">
   <div id="circles"></div>
+  <p id="who" class="empty"></p>
   <p id="error" class="error"></p>
 </main>
 <script type="module">
-import { escapeHtml, initials, load, syncAll } from '/cloud-web.js';
+import { avatar, escapeHtml, initials, load, syncAll } from '/cloud-web.js';
 const state = load();
 const keys = Object.fromEntries(Object.entries(state.circles).map(([id, circle]) => [id, circle.key]));
+const $ = (id) => document.getElementById(id);
+const closed = new Set(JSON.parse(localStorage.getItem('roost.closedTopics') ?? '[]'));
+let last = null;
+let show = 'all';
 
-function tile(session) {
-  const status = session.status === 'working' ? 'working' : '';
-  const line = session.wip || (session.notes ?? '').split('\n').find((text) => text.trim() && !text.startsWith('#')) || session.folder || '';
-  return `<a class="tile" href="/watch?c=${encodeURIComponent(session.circle)}&s=${encodeURIComponent(session.id)}">
-    <div class="face">${escapeHtml(session.emoji || '💬')}<span class="owner" title="${escapeHtml(session.owner)}">${escapeHtml(initials(session.owner))}</span></div>
-    <div><div class="title"><span class="dot ${status}"></span>${escapeHtml(session.title)}</div><div class="sub">${escapeHtml(session.owner)} · ${escapeHtml(line.replace(/^\s*[-*•]\s*/, '').slice(0, 120))}</div></div></a>`;
+function ago(at) {
+  if (!at) return '';
+  const minutes = Math.round((Date.now() - at) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)} h`;
+  return `${Math.round(minutes / 60 / 24)} d`;
 }
+
+/** What a tile says about itself. Red is only for what waits on you. */
+function stateOf(session, me) {
+  if (session.status === 'working') return { cls: 'working', label: 'Working' };
+  if (session.status === 'needs-me') return session.ownerId === me ? { cls: 'waiting', label: 'Waiting for you' } : { cls: 'quiet', label: `Waiting for ${session.owner}` };
+  if (session.status === 'snoozed') return { cls: 'snoozed', label: 'Snoozed' };
+  if (session.status === 'wip') return { cls: 'progress', label: session.wip || 'In progress' };
+  return { cls: 'quiet', label: 'Idle' };
+}
+
+function summary(session) {
+  return (session.notes ?? '').split('\n').map((text) => text.trim().replace(/^[-*•]\s*/, '').replace(/^About:\s*/i, '')).find((text) => text && !text.startsWith('#') && !/:$/.test(text)) ?? '';
+}
+
+function tile(session, me) {
+  const { cls, label } = stateOf(session, me);
+  const count = cls === 'waiting' && session.waiting > 0 ? `<span class="badge">${session.waiting > 99 ? '99+' : session.waiting}</span>` : '';
+  const face = session.photo ? avatar(session.photo) : escapeHtml(session.emoji || '💬');
+  return `<a class="stile ${cls}" href="/watch?c=${encodeURIComponent(session.circle)}&s=${encodeURIComponent(session.id)}" title="${escapeHtml(summary(session))}" data-find="${escapeHtml(`${session.title} ${session.owner} ${session.folder ?? ''} ${summary(session)}`.toLowerCase())}">
+    <span class="pic${session.photo ? ' photo' : ''}" style="${session.color && !session.photo ? `background:${escapeHtml(session.color)}` : ''}">${face}${count}<span class="who" title="${escapeHtml(session.owner)}">${avatar(session.ownerPhoto, initials(session.owner))}</span></span>
+    <span class="txt"><span class="name">${escapeHtml(session.title)}</span><span class="line"><i class="dot"></i>${escapeHtml(label)}${session.since && cls !== 'snoozed' ? ` · ${ago(session.since)}` : ''}</span></span>
+  </a>`;
+}
+
+function matches(session, me) {
+  if (show === 'working') return session.status === 'working';
+  if (show === 'mine') return session.ownerId === me;
+  if (show === 'waiting') return stateOf(session, me).cls === 'waiting';
+  if (show.startsWith('person:')) return session.ownerId === show.slice(7);
+  return true;
+}
+
+function draw() {
+  if (!last) return;
+  const { user, circles } = last;
+  $('filter').hidden = false;
+  $('who').textContent = circles.length ? '' : 'You are in no circle yet. Open an invite link to join one.';
+  $('circles').innerHTML = circles.map((circle) => {
+    const rank = new Map(circle.layout.map((id, index) => [id, index]));
+    const all = circle.sessions.map((session) => ({ ...session, circle: circle.id })).sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
+    const sessions = all.filter((session) => matches(session, user.id));
+    const topics = new Map(circle.topics.map((topic) => [topic.id, topic]));
+    // A topic sits where its first session is; sessions outside a shared topic stand together.
+    const groups = [];
+    for (const session of sessions) {
+      const key = topics.has(session.topic) ? session.topic : null;
+      let group = groups.find((candidate) => candidate.key === key);
+      if (!group) groups.push((group = { key, sessions: [] }));
+      group.sessions.push(session);
+    }
+    const working = all.filter((session) => session.status === 'working').length;
+    const waiting = all.filter((session) => stateOf(session, user.id).cls === 'waiting').length;
+    const chip = (value, text, n) => `<button class="pill${show === value ? ' on' : ''}" data-show="${escapeHtml(value)}">${text}${n != null ? ` <b>${n}</b>` : ''}</button>`;
+    const people = circle.members.map((member) => `<button class="person${member.online ? ' online' : ''}${show === `person:${member.id}` ? ' on' : ''}" data-show="person:${escapeHtml(member.id)}" title="${escapeHtml(member.name)}${member.bot ? ', a server' : ''}${member.online ? ', online now' : ''}">${avatar(member.photo, initials(member.name))}</button>`).join('');
+    const body = groups.map((group) => {
+      const id = `${circle.id}:${group.key}`;
+      const shut = closed.has(id) && !$('filter').value;
+      const name = group.key ? topics.get(group.key).name : 'Other sessions';
+      return `<div class="sgroup" data-group><button class="shead" data-topic="${escapeHtml(id)}"><span class="chev${shut ? ' shut' : ''}">▾</span>${escapeHtml(name)}<span class="n">${group.sessions.length}</span></button>${shut ? '' : `<div class="sgrid">${group.sessions.map((session) => tile(session, user.id)).join('')}</div>`}</div>`;
+    }).join('');
+    return `<div class="sc">
+      <div class="sc-top">
+        <div><h1>${escapeHtml(circle.name)}</h1><div class="sc-sub">${all.length} shared session${all.length === 1 ? '' : 's'} · ${circle.members.length} member${circle.members.length === 1 ? '' : 's'} · click a session to watch it live</div></div>
+        <div class="people">${people}</div>
+      </div>
+      <div class="pills">${chip('all', 'Everything', all.length)}${chip('waiting', 'Waiting for you', waiting)}${chip('working', 'Working', working)}${chip('mine', 'Mine', all.filter((session) => session.ownerId === user.id).length)}</div>
+      ${body || '<p class="empty">Nothing to show here.</p>'}
+    </div>`;
+  }).join('');
+  filter();
+}
+
+function filter() {
+  const words = $('filter').value.toLowerCase().trim();
+  for (const card of document.querySelectorAll('.stile')) card.hidden = Boolean(words) && !card.dataset.find.includes(words);
+  for (const group of document.querySelectorAll('[data-group]')) group.hidden = Boolean(words) && !group.querySelector('.stile:not([hidden])');
+}
+
+$('circles').addEventListener('click', (event) => {
+  const head = event.target.closest('.shead');
+  const pick = event.target.closest('[data-show]');
+  if (head) {
+    const id = head.dataset.topic;
+    closed.has(id) ? closed.delete(id) : closed.add(id);
+    localStorage.setItem('roost.closedTopics', JSON.stringify([...closed]));
+  } else if (pick) {
+    show = show === pick.dataset.show && pick.dataset.show !== 'all' ? 'all' : pick.dataset.show;
+  } else return;
+  draw();
+});
+$('filter').addEventListener('input', draw);
 
 async function render() {
   if (!state.token) {
-    document.getElementById('who').innerHTML = 'Open an invite link to join a circle.';
+    $('who').textContent = 'Open an invite link to join a circle.';
     return;
   }
   try {
-    const { user, circles } = await syncAll(state.token, keys);
-    document.getElementById('who').textContent = `Signed in as ${user.name}.`;
-    document.getElementById('circles').innerHTML = circles.map((circle) => {
-      const rank = new Map(circle.layout.map((id, index) => [id, index]));
-      const sessions = circle.sessions.map((session) => ({ ...session, circle: circle.id })).sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
-      const topics = new Map(circle.topics.map((topic) => [topic.id, topic]));
-      const groups = [];
-      for (const session of sessions) {
-        const key = topics.has(session.topic) ? session.topic : null;
-        let group = groups.find((candidate) => candidate.key === key && key !== null);
-        if (!group) groups.push((group = { key, sessions: [] }));
-        group.sessions.push(session);
-      }
-      return `<section class="circle"><h2>${escapeHtml(circle.name)}</h2>${
-        groups.map((group) => `${group.key ? `<div class="topic">${escapeHtml(topics.get(group.key).name)}</div>` : ''}${group.sessions.map(tile).join('')}`).join('') || '<p class="muted">Nothing shared yet.</p>'
-      }</section>`;
-    }).join('');
+    last = await syncAll(state.token, keys);
+    $('error').textContent = '';
+    draw();
   } catch (failure) {
-    document.getElementById('error').textContent = failure.message;
+    $('error').textContent = failure.message;
   }
 }
 render();
-setInterval(render, 10_000);
+setInterval(render, 5_000);
 </script>
 </body>
 </html>
