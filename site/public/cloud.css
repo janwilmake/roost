@@ -146,3 +146,39 @@ body.strip-page .sc-top h1 { margin: 0; font: 600 40px/1.05 var(--serif); letter
 /* Pictures on Watch */
 .watch-face > img { width: 100%; height: 100%; border-radius: 11px; object-fit: cover; }
 .watch-face.photo { background: #fff; }
+
+/* The join page: one card that says who invites you to what, then the other ways in. */
+body.join-page > main.join { max-width: 640px; width: auto; margin: 0 auto; padding: 56px 20px 80px; }
+.invite-card { position: relative; overflow: hidden; text-align: center; padding: 40px 32px 32px; border-radius: 24px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.invite-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 160px; background: radial-gradient(70% 100% at 50% 0%, color-mix(in srgb, var(--terracotta) 28%, transparent), transparent); pointer-events: none; }
+.inv-faces { position: relative; display: flex; justify-content: center; align-items: center; min-height: 84px; margin-bottom: 18px; }
+.inv-faces .inv-face { width: 52px; height: 52px; margin-left: -12px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: var(--folder); color: var(--cream); font: 700 16px var(--sans); border: 3px solid var(--surface); }
+.inv-faces .inv-face:first-child { margin-left: 0; }
+.inv-faces .inv-face.lead { width: 80px; height: 80px; font-size: 24px; z-index: 1; box-shadow: 0 0 0 3px var(--terracotta); border-color: var(--surface); margin-right: 4px; }
+.inv-faces .inv-face.more { background: var(--surface-2); color: var(--muted); font-size: 14px; }
+.inv-faces .inv-face img { width: 100%; height: 100%; object-fit: cover; }
+.invite-by { position: relative; margin: 0; color: var(--text-2); font-size: 15px; }
+.join-page .invite-card h1 { position: relative; margin: 2px 0 10px; font: 600 clamp(40px, 9vw, 60px)/1.05 var(--serif); letter-spacing: -0.02em; }
+.invite-facts { margin: 0 auto; max-width: 420px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.join-web { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); text-align: left; }
+.join-web label { display: block; margin-bottom: 10px; color: var(--text-2); font-size: 14px; }
+.join-row { display: flex; gap: 8px; }
+.join input { flex: 1; min-width: 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); font: 15px var(--sans); }
+.join input:focus { outline: none; border-color: var(--terracotta); }
+.join button { padding: 12px 18px; border-radius: 12px; border: 0; background: var(--terracotta); color: var(--button-text); font: 600 15px var(--sans); cursor: pointer; white-space: nowrap; }
+.join button:hover { background: var(--deep-terracotta); }
+.join button.quiet { padding: 9px 14px; font-size: 13px; background: var(--surface-2); color: var(--text); border: 1px solid var(--line); }
+.join button.quiet:hover { border-color: var(--line-strong); }
+.join .error { color: var(--red); margin: 10px 0 0; font-size: 14px; }
+.join .error:empty { display: none; }
+.join-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.inv-way { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 20px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg-2); }
+.inv-way h2 { margin: 0; font: 600 15px var(--sans); }
+.inv-way p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.inv-way b { color: var(--text-2); font-weight: 600; }
+.inv-way code { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); font: 12px var(--mono); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inv-way .hint { margin-top: auto; font-size: 12px; }
+.inv-way a { color: var(--link); }
+.join-page.dead .join-web, .join-page.dead .join-ways { display: none; }
+.join-page.dead .invite-card h1 { font-size: 32px; }
+@media (max-width: 560px) { .join-ways { grid-template-columns: 1fr; } .invite-card { padding: 32px 20px 24px; } }

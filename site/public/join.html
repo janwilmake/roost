@@ -6,45 +6,98 @@
 <link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cloud.css">
 <meta name="robots" content="noindex">
 </head>
-<body>
-<main class="cloud">
-  <a href="/" class="muted">← Roost</a>
-  <h1>You're invited to a Roost circle</h1>
-  <p class="muted">The people in a circle see the Claude Code sessions they share with each other, and can take one over.</p>
+<body class="watch strip-page join-page">
+<header class="watch-head">
+  <div class="watch-bar"><a href="/" class="brand" title="Roost"><img src="/favicon.svg" alt="">Roost</a></div>
+</header>
+<main class="join">
+  <div class="invite-card">
+    <div id="faces" class="inv-faces"></div>
+    <p id="by" class="invite-by">You're invited to a circle</p>
+    <h1 id="circle">&nbsp;</h1>
+    <p id="facts" class="invite-facts"></p>
 
-  <h3>On your Mac</h3>
-  <p>Right-click the rooster on your strip, choose <strong>Circles › Join Circle…</strong>, and paste this link.</p>
-  <div class="row"><button id="copy">Copy invite link</button><span id="copied" class="muted"></span></div>
-  <p class="muted">No Roost yet? <a href="/download">Download it</a>.</p>
+    <div class="join-web">
+      <label for="name">Join in this browser to watch the shared sessions live and suggest prompts.</label>
+      <div class="join-row"><input id="name" placeholder="Your name" maxlength="60" autocomplete="name"><button id="web">Join</button></div>
+      <p id="error" class="error"></p>
+    </div>
+  </div>
 
-  <h3>On a server</h3>
-  <p class="muted">Install Roost on it, then: <code>roost-host join '&lt;this link&gt;' --name Cody</code></p>
-
-  <h3>In this browser</h3>
-  <p class="muted">Watch the shared sessions and suggest prompts, without a Mac.</p>
-  <div class="row"><input id="name" placeholder="Your name" maxlength="60"><button id="web">Join here</button></div>
-  <p id="error" class="error"></p>
+  <div class="join-ways">
+    <div class="inv-way">
+      <h2>On your Mac</h2>
+      <p>Right-click the rooster on your strip, choose <b>Circles › Join Circle…</b>, and the link is filled in for you.</p>
+      <button id="copy" class="quiet">Copy invite link</button>
+      <p class="hint">No Roost yet? <a href="/download">Download it</a></p>
+    </div>
+    <div class="inv-way">
+      <h2>On a server</h2>
+      <p>Hand sessions to a Linux box that keeps them running overnight.</p>
+      <code id="host">roost-host join '&lt;link&gt;' --name Cody</code>
+      <button id="copyHost" class="quiet">Copy command</button>
+    </div>
+  </div>
 </main>
 <script type="module">
-import { api, load, save } from '/cloud-web.js';
+import { api, avatar, escapeHtml, initials, load, save } from '/cloud-web.js';
+const $ = (id) => document.getElementById(id);
 // The link holds the invite and the circle key after #; neither reaches the server with the page.
 const link = location.href;
 const match = /#([0-9a-f]+)\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
-if (!match) document.getElementById('error').textContent = 'This link has no invite in it.';
 history.replaceState(null, '', '/join');
-document.getElementById('copy').onclick = async () => {
-  await navigator.clipboard.writeText(link);
-  document.getElementById('copied').textContent = 'Copied. Paste it in Roost.';
-};
 const state = load();
-if (state.user) document.getElementById('name').value = state.user.name;
-document.getElementById('web').onclick = async () => {
-  const error = document.getElementById('error');
-  error.textContent = '';
+if (state.user) $('name').value = state.user.name;
+
+function copier(button, text) {
+  button.onclick = async () => {
+    await navigator.clipboard.writeText(text);
+    const label = button.textContent;
+    button.textContent = 'Copied';
+    setTimeout(() => (button.textContent = label), 1600);
+  };
+}
+copier($('copy'), link);
+copier($('copyHost'), `roost-host join '${link}' --name Cody`);
+
+function until(at) {
+  return new Date(at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+async function preview() {
+  if (!match) {
+    $('circle').textContent = 'This link has no invite in it';
+    $('by').textContent = 'Ask for a new link';
+    document.body.classList.add('dead');
+    return;
+  }
+  try {
+    const { circle, by, members, permission, expiresAt } = await api('POST', 'invite', { body: { invite: match[1] } });
+    document.title = `Join ${circle.name} · Roost`;
+    $('circle').textContent = circle.name;
+    $('by').textContent = by ? `${by.name} invites you to` : 'You are invited to';
+    $('web').textContent = `Join ${circle.name}`;
+    // The inviter first and largest; up to five more after.
+    const rest = members.filter((member) => member.name !== by?.name);
+    const shown = [...(by ? [by] : []), ...rest].slice(0, 6);
+    $('faces').innerHTML = shown.map((member, index) => `<span class="inv-face${index === 0 && by ? ' lead' : ''}" title="${escapeHtml(member.name)}">${avatar(member.photo, initials(member.name))}</span>`).join('') + (members.length > shown.length ? `<span class="inv-face more">+${members.length - shown.length}</span>` : '');
+    const people = members.length === 1 ? '1 member' : `${members.length} members`;
+    const can = permission === 'takeover' ? 'You can watch, suggest and take over sessions' : 'You can watch sessions and suggest prompts';
+    $('facts').textContent = `${people} · ${can} · link valid until ${until(expiresAt)}`;
+  } catch (failure) {
+    $('circle').textContent = 'This invite has expired';
+    $('by').textContent = failure.message;
+    document.body.classList.add('dead');
+  }
+}
+preview();
+
+$('web').onclick = async () => {
+  $('error').textContent = '';
   try {
     if (!match) throw new Error('This link has no invite in it.');
     if (!state.token) {
-      const { user, token } = await api('POST', 'users', { body: { name: document.getElementById('name').value } });
+      const { user, token } = await api('POST', 'users', { body: { name: $('name').value } });
       Object.assign(state, { user, token });
       save(state);
     }
@@ -53,9 +106,10 @@ document.getElementById('web').onclick = async () => {
     save(state);
     location.href = '/app';
   } catch (failure) {
-    error.textContent = failure.message;
+    $('error').textContent = failure.message;
   }
 };
+$('name').addEventListener('keydown', (event) => event.key === 'Enter' && $('web').click());
 </script>
 </body>
 </html>

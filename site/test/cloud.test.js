@@ -47,6 +47,17 @@ test('an invite adds a member with its permission; only an admin invites', async
   assert.equal((await call('POST', 'join', { token: jan.token, body: { invite: 'nope' } })).status, 404);
 });
 
+test('an invite link shows its circle, who sent it and the members, without an account', async () => {
+  const { call, jan, circle } = await circleWithMember('watch');
+  const { invite } = (await call('POST', `circles/${circle.id}/invites`, { token: jan.token, body: { permission: 'takeover' } })).body;
+  const preview = (await call('POST', 'invite', { body: { invite } })).body;
+  assert.equal(preview.circle.name, 'Hyre');
+  assert.equal(preview.by.name, 'Jan');
+  assert.deepEqual(preview.members.map((member) => member.name), ['Jan', 'Marco']);
+  assert.equal(preview.permission, 'takeover');
+  assert.equal((await call('POST', 'invite', { body: { invite: 'nope' } })).status, 404);
+});
+
 test('an item belongs to whoever shared it; sync returns what changed since the cursor', async () => {
   const { call, jan, marco, circle } = await circleWithMember();
   assert.equal((await call('PUT', `circles/${circle.id}/items/session/${SESSION}`, { token: jan.token, body: { data: 'sealed-1' } })).status, 200);

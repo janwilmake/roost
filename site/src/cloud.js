@@ -80,6 +80,21 @@ async function route(request, env, url) {
     return json({ user, token: `${id}.${secret}` });
   }
 
+  // Whoever holds the link may join, so they may see what they join first.
+  if (method === 'POST' && parts.join('/') === 'invite') {
+    const invite = await activeInvite(db, (await body(request)).invite);
+    const circle = await db.prepare('SELECT name FROM circles WHERE id = ?').bind(invite.circle_id).first();
+    const members = await membersOf(db, invite.circle_id);
+    const by = members.find((member) => member.id === invite.created_by);
+    return json({
+      circle: { name: circle.name },
+      by: by ? { name: by.name, photo: by.photo } : null,
+      members: members.map(({ name, photo, bot }) => ({ name, photo, bot })),
+      permission: invite.permission,
+      expiresAt: invite.expires_at,
+    });
+  }
+
   const me = await authenticate(request, db);
   const [first, circleId, sub, subId, action] = parts;
 
@@ -99,9 +114,7 @@ async function route(request, env, url) {
   }
 
   if (first === 'join' && method === 'POST') {
-    const input = await body(request);
-    const invite = await db.prepare('SELECT * FROM invites WHERE token_hash = ?').bind(await sha256(String(input.invite ?? ''))).first();
-    if (!invite || invite.expires_at < Date.now()) fail(404, 'This invite link is unknown or has expired.');
+    const invite = await activeInvite(db, (await body(request)).invite);
     const existing = await membership(db, invite.circle_id, me.id);
     if (!existing) {
       await db.prepare('INSERT INTO members (circle_id, user_id, role, permission, joined_at) VALUES (?, ?, ?, ?, ?)').bind(invite.circle_id, me.id, 'member', invite.permission, Date.now()).run();
@@ -277,6 +290,12 @@ function sessionItem(db, circleId, sessionId) {
 async function circlesOf(db, userId) {
   const { results } = await db.prepare('SELECT c.id, c.name, m.role, m.permission FROM members m JOIN circles c ON c.id = m.circle_id WHERE m.user_id = ? ORDER BY m.joined_at').bind(userId).all();
   return results;
+}
+
+async function activeInvite(db, token) {
+  const invite = await db.prepare('SELECT * FROM invites WHERE token_hash = ?').bind(await sha256(String(token ?? ''))).first();
+  if (!invite || invite.expires_at < Date.now()) fail(404, 'This invite link is unknown or has expired.');
+  return invite;
 }
 
 async function membersOf(db, circleId) {
