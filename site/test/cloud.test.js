@@ -197,16 +197,25 @@ async function signed(payload, secret, time = Math.floor(Date.now() / 1000)) {
   return `t=${time},v1=${mac}`;
 }
 
-test('a circle is free for 14 days; after that, with billing on, it shares nothing until it pays', async () => {
+test('one sharer is free; a second sharer starts 14 free days; after that, with billing on, it shares nothing until it pays', async () => {
   const t = await circleWithMember();
   Object.assign(t.env, { BILLING: 'on', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' });
-  const me = (await t.call('GET', 'me', { token: t.jan.token })).body.circles[0];
-  assert.equal(me.billing.status, 'trial');
-  assert.ok(me.billing.trialEndsAt > Date.now() + 13 * 24 * 3600_000);
-  assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 200);
+  const share = (who, data = 'sealed', id = SESSION) => t.call('PUT', `circles/${t.circle.id}/items/session/${id}`, { token: t[who].token, body: { data } });
+  const status = async () => (await t.call('GET', 'me', { token: t.jan.token })).body.circles[0].billing;
+
+  assert.equal((await share('jan')).status, 200);
+  assert.deepEqual([(await status()).status, (await status()).sharers], ['free', 1]);
+  t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
+  assert.equal((await status()).status, 'free', 'a circle with one sharer never locks');
+  t.env.DB.prepare('UPDATE circles SET trial_ends_at = 0').sqlite();
+
+  assert.equal((await share('marco', 'sealed', 'b6a8c1d2-0000-4000-8000-000000000002')).status, 200);
+  const trial = await status();
+  assert.equal(trial.status, 'trial');
+  assert.ok(trial.trialEndsAt > Date.now() + 13 * 24 * 3600_000);
 
   t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
-  assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 402);
+  assert.equal((await share('jan')).status, 402);
   const locked = (await t.call('GET', 'sync', { token: t.marco.token })).body.circles[0];
   assert.equal(locked.billing.status, 'locked');
   assert.deepEqual(locked.items, []);
@@ -229,7 +238,19 @@ test('a circle is free for 14 days; after that, with billing on, it shares nothi
   const webhook = await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, 'whsec_x') } }), t.env);
   assert.equal(webhook.status, 200);
   const paid = (await t.call('GET', 'sync', { token: t.marco.token })).body.circles[0];
-  assert.deepEqual([paid.billing.status, paid.billing.interval, paid.items.length], ['active', 'year', 1]);
+  assert.deepEqual([paid.billing.status, paid.billing.interval, paid.items.length], ['active', 'year', 2]);
+});
+
+test('a locked circle is free again once only one person shares', async () => {
+  const t = await circleWithMember();
+  Object.assign(t.env, { BILLING: 'on' });
+  const other = 'b6a8c1d2-0000-4000-8000-000000000002';
+  await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } });
+  await t.call('PUT', `circles/${t.circle.id}/items/session/${other}`, { token: t.marco.token, body: { data: 'sealed' } });
+  t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
+  assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${other}`, { token: t.marco.token, body: { data: null } })).status, 200, 'stopping to share works while locked');
+  const circle = (await t.call('GET', 'sync', { token: t.jan.token })).body.circles[0];
+  assert.deepEqual([circle.billing.status, circle.items.filter((item) => item.data).length], ['free', 1]);
 });
 
 test('the subscription follows the number of members', async () => {
@@ -244,8 +265,9 @@ test('the subscription follows the number of members', async () => {
   assert.equal(update.body.get('items[0][quantity]'), '1');
 });
 
-test('with billing off, an old circle stays open', async () => {
+test('with billing off, an old team circle stays open', async () => {
   const t = await circleWithMember();
+  await t.call('PUT', `circles/${t.circle.id}/items/session/b6a8c1d2-0000-4000-8000-000000000002`, { token: t.marco.token, body: { data: 'sealed' } });
   t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
   assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 200);
 });

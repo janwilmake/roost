@@ -11,6 +11,7 @@
   <div class="watch-bar">
     <a href="/" class="brand" title="Roost"><img src="/favicon.svg" alt="">Roost</a>
     <div class="grow"></div>
+    <a class="pill" href="/">Get Roost, free</a>
     <input id="filter" class="filter" type="search" placeholder="Find a session" hidden>
   </div>
 </header>
@@ -64,7 +65,7 @@ function tile(session, me) {
 /** The circle's plan: the trial days left, or a lock, with the admin's buttons to subscribe or manage it. */
 function planBar(circle) {
   const plan = circle.billing;
-  if (!plan?.enabled) return '';
+  if (!plan?.enabled || plan.status === 'free') return '';
   const admin = circle.role === 'admin';
   const days = Math.max(0, Math.ceil((plan.trialEndsAt - Date.now()) / 86_400_000));
   const text = plan.status === 'active' ? `Roost Team, paid ${plan.interval === 'year' ? 'yearly' : 'monthly'}`

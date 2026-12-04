@@ -1,11 +1,11 @@
 // The Roost cloud API under /api/cloud: accounts, circles, invites, and what each circle shares.
 // Every shared value arrives encrypted with the circle's key, so the server stores and relays it without reading it.
 // Bindings: DB (D1) for the rows, SNAPSHOTS (KV) for the take-over snapshots. Billing: ./billing.js.
-import { billingOf, checkout, isLocked, portal, syncSeats, TRIAL_MS, webhook } from './billing.js';
+import { billingOf, checkout, isLocked, portal, SHARERS, syncSeats, TRIAL_MS, webhook } from './billing.js';
 
 const ONLINE_MS = 45_000;
 const FORCE_AFTER_MS = 120_000;
-const INVITE_MS = 14 * 24 * 3600_000;
+const INVITE_MS = 7 * 24 * 3600_000;
 const SEEN_EVERY_MS = 20_000;
 const TRANSCRIPT_KEEP = 400;
 const LIMITS = { name: 60, photo: 80_000, item: 200_000, chunk: 300_000, chunks: 20, suggestion: 20_000, snapshot: 25 * 1024 * 1024 };
@@ -142,7 +142,7 @@ async function route(request, env, url) {
     const id = crypto.randomUUID();
     const now = Date.now();
     await db.batch([
-      db.prepare('INSERT INTO circles (id, name, created_by, created_at, trial_ends_at) VALUES (?, ?, ?, ?, ?)').bind(id, cleanName(input.name), me.id, now, now + TRIAL_MS),
+      db.prepare('INSERT INTO circles (id, name, created_by, created_at, trial_ends_at) VALUES (?, ?, ?, ?, 0)').bind(id, cleanName(input.name), me.id, now),
       db.prepare('INSERT INTO members (circle_id, user_id, role, permission, joined_at) VALUES (?, ?, ?, ?, ?)').bind(id, me.id, 'admin', 'takeover', now),
     ]);
     return json({ circle: (await circlesOf(db, me.id, env)).find((circle) => circle.id === id) });
@@ -151,15 +151,16 @@ async function route(request, env, url) {
   const member = await membership(db, circleId, me.id);
   if (!member) fail(404, 'Not found');
   const isAdmin = member.role === 'admin';
-  const circle = await db.prepare('SELECT * FROM circles WHERE id = ?').bind(circleId).first();
+  const circle = await db.prepare(`SELECT c.*, ${SHARERS} FROM circles c WHERE c.id = ?`).bind(circleId).first();
 
   if (sub === 'billing' && method === 'POST' && (subId === 'checkout' || subId === 'portal')) {
     if (!isAdmin) fail(403, 'Only an admin of the circle manages its plan.');
     const origin = new URL(request.url).origin;
     return json({ url: subId === 'checkout' ? await checkout(env, db, circle, origin, (await body(request)).interval) : await portal(env, circle, origin) });
   }
-  // A locked circle keeps its members, so they can leave or subscribe, and shares nothing else.
-  if (isLocked(env, circle) && sub !== 'members') fail(402, 'The free trial of this circle has ended. An admin can subscribe on roostmac.com/app.');
+  // A locked circle keeps its members, so they can leave, stop sharing or subscribe, and shares nothing else.
+  const LOCKED = 'The free trial of this circle has ended. An admin can subscribe on roostmac.com/app.';
+  if (isLocked(env, circle) && sub !== 'members' && sub !== 'items') fail(402, LOCKED);
 
   if (sub === 'invites' && method === 'POST') {
     if (!isAdmin) fail(403, 'Only an admin of the circle can invite.');
@@ -209,6 +210,7 @@ async function route(request, env, url) {
     const input = await body(request);
     const data = input.data ?? null;
     if (data !== null && (typeof data !== 'string' || data.length > LIMITS.item)) fail(413, 'Too large.');
+    if (data !== null && isLocked(env, circle)) fail(402, LOCKED);
     if (kind === 'layout' && !isAdmin) fail(403, 'Only an admin sets the layout of a circle.');
     const existing = await db.prepare('SELECT owner_id, data FROM items WHERE circle_id = ? AND kind = ? AND id = ?').bind(circleId, kind, itemId).first();
     // A session or topic belongs to whoever shared it first; after a take-over, to the taker.
@@ -219,6 +221,10 @@ async function route(request, env, url) {
         `INSERT INTO items (circle_id, kind, id, owner_id, data, seq, updated_at) VALUES (?, ?, ?, ?, ?, ${SEQ}, ?) ON CONFLICT (circle_id, kind, id) DO UPDATE SET owner_id = excluded.owner_id, data = excluded.data, seq = excluded.seq, updated_at = excluded.updated_at`,
       ).bind(circleId, kind, itemId, me.id, data, Date.now()),
     ]);
+    if (kind === 'session' && data !== null && !circle.trial_ends_at) {
+      const { sharers } = await db.prepare(`SELECT ${SHARERS} FROM circles c WHERE c.id = ?`).bind(circleId).first();
+      if (sharers >= 2) await db.prepare('UPDATE circles SET trial_ends_at = ? WHERE id = ? AND trial_ends_at = 0').bind(Date.now() + TRIAL_MS, circleId).run();
+    }
     return json({ ok: true });
   }
 
@@ -303,7 +309,7 @@ function sessionItem(db, circleId, sessionId) {
 
 async function circlesOf(db, userId, env) {
   const { results } = await db
-    .prepare('SELECT c.id, c.name, c.trial_ends_at, c.plan_status, c.plan_interval, m.role, m.permission FROM members m JOIN circles c ON c.id = m.circle_id WHERE m.user_id = ? ORDER BY m.joined_at')
+    .prepare(`SELECT c.id, c.name, c.trial_ends_at, c.plan_status, c.plan_interval, ${SHARERS}, m.role, m.permission FROM members m JOIN circles c ON c.id = m.circle_id WHERE m.user_id = ? ORDER BY m.joined_at`)
     .bind(userId)
     .all();
   return results.map((row) => ({ id: row.id, name: row.name, role: row.role, permission: row.permission, billing: billingOf(env, row) }));

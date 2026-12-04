@@ -10,7 +10,9 @@ Roost is for one person who runs many Claude Code sessions at once in Terminal o
 
 Download the app from [roostmac.com](https://roostmac.com): open the DMG and drag Roost to Applications. Roost needs a Mac with Apple Silicon, macOS 13 or later, and Claude Code in Terminal.app. On first launch it offers to connect to Claude Code: it adds the `roost` skill and the picture hook, so sessions set their own pictures, notes and badges.
 
-The Mac app is free for your own sessions, with no limit. Roost Team, for circles, is $20 per member a month, or $16 when paid yearly. Every circle starts with 14 days free; an admin subscribes from the circle's menu (right-click the rooster, Circles).
+The Mac app is free for your own sessions, with no limit. Share My Strip (right-click the rooster, Circles) copies a read-only link to your strip: titles, status, goals and notes, no conversations and no code. That is free too. When two or more people share sessions in one circle, it is Roost Team: $20 per member a month, or $16 when paid yearly, free for the first 14 days. An admin subscribes from the circle's menu.
+
+What leaves your Mac for a circle passes a secret filter first (`src/redact.js`): API keys, tokens, private keys, passwords in URLs and `*_KEY=` lines are hidden.
 
 The code stays open source under the MIT license. You can also build Roost yourself from this repository.
 

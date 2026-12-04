@@ -102,8 +102,16 @@
   <div class="wrap reveal">
     <h2>Pricing</h2>
     <div class="plans two">
-      <div class="plan"><h3>Free</h3><div class="price">$0</div><p>The Mac app for yourself. Every session, no limit.</p><a class="btn" href="/download">Download</a></div>
-      <div class="plan main"><h3>Team</h3><div class="price">$20<small>per member / month</small></div><p>Circles, Watch, Hand To and servers. $16 a month when paid yearly. Every circle starts with 14 days free.</p><a class="btn primary" href="/download">Start free</a></div>
+      <div class="plan"><h3>Free</h3><div class="price">$0</div><p>The Mac app, every session, no limit. Share your strip with a link: whoever opens it watches in the browser, read-only, without an account.</p><a class="btn" href="/download">Download</a></div>
+      <div class="plan main"><h3>Team</h3>
+        <div class="price"><span id="seat-price">$20</span><small>per member / month</small></div>
+        <div class="interval" role="group" aria-label="Billing period"><button type="button" class="on" data-interval="month" aria-pressed="true">Monthly</button><button type="button" data-interval="year" aria-pressed="false">Yearly, save 20%</button></div>
+        <label class="seats" for="seats"><span>Team of <b id="seat-count">5</b></span><b id="seat-total">$100 a month</b></label>
+        <input id="seats" type="range" min="2" max="50" value="5" aria-label="Members in your team">
+        <p>When two or more people share in one circle: one view for everyone, Watch, Hand To and servers. Free for 14 days from the moment a second person shares.</p>
+        <a class="btn primary" href="/download">Start free</a>
+        <a class="small-link" href="/app">Have a circle? Subscribe at roostmac.com/app</a>
+      </div>
     </div>
   </div>
 </section>
@@ -281,6 +289,29 @@ function settle() {
 const player = playIntro(intro, { onSettled: settle });
 intro.addEventListener('click', () => player.skip());
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) player.skip();
+</script>
+<script>
+// The Team price for a team size: $20 a member a month, or $16 a month paid yearly.
+(() => {
+  const seats = document.getElementById('seats');
+  const buttons = [...document.querySelectorAll('.interval button')];
+  let interval = 'month';
+  const show = () => {
+    const n = Number(seats.value);
+    const each = interval === 'year' ? 16 : 20;
+    document.getElementById('seat-count').textContent = n;
+    document.getElementById('seat-price').textContent = `$${each}`;
+    document.getElementById('seat-total').textContent = interval === 'year' ? `$${(n * each * 12).toLocaleString('en-US')} a year` : `$${(n * each).toLocaleString('en-US')} a month`;
+    seats.style.setProperty('--fill', `${((n - seats.min) / (seats.max - seats.min)) * 100}%`);
+  };
+  for (const button of buttons) button.addEventListener('click', () => {
+    interval = button.dataset.interval;
+    for (const other of buttons) { other.classList.toggle('on', other === button); other.setAttribute('aria-pressed', String(other === button)); }
+    show();
+  });
+  seats.addEventListener('input', show);
+  show();
+})();
 </script>
 </body>
 </html>

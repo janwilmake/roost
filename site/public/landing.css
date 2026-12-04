@@ -251,3 +251,12 @@ footer span { margin-right: auto; }
 section[id] { scroll-margin-top: 72px; }
 .plans.two { grid-template-columns: repeat(2, 1fr); max-width: 760px; margin-left: auto; margin-right: auto; }
 @media (max-width: 900px) { .plans.two { grid-template-columns: 1fr; } }
+.interval { display: inline-flex; gap: 4px; padding: 4px; margin: 10px 0 6px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); align-self: flex-start; }
+.interval button { border: 0; background: transparent; color: var(--muted); font: 500 13px var(--sans); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.interval button.on { background: var(--terracotta); color: #fff; }
+.seats { display: flex; justify-content: space-between; align-items: baseline; margin-top: 8px; font-size: 14px; color: var(--text-2); }
+.seats b { color: var(--text); }
+#seats { --fill: 6%; width: 100%; margin: 8px 0 4px; appearance: none; -webkit-appearance: none; height: 6px; border-radius: 999px; background: linear-gradient(90deg, var(--terracotta) var(--fill), var(--line) var(--fill)); cursor: pointer; }
+#seats::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 3px solid var(--terracotta); }
+#seats::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--terracotta); }
+.small-link { margin-top: 10px; text-align: center; font-size: 13px; color: var(--muted); }

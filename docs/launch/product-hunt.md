@@ -53,6 +53,6 @@ The first question is always security, so:
 
 The limits, to be upfront: Terminal.app only for now (no iTerm2 or Ghostty yet), macOS 13+ on Apple Silicon, and it reads Claude Code's own session files, so an update on their side can break it until I ship a fix.
 
-The Mac app is free. Roost Team, for circles, is $20 per member a month ($16 yearly), and every circle starts with 14 days free.
+The Mac app is free, and so is sharing your strip read-only with a link. When two or more people share in one circle, that is Roost Team: $20 per member a month ($16 yearly), free for the first 14 days.
 
 How does your team keep track of its agents today?

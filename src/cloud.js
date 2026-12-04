@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { buildSnapshot, handoffPrompt, packSnapshot, repoOf, restoreSnapshot, transcriptPath, unpackSnapshot } from './handoff.js';
+import { hideSecrets } from './redact.js';
 import { newKey, openBytes, seal, sealBytes, unseal } from './seal.js';
 
 export const DEFAULT_SERVER = 'https://roostmac.com';
@@ -43,7 +44,7 @@ export function waitingForPerson(notes, name) {
   return count;
 }
 
-/** What Watch shows of a transcript: the messages and the names of the tools, not the tool output. */
+/** What Watch shows of a transcript: the messages and the names of the tools, not the tool output. Secrets are hidden. */
 export function watchEntries(lines) {
   const entries = [];
   for (const line of lines) {
@@ -57,10 +58,10 @@ export function watchEntries(lines) {
     const content = event.message?.content;
     if (event.type === 'user' && !event.isMeta) {
       const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') : '';
-      if (text.trim() && !/^<(command|local-command|system-reminder)/.test(text.trim())) entries.push({ who: 'user', text: text.slice(0, TEXT_MAX), at });
+      if (text.trim() && !/^<(command|local-command|system-reminder)/.test(text.trim())) entries.push({ who: 'user', text: hideSecrets(text).slice(0, TEXT_MAX), at });
     } else if (event.type === 'assistant' && Array.isArray(content)) {
       for (const part of content) {
-        if (part.type === 'text' && part.text?.trim()) entries.push({ who: 'claude', text: part.text.slice(0, TEXT_MAX), at });
+        if (part.type === 'text' && part.text?.trim()) entries.push({ who: 'claude', text: hideSecrets(part.text).slice(0, TEXT_MAX), at });
         if (part.type === 'tool_use') entries.push({ who: 'tool', text: part.name, at });
       }
     }
@@ -168,7 +169,9 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     const rule = config.rules
       .filter((candidate) => cwd && (cwd === candidate.prefix || cwd.startsWith(`${candidate.prefix.replace(/\/$/, '')}/`)))
       .sort((a, b) => b.prefix.length - a.prefix.length)[0];
-    return rule ? rule.circles.filter((id) => config.circles[id]) : [];
+    // A strip circle shows every session, whatever the folder.
+    const strips = Object.keys(config.circles).filter((id) => config.circles[id].strip);
+    return [...new Set([...(rule ? rule.circles.filter((id) => config.circles[id]) : []), ...strips])];
   }
 
   function shareOf(id, cwd) {
@@ -243,10 +246,10 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return {
       v: 1,
       id: tile.id,
-      title: tile.title,
+      title: hideSecrets(tile.title),
       folder: tile.folder,
       status: tile.awakeStatus,
-      notes: tile.notes,
+      notes: hideSecrets(tile.notes),
       waiting: tile.waiting,
       team: tile.team,
       wip: tile.wip,
@@ -430,7 +433,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   async function uploadTranscripts() {
     let changed = false;
     for (const tile of local.sessions.filter((candidate) => !candidate.remote && candidate.cwd && !store.get(candidate.id).handedOff)) {
-      const share = shareOf(tile.id, tile.cwd).filter((circleId) => circles.has(circleId));
+      const share = shareOf(tile.id, tile.cwd).filter((circleId) => circles.has(circleId) && config.circles[circleId].transcripts !== false);
       if (!share.length) continue;
       const path = transcriptPath(projectsDir, tile.cwd, tile.id);
       const info = await stat(path).catch(() => null);
@@ -665,6 +668,46 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return circle;
   }
 
+  /** Your whole strip, read-only, in one circle of your own: every session shares with it, without transcripts. */
+  async function shareStrip() {
+    if (!signedIn()) throw Object.assign(new Error('Sign in first.'), { status: 409 });
+    let circleId = Object.keys(config.circles).find((id) => config.circles[id].strip);
+    if (!circleId) {
+      const { circle } = await api('POST', 'circles', { body: { name: `${config.user.name}'s strip` } });
+      circleId = circle.id;
+      config.circles[circleId] = { key: newKey(), name: circle.name, strip: true, transcripts: false };
+    }
+    for (const tile of local.sessions) {
+      if (tile.remote || !tile.cwd || store.get(tile.id).handedOff) continue;
+      const share = shareOf(tile.id, tile.cwd);
+      if (!share.includes(circleId)) store.update(tile.id, { share: [...share, circleId] });
+    }
+    await save();
+    await tick();
+    return { circle: circleId, link: await invite(circleId, 'watch') };
+  }
+
+  /** Whether Watch shows the conversations of your sessions in a circle. Off clears what the circle already has. */
+  async function setTranscripts(circleId, on) {
+    if (!config.circles[circleId]) throw Object.assign(new Error('Unknown circle.'), { status: 404 });
+    config.circles[circleId].transcripts = on;
+    for (const offsets of watchOffsets.values()) delete offsets[circleId];
+    if (!on) {
+      for (const tile of local.sessions) {
+        if (tile.remote || !shareOf(tile.id, tile.cwd).includes(circleId)) continue;
+        await api('POST', `circles/${circleId}/transcripts/${tile.id}`, { body: { chunks: [await seal(keyOf(circleId), [])], reset: true } }).catch(() => {});
+      }
+    }
+    await save();
+    return status();
+  }
+
+  async function removeMember(circleId, userId) {
+    await api('DELETE', `circles/${circleId}/members/${userId}`);
+    await tick();
+    return status();
+  }
+
   /** A Stripe page for the circle's plan: checkout to subscribe, or the portal to manage it. */
   async function billing(circleId, page, interval) {
     const { url } = await api('POST', `circles/${circleId}/billing/${page}`, { body: { interval } });
@@ -787,7 +830,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       signedIn: signedIn(),
       server: config.server,
       user: config.user,
-      circles: [...circles.values()].map(({ id, name, role, permission, billing, members }) => ({ id, name, role, permission, billing, members })),
+      circles: [...circles.values()].map(({ id, name, role, permission, billing, members }) => ({ id, name, role, permission, billing, members, transcripts: config.circles[id]?.transcripts !== false, strip: Boolean(config.circles[id]?.strip) })),
       known: Object.entries(config.circles).map(([id, circle]) => ({ id, name: circle.name })),
       rules: config.rules,
       repos: config.repos,
@@ -810,5 +853,5 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   const remoteIds = () => [...remoteTiles().keys()];
 
-  return { tick, decorate, status, signUp, setPhoto, createCircle, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
+  return { tick, decorate, status, signUp, setPhoto, createCircle, shareStrip, setTranscripts, removeMember, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
 }

@@ -1,6 +1,7 @@
 // Roost Team billing: one Stripe subscription per circle, one seat per member, servers included.
-// A circle is free for 14 days. After that, with BILLING=on, a circle without a paid subscription is locked: its members
-// still see who is in it and can subscribe, but nothing is shared until an admin pays.
+// A circle where one person shares sessions is free, whoever watches. Once a second person or server shares, the circle
+// is a team: it is free for 14 days from then. After that, with BILLING=on, an unpaid team circle is locked: its members
+// still see who is in it, can stop sharing and can subscribe, but nothing is shared until an admin pays.
 // Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Vars: BILLING, CURRENCY, TEAM_MONTH_CENTS, TEAM_YEAR_CENTS, STRIPE_TAX.
 
 export const TRIAL_MS = 14 * 24 * 3600_000;
@@ -12,14 +13,21 @@ const SIGNATURE_TOLERANCE_S = 300;
 export function billingOf(env, circle) {
   const enabled = env.BILLING === 'on';
   const paid = PAID.has(circle.plan_status);
-  const trial = Date.now() < circle.trial_ends_at;
+  const sharers = circle.sharers ?? 0;
+  const team = sharers >= 2;
+  // The trial starts when the second sharer shares; until that write lands, it counts from now.
+  const trialEndsAt = team ? circle.trial_ends_at || Date.now() + TRIAL_MS : null;
   return {
     enabled,
-    status: paid ? 'active' : trial || !enabled ? 'trial' : 'locked',
-    trialEndsAt: circle.trial_ends_at,
+    status: paid ? 'active' : !team ? 'free' : Date.now() < trialEndsAt || !enabled ? 'trial' : 'locked',
+    trialEndsAt,
     interval: circle.plan_interval ?? null,
+    sharers,
   };
 }
+
+/** The SQL column with the number of people who share sessions with circle `c`. */
+export const SHARERS = "(SELECT COUNT(DISTINCT i.owner_id) FROM items i WHERE i.circle_id = c.id AND i.kind = 'session' AND i.data IS NOT NULL) AS sharers";
 
 export const isLocked = (env, circle) => billingOf(env, circle).status === 'locked';
 

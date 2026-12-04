@@ -731,6 +731,11 @@ async function cloudRoute(path, body) {
     return done(await cloud.setFolderRule(body.prefix, body.circles.filter((id) => typeof id === 'string')));
   }
   if (path === '/api/cloud/circles') return done(await cloud.createCircle(String(body.name ?? '')));
+  if (path === '/api/cloud/share-strip') return done(await cloud.shareStrip());
+  const transcripts = /^\/api\/cloud\/circles\/([\w-]+)\/transcripts$/.exec(path);
+  if (transcripts) return done(await cloud.setTranscripts(transcripts[1], body.on === true));
+  const removal = /^\/api\/cloud\/circles\/([\w-]+)\/members\/([\w-]+)\/remove$/.exec(path);
+  if (removal) return done(await cloud.removeMember(removal[1], removal[2]));
   const plan = /^\/api\/cloud\/circles\/([\w-]+)\/(checkout|portal)$/.exec(path);
   if (plan) return done({ url: await cloud.billing(plan[1], plan[2], body.interval === 'year' ? 'year' : 'month') });
   const circle = /^\/api\/cloud\/circles\/([\w-]+)\/(invite|leave)$/.exec(path);

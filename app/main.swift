@@ -2412,10 +2412,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for circle in cloudCircles {
             guard let id = circle["id"] as? String, let name = circle["name"] as? String else { continue }
             let entry = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-            entry.submenu = circleMenu(id: id, name: name, admin: circle["role"] as? String == "admin", members: circle["members"] as? [[String: Any]] ?? [], billing: circle["billing"] as? [String: Any])
+            entry.submenu = circleMenu(id: id, name: name, admin: circle["role"] as? String == "admin", members: circle["members"] as? [[String: Any]] ?? [], billing: circle["billing"] as? [String: Any], transcripts: circle["transcripts"] as? Bool ?? true)
             menu.addItem(entry)
         }
         if !cloudCircles.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(ActionItem("Share My Strip…") { [weak self] in
+            self?.call("api/cloud/share-strip") { root in
+                guard let link = root["link"] as? String else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+                self?.tell("Link to your strip copied", "Whoever opens this link sees your sessions in the browser: titles, status, goals and notes. No conversations and no code, and key-shaped secrets are hidden. It is free while only you share there. The link works for 7 days; remove a viewer under Circles › your strip › Members.")
+            }
+        })
         menu.addItem(ActionItem("New Circle…") { [weak self] in self?.askNewCircle() })
         menu.addItem(ActionItem("Join Circle…") { [weak self] in
             guard let self else { return }
@@ -2434,7 +2442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
-    private func circleMenu(id: String, name: String, admin: Bool, members: [[String: Any]], billing: [String: Any]?) -> NSMenu {
+    private func circleMenu(id: String, name: String, admin: Bool, members: [[String: Any]], billing: [String: Any]?, transcripts: Bool) -> NSMenu {
         let menu = NSMenu()
         if let billing, billing["enabled"] as? Bool == true {
             let status = billing["status"] as? String ?? "trial"
@@ -2442,6 +2450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch status {
             case "active": label = "Roost Team, paid " + (billing["interval"] as? String == "year" ? "yearly" : "monthly")
             case "locked": label = "The trial has ended: nothing is shared until an admin subscribes"
+            case "free": label = "Free while one person shares sessions here"
             default:
                 let ends = (billing["trialEndsAt"] as? Double ?? 0) / 1000
                 let days = max(0, Int(ceil((ends - Date().timeIntervalSince1970) / 86_400)))
@@ -2452,7 +2461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(info)
             if admin && status == "active" {
                 menu.addItem(ActionItem("Manage Plan…") { [weak self] in self?.openPlan(circle: id, page: "portal") })
-            } else if admin {
+            } else if admin && status != "free" {
                 menu.addItem(ActionItem("Subscribe Monthly ($20 per Member)…") { [weak self] in self?.openPlan(circle: id, page: "checkout", interval: "month") })
                 menu.addItem(ActionItem("Subscribe Yearly ($16 per Member a Month)…") { [weak self] in self?.openPlan(circle: id, page: "checkout", interval: "year") })
             }
@@ -2465,6 +2474,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.call("api/cloud/circles/\(id)/invite", ["permission": "watch"]) { root in self?.copyInvite(root["link"] as? String, circle: name, watchOnly: true) }
         })
         menu.addItem(ActionItem("Share New Sessions in a Folder…") { [weak self] in self?.chooseSharedFolder(circle: id, name: name) })
+        let watch = ActionItem("Share Conversations of My Sessions") { [weak self] in self?.call("api/cloud/circles/\(id)/transcripts", ["on": !transcripts]) }
+        watch.state = transcripts ? .on : .off
+        menu.addItem(watch)
         menu.addItem(.separator())
         let header = NSMenuItem(title: "Members", action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -2484,6 +2496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 toggle.state = canTakeOver ? .on : .off
                 choices.addItem(toggle)
+                choices.addItem(ActionItem("Remove from \(name)") { [weak self] in self?.call("api/cloud/circles/\(id)/members/\(memberId)/remove") })
                 row.submenu = choices
             } else {
                 row.isEnabled = false
