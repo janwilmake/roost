@@ -27,7 +27,7 @@ What it doesn't do (yet):
 - Those session files aren't a documented format, so a Claude Code update can break it until I push a fix.
 - Not notarized yet, so the first launch needs System Settings → Privacy & Security → Open Anyway.
 
-Price: the Mac app is free for your own sessions, with no limit, and the source is MIT on GitHub (https://github.com/janwilmake/roost). Share your strip read-only with a link, also free. When two or more people share in one circle, that is Roost Team: $20 per member a month ($16 yearly), free for the first 14 days.
+Price: the Mac app is free for your own sessions, with no limit, and the source is MIT on GitHub (https://github.com/janwilmake/roost). Share your strip read-only with a link, also free. When two or more people share in one circle, that is Roost Team: $20 per member a month ($16 yearly), free for the first 7 days.
 
 https://roostmac.com
 

@@ -1,10 +1,10 @@
 // Roost Team billing: one Stripe subscription per circle, one seat per member, servers included.
 // A circle where one person shares sessions is free, whoever watches. Once a second person or server shares, the circle
-// is a team: it is free for 14 days from then. After that, with BILLING=on, an unpaid team circle is locked: its members
+// is a team: it is free for 7 days from then. After that, with BILLING=on, an unpaid team circle is locked: its members
 // still see who is in it, can stop sharing and can subscribe, but nothing is shared until an admin pays.
 // Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Vars: BILLING, CURRENCY, TEAM_MONTH_CENTS, TEAM_YEAR_CENTS, STRIPE_TAX.
 
-export const TRIAL_MS = 14 * 24 * 3600_000;
+export const TRIAL_MS = 7 * 24 * 3600_000;
 const STRIPE = 'https://api.stripe.com/v1';
 const PAID = new Set(['active', 'trialing', 'past_due']);
 const SIGNATURE_TOLERANCE_S = 300;

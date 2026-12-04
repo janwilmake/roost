@@ -197,7 +197,7 @@ async function signed(payload, secret, time = Math.floor(Date.now() / 1000)) {
   return `t=${time},v1=${mac}`;
 }
 
-test('one sharer is free; a second sharer starts 14 free days; after that, with billing on, it shares nothing until it pays', async () => {
+test('one sharer is free; a second sharer starts 7 free days; after that, with billing on, it shares nothing until it pays', async () => {
   const t = await circleWithMember();
   Object.assign(t.env, { BILLING: 'on', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' });
   const share = (who, data = 'sealed', id = SESSION) => t.call('PUT', `circles/${t.circle.id}/items/session/${id}`, { token: t[who].token, body: { data } });
@@ -212,7 +212,7 @@ test('one sharer is free; a second sharer starts 14 free days; after that, with 
   assert.equal((await share('marco', 'sealed', 'b6a8c1d2-0000-4000-8000-000000000002')).status, 200);
   const trial = await status();
   assert.equal(trial.status, 'trial');
-  assert.ok(trial.trialEndsAt > Date.now() + 13 * 24 * 3600_000);
+  assert.ok(trial.trialEndsAt > Date.now() + 6 * 24 * 3600_000);
 
   t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
   assert.equal((await share('jan')).status, 402);
