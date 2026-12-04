@@ -103,7 +103,7 @@ export function effectiveOrder(order, layout, follow) {
 
 export async function createCloud({ home, store, projectsDir = join(homedir(), '.claude', 'projects'), actions, log = console.error }) {
   const file = join(home, 'cloud.json');
-  let config = { server: process.env.ROOST_CLOUD ?? DEFAULT_SERVER, user: null, token: null, circles: {}, rules: [], repos: {}, view: 'all', follow: true, autoAccept: false };
+  let config = { server: process.env.ROOST_CLOUD ?? DEFAULT_SERVER, user: null, token: null, circles: {}, rules: [], repos: {}, view: 'all', follow: true, autoAccept: false, acceptFrom: [] };
   try {
     config = { ...config, ...JSON.parse(await readFile(file, 'utf8')) };
   } catch (error) {
@@ -354,7 +354,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   }
 
   /** As the taker: the snapshot is ready. Restore it in your own clone, resume the session, and claim it. */
-  async function restore(circleId, handoff) {
+  async function restore(circleId, handoff, { guard = false } = {}) {
     const sessionId = handoff.session;
     const job = takeovers.get(sessionId) ?? { circle: circleId };
     if (job.state === 'restoring') return;
@@ -373,7 +373,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         takeovers.set(sessionId, { ...job, state: 'need-repo', repo: snapshot.repo, error: `Where is ${snapshot.repo.name} on this computer? Roost needs your clone of ${snapshot.repo.url}.` });
         return;
       }
-      const { cwd } = await restoreSnapshot(snapshot, { clone, worktrees: join(home, 'worktrees'), projectsDir });
+      const { cwd } = await restoreSnapshot(snapshot, { clone, worktrees: join(home, 'worktrees'), projectsDir, guard });
       const circle = circles.get(circleId);
       const share = [...circles.values()].filter((other) => other.items.has(`session:${sessionId}`)).map((other) => other.id);
       store.update(sessionId, { share, handedOff: null, parked: null, publishedPid: null, title: store.get(sessionId).title || snapshot.title || undefined, takenFrom: { from: handoff.from, at: Date.now() } });
@@ -404,7 +404,9 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         // Stuck until the user acts: Choose Your Clone, or Take Over Again.
         if (job?.state === 'need-repo' || job?.state === 'failed') continue;
         const asked = Boolean(job);
-        if (handoff.state === 'ready' && (asked || (handoff.offered && config.autoAccept))) await restore(circleId, handoff);
+        // A session handed to this computer starts here unasked only from a trusted member: it runs their code and prompt.
+        const trusted = handoff.offered && config.autoAccept && config.acceptFrom.includes(handoff.from);
+        if (handoff.state === 'ready' && (asked || trusted)) await restore(circleId, handoff, { guard: !asked });
         if (handoff.state === 'requested' && asked && Date.now() - handoff.requestedAt > FORCE_AFTER_MS) {
           await api('POST', `circles/${circleId}/handoffs/${handoff.session}`, { body: { action: 'force' } }).catch(() => {});
         }
@@ -653,8 +655,10 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   async function joinCircle(link) {
     const { invite: token, key } = parseInvite(link);
-    const { circle } = await api('POST', 'join', { body: { invite: token } });
+    const { circle, by } = await api('POST', 'join', { body: { invite: token } });
     config.circles[circle.id] = { key, name: circle.name };
+    // The one who sent the invite is the first person a host takes sessions from without asking.
+    if (by && !config.acceptFrom.includes(by)) config.acceptFrom.push(by);
     config.follow = true;
     await save();
     await tick();
@@ -688,6 +692,10 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     }
     if ('follow' in patch) config.follow = patch.follow === true;
     if ('autoAccept' in patch) config.autoAccept = patch.autoAccept === true;
+    if ('acceptFrom' in patch) {
+      if (!Array.isArray(patch.acceptFrom) || patch.acceptFrom.some((id) => typeof id !== 'string')) throw Object.assign(new Error('Bad acceptFrom'), { status: 400 });
+      config.acceptFrom = [...new Set(patch.acceptFrom)];
+    }
     if (patch.unhide === true) {
       store.state.hidden = [];
       await store.save();
@@ -787,6 +795,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         return null;
       })(),
       autoAccept: config.autoAccept,
+      acceptFrom: config.acceptFrom.map((id) => ({ id, name: [...circles.values()].map((circle) => circle.members?.find((member) => member.id === id)?.name).find(Boolean) ?? id })),
+      members: [...new Map([...circles.values()].flatMap((circle) => circle.members ?? []).map((member) => [member.id, member.name])).entries()].map(([id, name]) => ({ id, name })),
       hidden: (store.state.hidden ?? []).length,
       error: lastError,
     };

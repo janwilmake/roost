@@ -93,7 +93,10 @@ export const unpackSnapshot = (bytes) => JSON.parse(gunzipSync(Buffer.from(bytes
  * Continues a snapshot in a clone of the same repo: a new git worktree at the snapshot's commit, its changes applied,
  * and the transcript where Claude Code looks for it. Returns the folder to resume the session in.
  */
-export async function restoreSnapshot(snapshot, { clone, worktrees, projectsDir }) {
+// Files that make Claude Code run commands or load tools on its own: hooks, settings, MCP servers.
+const TOOLING = /(^|[\t\/])(\.claude\/|\.mcp\.json\b|CLAUDE\.local\.md\b)/;
+
+export async function restoreSnapshot(snapshot, { clone, worktrees, projectsDir, guard = false }) {
   const { repo, id } = snapshot;
   const short = id.slice(0, 8);
   const scratch = await mkdtemp(join(tmpdir(), 'roost-restore-'));
@@ -114,12 +117,17 @@ export async function restoreSnapshot(snapshot, { clone, worktrees, projectsDir 
     // The owner's branch name, unless this clone already has a branch of that name.
     const taken = repo.branch ? (await gitOrNull(clone, ['rev-parse', '--verify', '--quiet', `refs/heads/${repo.branch}`])) !== null : true;
     const branch = repo.branch && !taken ? repo.branch : `roost/${repo.branch ?? 'session'}-${short}${suffix}`;
-    await git(clone, ['worktree', 'add', '--quiet', '-B', branch, path, repo.head]);
-    if (repo.patch) {
-      const patchFile = join(scratch, 'changes.patch');
-      await writeFile(patchFile, Buffer.from(repo.patch, 'base64'));
-      await git(path, ['apply', '--binary', '--whitespace=nowarn', patchFile]);
+    const patchFile = join(scratch, 'changes.patch');
+    if (repo.patch) await writeFile(patchFile, Buffer.from(repo.patch, 'base64'));
+    if (guard) {
+      // Commits that no remote has, and the uncommitted changes: neither may change how Claude Code runs here.
+      const committed = await git(clone, ['log', '--name-only', '--format=', repo.head, '--not', '--remotes']);
+      const uncommitted = repo.patch ? await git(clone, ['apply', '--numstat', patchFile]) : '';
+      const tooling = `${committed}\n${uncommitted}`.split('\n').filter((line) => TOOLING.test(line));
+      if (tooling.length) throw new Error(`This session changes Claude Code's own settings (${tooling[0].split('\t').pop()}), so it starts here only when you take it over yourself.`);
     }
+    await git(clone, ['worktree', 'add', '--quiet', '-B', branch, path, repo.head]);
+    if (repo.patch) await git(path, ['apply', '--binary', '--whitespace=nowarn', patchFile]);
     const cwd = repo.subdir ? join(path, repo.subdir) : path;
     await mkdir(transcriptDir(projectsDir, cwd), { recursive: true });
     await writeFile(transcriptPath(projectsDir, cwd, id), snapshot.transcript);

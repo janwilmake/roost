@@ -85,7 +85,8 @@ WantedBy=default.target`);
     if (!(await cloud.status()).signedIn) await cloud.signUp(name, { bot: true });
     const circle = await cloud.join(link);
     const status = await cloud.setSettings({ autoAccept: !noAccept });
-    return console.log(`Joined ${circle.name} as ${status.user.name}.${noAccept ? '' : ' Sessions handed to this host start here at once.'}`);
+    const from = status.acceptFrom.map((member) => member.name).join(', ');
+    return console.log(`Joined ${circle.name} as ${status.user.name}.${noAccept ? '' : ` Sessions that ${from || 'a trusted member'} hands to this host start here at once; add others with roost-host trust <name>.`}`);
   }
   if (command === 'share') {
     const [folder, ...names] = args;
@@ -120,16 +121,26 @@ WantedBy=default.target`);
     await cloud.setSettings({ repo: { path: resolve(args[0]) } });
     return console.log(`Sessions of ${resolve(args[0])} handed to this host restore into worktrees of that clone. Open claude there once so it trusts the repo.`);
   }
+  if (command === 'trust' || command === 'untrust') {
+    const name = args.join(' ');
+    if (!name) return fail(`Usage: roost-host ${command} <member name or id>`);
+    const { members, acceptFrom } = await cloud.status();
+    const found = members.filter((member) => member.id === name || member.name.toLowerCase() === name.toLowerCase());
+    if (found.length !== 1) return fail(found.length ? `More than one member is called ${name}; use the id: ${found.map((member) => member.id).join(', ')}` : `No member ${name}. Members: ${members.map((member) => member.name).join(', ')}`);
+    const ids = acceptFrom.map((member) => member.id).filter((id) => id !== found[0].id);
+    await cloud.setSettings({ acceptFrom: command === 'trust' ? [...ids, found[0].id] : ids });
+    return console.log(command === 'trust' ? `Sessions that ${found[0].name} hands to this host now start here at once.` : `Sessions from ${found[0].name} now wait until someone takes them over here.`);
+  }
   if (command === 'status') {
     const status = await cloud.status();
     console.log(status.signedIn ? `Signed in to ${status.server} as ${status.user.name}${status.user.bot ? ' (bot)' : ''}.` : 'Not signed in. Run: roost-host join <invite link> --name <name>');
     for (const circle of status.known) console.log(`  circle ${circle.name} (${circle.id})`);
     for (const [key, path] of Object.entries(status.repos ?? {})) console.log(`  repo ${key} -> ${path}`);
     for (const rule of status.rules) console.log(`  ${rule.prefix} -> ${rule.circles.map((id) => status.known.find((circle) => circle.id === id)?.name ?? id).join(', ')}`);
-    console.log(`  take sessions handed to it: ${status.autoAccept ? 'yes' : 'no'}`);
+    console.log(`  take sessions handed to it: ${status.autoAccept ? `yes, from ${status.acceptFrom.map((member) => member.name).join(', ') || 'nobody yet (roost-host trust <name>)'}` : 'no'}`);
     return;
   }
-  fail('Usage: roost-host join|share|topic|photo|repo|status|run|unit');
+  fail('Usage: roost-host join|trust|untrust|share|topic|photo|repo|status|run|unit');
 }
 
 function fail(message) {

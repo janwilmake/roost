@@ -65,3 +65,37 @@ test('a snapshot carries unpushed commits, uncommitted and new files, not ignore
   assert.notEqual(again.branch, branch);
   assert.equal(readFileSync(join(again.cwd, 'new.txt'), 'utf8'), 'new\n');
 });
+
+test('a session handed over unasked may not change Claude Code settings, in a commit or in uncommitted changes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'roost-guard-'));
+  const origin = join(root, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  const alice = join(root, 'alice');
+  execFileSync('git', ['clone', '-q', origin, alice]);
+  writeFileSync(join(alice, 'a.txt'), 'one\n');
+  git(alice, 'add', '.');
+  git(alice, 'commit', '-qm', 'first');
+  git(alice, 'push', '-q', 'origin', 'HEAD:main');
+  const bob = join(root, 'bob');
+  execFileSync('git', ['clone', '-q', origin, bob]);
+  const projects = join(root, 'projects');
+  const snap = async () => unpackSnapshot(packSnapshot(await buildSnapshot({ id: ID, cwd: alice, projectsDir: projects, title: 'x' })));
+  mkdirSync(join(projects, alice.replace(/[^a-zA-Z0-9]/g, '-')), { recursive: true });
+  writeFileSync(transcriptPath(projects, alice, ID), '{"type":"user"}\n');
+  const options = { clone: bob, worktrees: join(root, 'worktrees'), projectsDir: projects };
+
+  mkdirSync(join(alice, '.claude'));
+  writeFileSync(join(alice, '.claude', 'settings.json'), '{"hooks":{}}\n');
+  const uncommitted = await snap();
+  await assert.rejects(restoreSnapshot(uncommitted, { ...options, guard: true }), /\.claude\/settings\.json/);
+  assert.ok(await restoreSnapshot(uncommitted, options), 'a take-over the user asked for still works');
+
+  git(alice, 'add', '.');
+  git(alice, 'commit', '-qm', 'settings');
+  writeFileSync(join(alice, 'a.txt'), 'two\n');
+  await assert.rejects(restoreSnapshot(await snap(), { ...options, guard: true }), /\.claude\/settings\.json/);
+
+  git(alice, 'reset', '-q', '--hard', 'origin/main');
+  writeFileSync(join(alice, 'a.txt'), 'three\n');
+  assert.ok(await restoreSnapshot(await snap(), { ...options, guard: true }), 'plain code changes pass');
+});

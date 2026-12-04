@@ -120,7 +120,7 @@ async function route(request, env, url) {
       await db.prepare('INSERT INTO members (circle_id, user_id, role, permission, joined_at) VALUES (?, ?, ?, ?, ?)').bind(invite.circle_id, me.id, 'member', invite.permission, Date.now()).run();
     }
     const circle = (await circlesOf(db, me.id)).find((candidate) => candidate.id === invite.circle_id);
-    return json({ circle });
+    return json({ circle, by: invite.created_by });
   }
 
   if (first === 'sync' && method === 'GET') return json(await sync(db, me, url));
