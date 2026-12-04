@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Roost launch video</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600;700&family=Press+Start+2P&display=block">
+<style>
+:root {
+  --bg: #120f0c; --bg-2: #1a1612; --surface: #221d18; --surface-2: #2b2620;
+  --line: rgba(255, 245, 224, 0.1); --text: #fff5e0; --text-2: rgba(255, 245, 224, 0.74); --muted: rgba(255, 245, 224, 0.5);
+  --terracotta: #cc542b; --deep: #99381c; --flash: #f08a5c; --red: #ff453a; --green: #30d158; --cream: #f6ead6;
+  --serif: "Fraunces", Georgia, serif; --sans: "Inter", system-ui, sans-serif; --mono: "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #000; }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); }
+.glow { position: absolute; inset: 0; background: radial-gradient(1200px 700px at 50% -10%, rgba(204, 84, 43, 0.22), transparent 70%); }
+.scene { position: absolute; inset: 0; opacity: 0; transform-origin: 50% 50%; }
+.pixel { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+
+/* Captions: most viewers watch muted. */
+#cap { position: absolute; left: 50%; bottom: 54px; transform: translateX(-50%); max-width: 1560px; padding: 16px 34px; border-radius: 20px; background: rgba(10, 8, 6, 0.72); font: 600 44px/1.25 var(--sans); text-align: center; letter-spacing: -0.01em; opacity: 0; white-space: nowrap; }
+
+/* Terminal windows */
+.term { position: absolute; width: 440px; height: 270px; border-radius: 12px; background: #1c1a18; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); overflow: hidden; }
+.term .bar { height: 30px; background: #2d2a27; display: flex; align-items: center; gap: 7px; padding: 0 12px; font: 500 14px var(--sans); color: rgba(255, 255, 255, 0.55); }
+.term .bar i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.term .bar span { margin-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term pre { margin: 0; padding: 12px 14px; font: 15px/1.5 var(--mono); color: #d9d4cc; white-space: pre-wrap; }
+.term pre b { color: #e8873a; font-weight: 600; }
+.term pre em { color: #8be28b; font-style: normal; }
+.menubar { position: absolute; left: 0; right: 0; top: 0; height: 40px; background: rgba(20, 18, 16, 0.85); display: flex; align-items: center; gap: 28px; padding: 0 26px; font: 600 19px var(--sans); color: rgba(255, 255, 255, 0.85); z-index: 50; }
+.menubar span:not(:first-child) { font-weight: 500; color: rgba(255, 255, 255, 0.7); }
+.counter { position: absolute; right: 60px; top: 74px; padding: 14px 26px; border-radius: 18px; background: rgba(10, 8, 6, 0.8); font: 600 40px var(--sans); z-index: 60; }
+.counter b { color: var(--flash); }
+
+/* The strip */
+.strip { position: absolute; left: 36px; top: 112px; width: 226px; height: 776px; border-radius: 24px; background: rgba(28, 24, 20, 0.86); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
+.goal { position: absolute; left: 16px; height: 30px; padding: 0 12px; border-radius: 9px; background: rgba(0, 0, 0, 0.45); font: 600 17px/30px var(--sans); white-space: nowrap; }
+.goal small { color: var(--muted); margin-left: 6px; font-weight: 600; }
+.tile { position: absolute; width: 92px; height: 92px; border-radius: 20px; display: grid; place-items: center; font-size: 46px; background: var(--surface-2); }
+.tile > img.pic { width: 100%; height: 100%; object-fit: cover; border-radius: 20px; }
+.tile .logo { position: absolute; left: -5px; bottom: -5px; width: 32px; height: 32px; border-radius: 9px; border: 2px solid #1c1814; }
+.tile .who { position: absolute; right: -5px; bottom: -5px; width: 34px; height: 34px; border-radius: 50%; overflow: hidden; border: 2px solid #1c1814; background: #3a332b; font-size: 18px; display: grid; place-items: center; }
+.tile .who img { width: 100%; height: 100%; object-fit: cover; }
+.tile .badge { position: absolute; top: -9px; right: -9px; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 15px; background: var(--red); color: #fff; font: 700 18px/30px var(--sans); text-align: center; }
+.tile .ring { position: absolute; inset: -6px; border-radius: 25px; border: 3px solid var(--red); }
+.tile .dot { position: absolute; left: 8px; top: 8px; width: 14px; height: 14px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.4); }
+.headline { position: absolute; left: 1010px; top: 330px; font: 600 112px/1.02 var(--serif); letter-spacing: -0.02em; }
+.headline em { font-style: normal; color: var(--flash); }
+.peek { position: absolute; left: 300px; top: 126px; width: 620px; padding: 26px; border-radius: 26px; background: rgba(34, 29, 24, 0.97); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55); display: grid; grid-template-columns: 128px 1fr; gap: 24px; align-items: center; }
+.peek img { width: 128px; height: 128px; border-radius: 26px; object-fit: cover; }
+.peek h3 { margin: 0 0 8px; font: 600 44px/1.1 var(--serif); }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px; font: 600 21px var(--sans); }
+.pill.red { background: rgba(255, 69, 58, 0.18); color: #ff8a80; }
+.pill.green { background: rgba(48, 209, 88, 0.16); color: #7ee29a; }
+.peek p { grid-column: 1 / -1; margin: 0; font: 500 28px/1.35 var(--sans); color: var(--text-2); }
+
+/* Menus, toasts, the browser */
+.menu { position: absolute; min-width: 330px; padding: 8px; border-radius: 14px; background: rgba(44, 39, 34, 0.98); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); font: 500 25px var(--sans); }
+.menu div { padding: 8px 16px; border-radius: 8px; white-space: nowrap; display: flex; justify-content: space-between; gap: 30px; }
+.menu div.off { color: var(--muted); }
+.menu div.hl { background: #2f6fe4; color: #fff; }
+.cursor { position: absolute; width: 34px; height: 46px; z-index: 90; }
+.toast { position: absolute; left: 50%; top: 70px; width: 760px; margin-left: -380px; padding: 24px 28px; border-radius: 22px; background: rgba(44, 39, 34, 0.98); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6); display: grid; grid-template-columns: 76px 1fr; gap: 22px; align-items: center; }
+.toast h4 { margin: 0 0 6px; font: 700 30px var(--sans); }
+.toast p { margin: 0; font: 500 24px/1.35 var(--sans); color: var(--text-2); }
+.toast code { font: 500 22px var(--mono); color: var(--flash); }
+.app-icon { width: 76px; height: 76px; border-radius: 18px; background: var(--cream); display: grid; place-items: center; }
+.browser { position: absolute; left: 330px; top: 70px; width: 1530px; height: 850px; border-radius: 18px; overflow: hidden; background: var(--bg); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 40px 100px rgba(0, 0, 0, 0.65); }
+.browser .top { height: 62px; background: #2b2620; display: flex; align-items: center; gap: 10px; padding: 0 20px; }
+.browser .top i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+.browser .url { margin-left: 30px; flex: 0 0 640px; height: 40px; border-radius: 20px; background: rgba(0, 0, 0, 0.35); font: 500 21px/40px var(--sans); padding: 0 20px; color: var(--text-2); }
+.watch-head { display: flex; align-items: center; gap: 24px; padding: 30px 44px; border-bottom: 1px solid var(--line); }
+.watch-head .face { width: 88px; height: 88px; border-radius: 22px; background: #12283a; display: grid; place-items: center; font-size: 48px; }
+.watch-head h2 { margin: 0; font: 600 46px/1.1 var(--serif); }
+.watch-head .meta { margin-top: 6px; font: 500 23px var(--sans); color: var(--text-2); display: flex; align-items: center; gap: 10px; }
+.live { width: 13px; height: 13px; border-radius: 50%; background: var(--green); display: inline-block; }
+.watcher { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 8px 18px 8px 8px; border-radius: 999px; background: var(--surface-2); font: 600 22px var(--sans); }
+.watcher img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.log { padding: 26px 44px; display: flex; flex-direction: column; gap: 18px; }
+.entry { display: grid; grid-template-columns: 120px 1fr; gap: 18px; font: 500 28px/1.4 var(--sans); }
+.entry .who { font-weight: 700; color: var(--muted); font-size: 22px; padding-top: 4px; }
+.entry.user .text { background: var(--surface-2); padding: 12px 20px; border-radius: 16px; justify-self: start; }
+.entry.tool .text { font: 500 22px var(--mono); color: var(--muted); }
+.suggest { position: absolute; left: 44px; right: 44px; bottom: 30px; display: flex; gap: 16px; align-items: center; }
+.suggest .field { flex: 1; height: 68px; border-radius: 18px; background: var(--surface); border: 2px solid var(--terracotta); font: 500 27px/64px var(--sans); padding: 0 22px; white-space: nowrap; overflow: hidden; }
+.suggest .field .ph { color: var(--muted); }
+.suggest .send { height: 68px; padding: 0 30px; border-radius: 18px; background: var(--terracotta); font: 700 26px/68px var(--sans); }
+.sent { position: absolute; right: 44px; bottom: 116px; }
+
+/* Night */
+.sky { position: absolute; inset: 0; }
+.star { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff; }
+.moon { position: absolute; left: 1600px; top: 120px; width: 120px; height: 120px; border-radius: 50%; background: #f6ead6; box-shadow: 0 0 80px 20px rgba(246, 234, 214, 0.25); }
+.moon::after { content: ""; position: absolute; left: 34px; top: -10px; width: 110px; height: 110px; border-radius: 50%; background: #0a0f1d; }
+.clock { position: absolute; left: 80px; top: 70px; font: 600 64px var(--mono); color: var(--text); letter-spacing: 0.02em; }
+.clock small { display: block; font: 600 22px var(--sans); color: var(--muted); letter-spacing: 0; margin-top: 4px; }
+.bigtile { position: absolute; width: 190px; height: 190px; border-radius: 42px; background: #3a1d12; display: grid; place-items: center; font-size: 100px; box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5); }
+.bigtile-label { position: absolute; font: 600 34px var(--serif); }
+.server { position: absolute; left: 1080px; top: 330px; width: 660px; padding: 30px; border-radius: 28px; background: rgba(26, 30, 44, 0.95); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
+.server .headrow { display: flex; align-items: center; gap: 22px; }
+.rack { width: 96px; display: flex; flex-direction: column; gap: 6px; }
+.rack div { height: 26px; border-radius: 6px; background: #3b4258; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
+.rack i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
+.server h3 { margin: 0; font: 600 40px var(--serif); }
+.server .steps { margin-top: 22px; display: flex; flex-direction: column; gap: 12px; font: 500 27px var(--sans); color: var(--text-2); }
+
+/* Encryption */
+.laptop { position: absolute; left: 150px; top: 300px; width: 560px; }
+.laptop .screen { height: 350px; border-radius: 22px 22px 6px 6px; background: #0d0b09; border: 12px solid #2e2a26; padding: 30px; }
+.laptop .base { height: 26px; margin: 0 -40px; border-radius: 0 0 26px 26px; background: linear-gradient(#45403a, #2a2622); }
+.card { width: 100%; padding: 22px; border-radius: 20px; background: var(--surface-2); }
+.card h4 { margin: 0 0 10px; font: 600 32px var(--serif); }
+.card p { margin: 0; font: 500 25px/1.35 var(--mono); color: var(--text-2); word-break: break-all; }
+.packet { position: absolute; top: 470px; width: 380px; padding: 18px 22px; border-radius: 18px; background: #1d2a22; border: 2px solid rgba(48, 209, 88, 0.5); font: 500 22px/1.4 var(--mono); color: #9ce7b0; word-break: break-all; }
+.wire { position: absolute; left: 720px; top: 520px; width: 560px; height: 4px; background: repeating-linear-gradient(90deg, rgba(255, 245, 224, 0.35) 0 16px, transparent 16px 30px); }
+.cloud { position: absolute; left: 1300px; top: 330px; width: 460px; padding: 30px; border-radius: 28px; background: var(--surface); border: 1px solid var(--line); text-align: center; }
+.cloud h3 { margin: 16px 0 6px; font: 600 38px var(--serif); }
+.cloud p { margin: 0; font: 500 26px/1.35 var(--sans); color: var(--text-2); }
+.lock { position: absolute; left: 1000px; top: 200px; width: 160px; margin-left: -80px; }
+.oss { position: absolute; left: 50%; top: 820px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 16px 30px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font: 600 32px var(--sans); white-space: nowrap; }
+.oss b { font: 700 32px var(--mono); color: var(--flash); }
+.oss span { color: var(--muted); font-weight: 500; }
+
+/* End card */
+.endcard { position: absolute; left: 0; right: 0; top: 96px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.plate { width: 230px; height: 230px; border-radius: 54px; background: var(--cream); display: grid; place-items: center; box-shadow: 0 30px 90px rgba(204, 84, 43, 0.35); }
+.word { margin-top: 30px; font: 600 150px/1 var(--serif); letter-spacing: -0.03em; }
+.tag { margin-top: 18px; font: 500 40px var(--sans); color: var(--text-2); }
+.ctas { margin-top: 40px; display: flex; gap: 22px; }
+.cta { padding: 20px 38px; border-radius: 999px; font: 700 36px var(--sans); }
+.cta.solid { background: var(--terracotta); }
+.cta.line { border: 2px solid rgba(255, 245, 224, 0.4); }
+#black { position: absolute; inset: 0; background: #000; opacity: 0; z-index: 100; }
+</style>
+</head>
+<body>
+<div id="stage"><div class="glow"></div><div id="scenes"></div><div id="cap"></div><div id="black"></div></div>
+<script type="module">
+import { CHICK, COLORS, ROOSTER } from '../../../site/public/rooster.js';
+
+// ---- helpers ----
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (u, a, b) => clamp((u - a) / (b - a));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eio = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const eout = (t) => 1 - Math.pow(1 - t, 3);
+const back = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let r = Math.imul(seed ^ (seed >>> 15), 1 | seed); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
+const $ = (root, sel) => root.querySelector(sel);
+const css = (el, styles) => { for (const [k, v] of Object.entries(styles)) el.style[k] = v; };
+const show = (el, o, extra = '') => { el.style.opacity = o; el.style.transform = extra; };
+const pop = (u, at, len = 0.45) => { const p = prog(u, at, at + len); return { o: clamp(p * 3), s: p ? back(p) : 0 }; };
+
+function pixels(rows, dx = 0, dy = 0, colors = COLORS) {
+  let out = '';
+  rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') out += `<rect x="${i + dx}" y="${j + dy}" width="1.02" height="1.02" fill="${colors[ch]}"/>`; }));
+  return out;
+}
+const STEP = [...ROOSTER.slice(0, 12), '......O.O.....', '.....OO.OO....'];
+const CROW = [...ROOSTER.slice(0, 3), '....BBBEBBYYY.', '....BBBBBB....', '....BBBBBWYY..', ...ROOSTER.slice(6)];
+const NEED = (x, y) => `<rect x="${x + 2}" y="${y - 7}" width="4" height="6" fill="#ff453a"/><rect x="${x + 3.5}" y="${y - 6}" width="1" height="2.5" fill="#fff"/><rect x="${x + 3.5}" y="${y - 2.8}" width="1" height="1" fill="#fff"/>`;
+const roosterIcon = (size) => `<svg width="${size}" height="${size}" viewBox="-1 -1 16 16" shape-rendering="crispEdges">${pixels(ROOSTER)}</svg>`;
+
+// ---- people and sessions (fictional) ----
+const face = (n) => `../../../site/public/demo/face-${n}.jpg`;
+const PEOPLE = { sam: face(9), maya: face(2), tom: face(8), lea: face(4), cody: null };
+const logo = (bg, glyph) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" rx="5" fill="${bg}"/>${glyph}</svg>`);
+const LOGOS = {
+  northwind: logo('#2563eb', '<path d="M5 15V5l10 10V5" stroke="#fff" stroke-width="2.4" fill="none" stroke-linejoin="round"/>'),
+  lumen: logo('#f59e0b', '<circle cx="10" cy="10" r="4" fill="#fff"/>'),
+  kestrel: logo('#059669', '<path d="M4 15L10 5l6 10z" fill="#fff"/>'),
+  harbor: logo('#0e7490', '<path d="M3 11c2.3-2.5 4.7-2.5 7 0s4.7 2.5 7 0" stroke="#fff" stroke-width="2.4" fill="none"/>'),
+  atlas: logo('#dc2626', '<path d="M5.5 15L10 5l4.5 10M7.3 11h5.4" stroke="#fff" stroke-width="2.2" fill="none"/>'),
+};
+const GOALS = [
+  { name: 'Customers', tiles: [
+    { photo: face(1), logo: 'northwind', who: 'maya', s: 'waiting', badge: 2 },
+    { photo: face(3), logo: 'lumen', who: 'sam', s: 'working' },
+    { photo: face(6), logo: 'kestrel', who: 'lea', s: 'idle' },
+    { photo: face(10), logo: 'harbor', who: 'tom', s: 'waiting', badge: 1 },
+    { photo: face(11), logo: 'atlas', who: 'cody', s: 'working' },
+  ] },
+  { name: 'Launch v2', tiles: [
+    { e: '🚀', who: 'sam', s: 'working', c: '#3a1d12' },
+    { e: '🧪', who: 'tom', s: 'waiting', badge: 1, c: '#12283a' },
+    { e: '🔐', who: 'cody', s: 'working', c: '#1c2440' },
+  ] },
+  { name: 'Security', tiles: [
+    { e: '🛡️', who: 'lea', s: 'working', c: '#13262a' },
+    { e: '🧾', who: 'maya', s: 'idle', c: '#262019' },
+  ] },
+];
+
+// The strip layout: goal headers, then two columns of tiles.
+const TILES = [];
+const HEADERS = [];
+{
+  let y = 16;
+  for (const goal of GOALS) {
+    HEADERS.push({ name: goal.name, n: goal.tiles.length, y });
+    y += 40;
+    goal.tiles.forEach((tile, k) => TILES.push({ ...tile, x: 16 + (k % 2) * 102, y: y + Math.floor(k / 2) * 102 }));
+    y += Math.ceil(goal.tiles.length / 2) * 102 + 6;
+  }
+  const order = TILES.map((_, i) => i);
+  const r = rng(11);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  // Unsorted, the tiles fill the slots top to bottom without headers.
+  order.forEach((tileIndex, slot) => Object.assign(TILES[tileIndex], { ux: 16 + (slot % 2) * 102, uy: 16 + Math.floor(slot / 2) * 102 }));
+}
+const tileHtml = (tile) => `<div class="tile" style="${tile.c ? `background:${tile.c}` : ''}">${tile.photo ? `<img class="pic" src="${tile.photo}"><img class="logo" src="${LOGOS[tile.logo]}">` : tile.e}<span class="who">${PEOPLE[tile.who] ? `<img src="${PEOPLE[tile.who]}">` : '🦀'}</span>${tile.s === 'working' ? '<span class="dot"></span>' : ''}${tile.badge ? `<span class="ring"></span><span class="badge">${tile.badge}</span>` : ''}</div>`;
+const stripHtml = () => `<div class="strip">${HEADERS.map((h) => `<div class="goal" style="top:${h.y}px">${h.name}<small>${h.n}</small></div>`).join('')}${TILES.map(tileHtml).join('')}</div>`;
+
+function placeStrip(root, { sort = 1, headers = 1, badges = 1, pulse = 0, dim = [] }) {
+  const tiles = root.querySelectorAll('.strip .tile');
+  TILES.forEach((tile, i) => {
+    const t = eio(clamp(sort * 1.25 - (i % 5) * 0.06));
+    css(tiles[i], { left: `${lerp(tile.ux, tile.x, t)}px`, top: `${lerp(tile.uy, tile.y, t)}px`, opacity: dim.includes(i) ? 0.35 : tile.s === 'idle' ? 0.6 : 1 });
+    const badge = tiles[i].querySelector('.badge');
+    const ring = tiles[i].querySelector('.ring');
+    if (badge) {
+      const b = clamp(badges);
+      badge.style.transform = `scale(${b ? back(b) : 0})`;
+      ring.style.opacity = b >= 1 ? 0.9 * (1 - pulse) : 0;
+      ring.style.transform = `scale(${1 + pulse * 0.35})`;
+    }
+  });
+  root.querySelectorAll('.strip .goal').forEach((goal) => css(goal, { opacity: headers, transform: `translateX(${(1 - headers) * -20}px)` }));
+}
+
+// ---- scenes ----
+// Each scene: build(root) once, then draw(root, u, line) where u is seconds since the scene started.
+const SCENES = [];
+
+// 1. The rooster struts in and crows; the chicks, the sessions, wander and never sleep.
+SCENES.push({
+  lead: 3.2, tail: 1.2,
+  build: (root) => { root.innerHTML = '<svg class="pixel" viewBox="0 0 160 90" shape-rendering="crispEdges"></svg>'; },
+  draw(root, u) {
+    const svg = root.firstChild;
+    const walk = prog(u, 0.25, 1.75);
+    const rx = Math.round(lerp(-18, 22, walk));
+    const crowing = u >= 1.95 && u < 2.95;
+    const walking = walk > 0 && walk < 1;
+    const sprite = crowing ? CROW : walking && Math.floor(u / 0.12) % 2 ? STEP : ROOSTER;
+    const bob = !walking && !crowing && Math.floor(u / 0.45) % 2 ? 1 : 0;
+    let out = '';
+    // Ground, with a few tufts.
+    out += '<rect x="0" y="72" width="160" height="18" fill="#17130f"/><rect x="0" y="72" width="160" height="1" fill="#2b2620"/>';
+    for (let i = 0; i < 22; i++) out += `<rect x="${(i * 37) % 160}" y="${74 + (i * 7) % 12}" width="1" height="1" fill="#2b2620"/>`;
+    // Chicks.
+    const scare = prog(u, 2.0, 2.4);
+    for (let n = 0; n < 7; n++) {
+      const born = 0.15 + n * 0.13;
+      if (u < born) continue;
+      const startled = scare > 0 && scare < 1;
+      const base = 60 + n * 13;
+      const x = Math.round(base + 2 * Math.sin(u * (1.1 + n * 0.17) + n * 1.9));
+      const hopWave = Math.sin(u * (6.5 + n * 0.6) + n);
+      const lift = startled ? Math.round(4 * Math.sin(scare * Math.PI)) : Math.max(0, Math.round(hopWave * 2.2));
+      const y = 65 - lift;
+      out += `<rect x="${x + 1}" y="72" width="6" height="1" fill="rgba(0,0,0,0.45)"/>`;
+      out += pixels(CHICK, x, y);
+      if ((n === 1 || n === 4) && Math.floor(u * 3) % 3 !== 2) out += NEED(x, y);
+      if (n === 3 && u < 2.0) out += `<text x="${x + 6}" y="${y - 2}" font-family="'Press Start 2P'" font-size="3.4" fill="rgba(255,245,224,0.6)">z</text>`;
+    }
+    out += `<rect x="${rx + 3}" y="72" width="8" height="1" fill="rgba(0,0,0,0.45)"/>`;
+    out += pixels(sprite, rx, 58 + bob - (crowing && u < 2.1 ? 1 : 0));
+    if (crowing) {
+      out += '<g><rect x="14" y="40" width="58" height="10" fill="#fff5e0"/><rect x="13" y="41" width="60" height="8" fill="#fff5e0"/><rect x="31" y="50" width="2" height="1" fill="#fff5e0"/><rect x="31" y="51" width="1" height="2" fill="#fff5e0"/>';
+      out += '<text x="43" y="46.9" text-anchor="middle" font-family="\'Press Start 2P\'" font-size="2.9" fill="#1a120d">COCK-A-DOODLE-DOO!</text></g>';
+    }
+    svg.innerHTML = `<g transform="translate(0 -12)">${out}</g>`;
+    const shake = u >= 1.95 && u < 2.3 ? (Math.floor(u * 30) % 2 ? 6 : -6) : 0;
+    svg.style.transform = `translate(${shake}px, ${shake ? -shake / 2 : 0}px)`;
+  },
+});
+
+// 2. Forty terminal windows pile up.
+const TERM_TITLES = ['release-notes', 'northwind-pilot', 'checkout-tests', 'sso', 'billing-migration', 'harbor-call', 'lumen-import', 'audit-log', 'key-rotation', 'atlas-export', 'onboarding-email', 'pricing-page', 'flaky-ci', 'api-docs', 'perf-budget', 'search-index'];
+const TERM_BODIES = [
+  '<b>❯</b> fix the flaky checkout test\n<em>⏺</em> Read(tests/checkout.spec.ts)\n✻ Thinking…',
+  '<b>❯</b> draft a reply to the pilot thread\n<em>⏺</em> Write(drafts/reply.md)\nDo you want to proceed?\n<b>❯ 1. Yes</b>  2. No',
+  '<em>⏺</em> Bash(npm test)\n  ⎿ 212 passed, 1 failed\n✻ Investigating…',
+  '<b>❯</b> write the release notes\n<em>⏺</em> Update(CHANGELOG.md)\n✻ Writing…',
+  '<em>⏺</em> Edit(src/billing.ts)\n  ⎿ Updated 3 lines\n<b>?</b> Waiting for input',
+  '<b>❯</b> migrate the users table\n✻ Planning… (esc to interrupt)',
+];
+SCENES.push({
+  lead: 0.9, tail: 1.2,
+  build(root) {
+    const r = rng(7);
+    let html = '<div class="menubar"><span>Terminal</span><span>Shell</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span></div><div class="desk">';
+    for (let i = 0; i < 40; i++) {
+      const x = Math.round(r() * 1520 - 40);
+      const y = Math.round(60 + r() * 700);
+      html += `<div class="term" style="left:${x}px;top:${y}px"><div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span>claude — ~/work/${TERM_TITLES[i % TERM_TITLES.length]}</span></div><pre>${TERM_BODIES[(i * 5) % TERM_BODIES.length]}</pre></div>`;
+    }
+    root.innerHTML = `${html}</div><div class="counter"><b>0</b> sessions</div>`;
+  },
+  draw(root, u, line) {
+    const terms = root.querySelectorAll('.term');
+    let count = 0;
+    terms.forEach((term, i) => {
+      const at = 0.15 + Math.pow(i / 40, 0.8) * 3.1;
+      const p = prog(u, at, at + 0.35);
+      if (p > 0) count++;
+      css(term, { opacity: clamp(p * 2), transform: `scale(${p ? lerp(0.82, 1, back(p)) : 0.8})` });
+    });
+    $(root, '.counter b').textContent = String(count);
+    // "Which one is waiting for you?": everything dims, nothing says which.
+    const q = prog(u, line.at + line.seconds * 0.62, line.at + line.seconds * 0.62 + 0.6);
+    $(root, '.desk').style.filter = `brightness(${1 - q * 0.45}) blur(${q * 2}px)`;
+    $(root, '.desk').style.transform = `scale(${1 + u * 0.008})`;
+  },
+});
+
+// 3. The strip slides in; the sessions sort under their goals; the red badges pulse.
+SCENES.push({
+  lead: 0.9, tail: 1.6,
+  build(root) {
+    root.innerHTML = `${stripHtml()}<div class="headline">One strip.<br><em>Grouped by goal.</em></div>
+      <div class="peek"><img src="${face(1)}"><div><h3>Northwind pilot</h3><span class="pill red">● Waiting for you</span></div><p>Maya: the draft reply about the pilot is ready.</p></div>`;
+  },
+  draw(root, u, line) {
+    const slide = eout(prog(u, 0.1, 0.8));
+    $(root, '.strip').style.transform = `translateX(${(1 - slide) * -300}px)`;
+    $(root, '.strip').style.opacity = slide;
+    const badgeAt = line.at + line.seconds * 0.6;
+    placeStrip(root, { sort: prog(u, 1.0, 2.2), headers: eout(prog(u, 1.6, 2.3)), badges: prog(u, badgeAt, badgeAt + 0.45), pulse: ((u - badgeAt) % 1.1 + 1.1) % 1.1 / 1.1 });
+    const h = eout(prog(u, 1.7, 2.4));
+    show($(root, '.headline'), h, `translateY(${(1 - h) * 30}px)`);
+    const k = pop(u, badgeAt + 0.6, 0.5);
+    show($(root, '.peek'), k.o, `scale(${lerp(0.92, 1, k.s)})`);
+  },
+});
+
+// 4. Share My Strip; a teammate watches a session live in the browser and suggests a prompt.
+const CURSOR = '<svg class="cursor" viewBox="0 0 17 23"><path d="M1 1v18l5-5 3.5 7.5 3-1.4L9 12.8h7z" fill="#000" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+const LOG = [
+  ['user', 'Tom', 'The checkout test fails one run in five. Find out why.'],
+  ['claude', 'Claude', 'Two requests race for the same cart. I will add a lock, then a test.'],
+  ['tool', '', 'Read · Edit · Bash(npm test)'],
+  ['claude', 'Claude', 'The test now passes 200 runs in a row.'],
+];
+const SUGGESTION = 'Also cover the empty cart.';
+SCENES.push({
+  lead: 0.9, tail: 1.8,
+  build(root) {
+    root.innerHTML = `${stripHtml()}
+      <div class="menu m1" style="left:290px;top:150px"><div>Wide Mode</div><div>Restart All Sessions…</div><div class="c">Circles <span>›</span></div><div>Quit Roost</div></div>
+      <div class="menu m2" style="left:632px;top:214px"><div class="off">Signed in as Tom</div><div class="s">Share My Strip…</div><div>New Circle…</div><div>Join Circle…</div></div>
+      ${CURSOR}
+      <div class="toast"><div class="app-icon">${roosterIcon(58)}</div><div><h4>Link to your strip copied</h4><p>Whoever opens it watches your sessions.<br><code>roostmac.com/join#…</code></p></div></div>
+      <div class="browser"><div class="top"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><div class="url">🔒 roostmac.com/watch</div></div>
+        <div class="watch-head"><div class="face">🧪</div><div><h2>Flaky checkout test</h2><div class="meta"><span class="live"></span>Tom · Working</div></div><div class="watcher"><img src="${PEOPLE.maya}">Maya is watching</div></div>
+        <div class="log">${LOG.map(([kind, who, text]) => `<div class="entry ${kind}"><div class="who">${who}</div><div class="text">${text}</div></div>`).join('')}</div>
+        <div class="pill green sent">✓ Sent to Tom</div>
+        <div class="suggest"><div class="field"><span class="typed"></span><span class="ph">Suggest a prompt…</span></div><div class="send">Suggest</div></div>
+      </div>`;
+  },
+  draw(root, u, line) {
+    placeStrip(root, { dim: [] });
+    const strip = $(root, '.strip');
+    const browserIn = eout(prog(u, 1.75, 2.35));
+    strip.style.opacity = 1 - browserIn * 0.55;
+    const menus = u > 0.15 && u < 1.25 ? 1 : 0;
+    $(root, '.m1').style.opacity = menus;
+    $(root, '.m2').style.opacity = u > 0.55 && u < 1.25 ? 1 : 0;
+    $(root, '.m1 .c').className = u > 0.5 ? 'c hl' : 'c';
+    $(root, '.m2 .s').className = u > 0.85 ? 's hl' : 's';
+    const c = $(root, '.cursor');
+    const cx = u < 0.5 ? lerp(180, 420, eio(prog(u, 0.1, 0.5))) : lerp(420, 760, eio(prog(u, 0.6, 0.9)));
+    const cy = u < 0.5 ? lerp(120, 245, eio(prog(u, 0.1, 0.5))) : lerp(245, 290, eio(prog(u, 0.6, 0.9)));
+    css(c, { left: `${cx}px`, top: `${cy}px`, opacity: u < 1.25 ? 1 : 0, transform: u > 1.05 && u < 1.2 ? 'scale(0.85)' : 'none' });
+    const t = pop(u, 1.2, 0.45);
+    show($(root, '.toast'), t.o * (1 - prog(u, 2.1, 2.4)), `translateY(${(1 - t.s) * -30}px)`);
+    show($(root, '.browser'), browserIn, `translateY(${(1 - browserIn) * 60}px)`);
+    root.querySelectorAll('.entry').forEach((entry, i) => {
+      const p = eout(prog(u, 2.35 + i * 0.55, 2.75 + i * 0.55));
+      show(entry, p, `translateY(${(1 - p) * 16}px)`);
+    });
+    const typeAt = 4.6;
+    const typed = Math.floor(clamp((u - typeAt) / 1.0) * SUGGESTION.length);
+    $(root, '.typed').textContent = SUGGESTION.slice(0, typed) + (u > typeAt && u < typeAt + 1.3 && Math.floor(u * 4) % 2 ? '|' : '');
+    $(root, '.ph').style.display = typed ? 'none' : '';
+    const sent = pop(u, typeAt + 1.35, 0.4);
+    show($(root, '.sent'), sent.o, `scale(${lerp(0.8, 1, sent.s)})`);
+    if (u > typeAt + 1.35) $(root, '.typed').textContent = '';
+    if (u > typeAt + 1.35) $(root, '.ph').style.display = '';
+  },
+});
+
+// 5. Hand a session to a server; night falls and it keeps working.
+const STEPS = ['✓ Changelog from 14 merged PRs', '✓ Screenshots for the post', '⏺ Drafting the announcement…'];
+SCENES.push({
+  lead: 0.9, tail: 1.7,
+  build(root) {
+    const r = rng(3);
+    let stars = '';
+    for (let i = 0; i < 140; i++) stars += `<div class="star" style="left:${Math.round(r() * 1920)}px;top:${Math.round(r() * 760)}px" data-p="${(r() * 6.28).toFixed(2)}" data-s="${(0.4 + r() * 0.6).toFixed(2)}"></div>`;
+    root.innerHTML = `<div class="sky"></div>${stars}<div class="moon"></div><div class="clock"><span class="time">18:42</span><small class="day">You went home</small></div>
+      <div class="bigtile" style="left:330px;top:390px">🚀</div><div class="bigtile-label" style="left:300px;top:604px">Release notes</div>
+      <div class="menu m1" style="left:560px;top:400px"><div>Watch</div><div class="h">Hand To <span>›</span></div><div>Snooze</div></div>
+      <div class="menu m2" style="left:902px;top:452px"><div>Sam</div><div>Maya</div><div class="cody">Cody, a server</div></div>
+      ${CURSOR}
+      <svg class="pixel sleeper" viewBox="0 0 160 90" shape-rendering="crispEdges"></svg>
+      <div class="server"><div class="headrow"><div class="rack"><div><i></i><i></i></div><div><i></i><i></i></div><div><i></i><i></i></div></div><div><h3>Cody, a server</h3><span class="pill green"><span class="live"></span> Working</span></div></div>
+      <div class="steps">${STEPS.map((s) => `<div>${s}</div>`).join('')}</div></div>`;
+  },
+  draw(root, u, line) {
+    const night = eio(prog(u, 1.4, 3.6));
+    $(root, '.sky').style.background = `linear-gradient(180deg, rgb(${lerp(26, 6, night)},${lerp(22, 10, night)},${lerp(18, 26, night)}) 0%, rgb(${lerp(18, 10, night)},${lerp(15, 9, night)},${lerp(12, 16, night)}) 100%)`;
+    root.querySelectorAll('.star').forEach((star) => { star.style.opacity = night * (0.35 + 0.65 * Math.abs(Math.sin(u * 1.6 * star.dataset.s + Number(star.dataset.p)))); });
+    const moon = eout(prog(u, 2.0, 3.2));
+    show($(root, '.moon'), moon, `translateY(${(1 - moon) * 60}px)`);
+    // The clock runs from 18:42 to 03:17 once the session is handed over.
+    const minutes = 18 * 60 + 42 + Math.round(eio(prog(u, 2.2, 5.6)) * (8 * 60 + 35));
+    $(root, '.time').textContent = `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    $(root, '.day').textContent = minutes > 23 * 60 ? 'You are asleep' : 'You went home';
+    $(root, '.m1').style.opacity = u > 0.2 && u < 1.45 ? 1 : 0;
+    $(root, '.m2').style.opacity = u > 0.65 && u < 1.45 ? 1 : 0;
+    $(root, '.m1 .h').className = u > 0.55 ? 'h hl' : 'h';
+    $(root, '.m2 .cody').className = u > 1.0 ? 'cody hl' : 'cody';
+    const c = $(root, '.cursor');
+    css(c, { left: `${lerp(470, 1010, eio(prog(u, 0.25, 1.0)))}px`, top: `${lerp(470, 556, eio(prog(u, 0.25, 1.0)))}px`, opacity: u < 1.45 ? 1 : 0 });
+    // The tile flies over to the server.
+    const fly = eio(prog(u, 1.5, 2.4));
+    const tile = $(root, '.bigtile');
+    const tx = lerp(0, 735, fly);
+    const ty = -Math.sin(fly * Math.PI) * 150 + lerp(0, -82, fly);
+    css(tile, { transform: `translate(${tx}px, ${ty}px) scale(${lerp(1, 0.42, fly)})`, opacity: 1 - prog(u, 2.25, 2.45) });
+    $(root, '.bigtile-label').style.opacity = 1 - fly;
+    const server = eout(prog(u, 1.2, 1.9));
+    show($(root, '.server'), server, `translateY(${(1 - server) * 40}px)`);
+    root.querySelectorAll('.rack i').forEach((led, i) => { led.style.opacity = Math.floor(u * 5 + i * 1.7) % 3 ? 1 : 0.25; });
+    // At home, the rooster sleeps; the server does not.
+    const asleep = prog(u, 2.4, 3.0);
+    let zz = '<rect x="0" y="72" width="160" height="18" fill="#0b0d14"/><rect x="0" y="72" width="160" height="0.6" fill="#1c2233"/>';
+    zz += pixels(ROOSTER.map((row) => row.replace(/E/g, 'B')), 14, 66, { ...COLORS, B: '#a8471f', R: '#c23d31', W: '#c23d31' }).replace(/y="(\d+)"/g, (m, y) => `y="${y - 8}"`);
+    for (let k = 0; k < 3; k++) {
+      const z = ((u * 0.6 + k / 3) % 1);
+      if (asleep > 0) zz += `<text x="${29 + z * 6 + k}" y="${56 - z * 14}" font-family="'Press Start 2P'" font-size="${2.6 + z * 2}" fill="rgba(255,245,224,${(0.7 * (1 - z) * asleep).toFixed(2)})">z</text>`;
+    }
+    $(root, '.sleeper').innerHTML = zz;
+    $(root, '.sleeper').style.opacity = eout(prog(u, 1.8, 2.6));
+    root.querySelectorAll('.steps div').forEach((step, i) => { const p = eout(prog(u, 2.9 + i * 0.9, 3.3 + i * 0.9)); show(step, p, `translateX(${(1 - p) * 20}px)`); });
+  },
+});
+
+// 6. Encrypted on your Mac; the server sees names and times, never the work. Open source.
+const PLAIN = 'Found the race in the cart. Merge the fix?';
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const LOCK = ['..XXXX..', '.X....X.', '.X....X.', 'XXXXXXXX', 'XXXXXXXX', 'XXX..XXX', 'XXX..XXX', 'XXXXXXXX'];
+SCENES.push({
+  lead: 0.9, tail: 1.6,
+  build(root) {
+    root.innerHTML = `<div class="laptop"><div class="screen"><div class="card"><h4>🧪 Flaky checkout test</h4><p class="plain"></p></div></div><div class="base"></div></div>
+      <div class="wire"></div><div class="packet"></div>
+      <svg class="lock" viewBox="0 -3 8 11" shape-rendering="crispEdges"></svg>
+      <div class="cloud"><div style="display:flex;justify-content:center"><div class="rack" style="width:120px"><div><i></i><i></i></div><div><i></i><i></i></div><div><i></i><i></i></div></div></div><h3>roostmac.com</h3><p class="sees">Sees names and times.<br>Never your work.</p></div>
+      <div class="oss"><b>{ }</b> Open source <span>· MIT on GitHub</span></div>`;
+  },
+  draw(root, u, line) {
+    const seal = prog(u, 0.8, 1.6);
+    const scramble = (text, p, salt) => [...text].map((ch, i) => (i / text.length < p ? B64[Math.floor(rng(i * 131 + salt)() * 64)] : ch)).join('');
+    const bucket = Math.floor(u * 12);
+    $(root, '.plain').textContent = PLAIN;
+    const travel = eio(prog(u, 1.7, 3.2));
+    const packet = $(root, '.packet');
+    css(packet, { left: `${lerp(720, 1340, travel)}px`, opacity: prog(u, 0.7, 0.9) * (1 - prog(u, 3.15, 3.35)) });
+    packet.textContent = scramble(PLAIN, seal, bucket);
+    // The lock closes as the text seals.
+    const shut = Math.round(lerp(-3, 0, eio(prog(u, 1.3, 1.6))));
+    const rows = LOCK.map((row, j) => [...row].map((ch, i) => (ch === 'X' ? `<rect x="${i}" y="${j + (j < 3 ? shut : 0)}" width="1.02" height="1.02" fill="${j < 3 ? '#fff5e0' : '#cc542b'}"/>` : '')).join('')).join('');
+    const lock = $(root, '.lock');
+    lock.innerHTML = rows;
+    const l = pop(u, 0.5, 0.5);
+    show(lock, l.o, `scale(${lerp(0.6, 1, l.s)})`);
+    const cloud = eout(prog(u, 0.2, 0.8));
+    show($(root, '.cloud'), cloud, `translateX(${(1 - cloud) * 40}px)`);
+    $(root, '.sees').style.opacity = eout(prog(u, 3.2, 3.7));
+    const laptop = eout(prog(u, 0.0, 0.6));
+    show($(root, '.laptop'), laptop, `translateX(${(1 - laptop) * -40}px)`);
+    $(root, '.wire').style.opacity = laptop * 0.9;
+    root.querySelectorAll('.cloud .rack i').forEach((led, i) => { led.style.opacity = Math.floor(u * 5 + i * 1.7) % 3 ? 1 : 0.25; });
+    const o = pop(u, line.at + line.seconds * 0.72, 0.5);
+    $(root, '.oss').style.opacity = o.o;
+    $(root, '.oss').style.transform = `translateX(-50%) scale(${lerp(0.85, 1, o.s)})`;
+  },
+});
+
+// 7. The end card.
+SCENES.push({
+  lead: 0.8, tail: 3.0,
+  build(root) {
+    root.innerHTML = `<div class="endcard"><div class="plate">${roosterIcon(170)}</div><div class="word">Roost</div><div class="tag">See what your team's agents are working on.</div>
+      <div class="ctas"><div class="cta solid">Free for Mac</div><div class="cta line">roostmac.com</div></div></div>
+      <svg class="pixel chicks" viewBox="0 0 160 90" shape-rendering="crispEdges"></svg>`;
+  },
+  draw(root, u) {
+    const parts = root.querySelectorAll('.plate, .word, .tag, .ctas');
+    parts.forEach((part, i) => { const p = pop(u, 0.1 + i * 0.22, 0.55); show(part, p.o, `translateY(${(1 - p.s) * 24}px) scale(${i === 0 ? lerp(0.7, 1, p.s) : 1})`); });
+    let out = '<rect x="30" y="74" width="100" height="1" fill="#2b2620"/>';
+    for (let n = 0; n < 9; n++) {
+      const at = 0.9 + n * 0.12;
+      if (u < at) continue;
+      const lift = Math.max(0, Math.round(Math.sin(u * 5 + n * 0.8) * 1.5));
+      out += pixels(CHICK, 44 + n * 8, 67 - lift);
+    }
+    $(root, '.chicks').innerHTML = out;
+  },
+});
+
+// ---- timeline ----
+const XF = 0.45;
+let TIMELINE = null;
+const scenesEl = document.getElementById('scenes');
+const cap = document.getElementById('cap');
+SCENES.forEach((scene) => { scene.root = document.createElement('div'); scene.root.className = 'scene'; scenesEl.appendChild(scene.root); scene.build(scene.root); });
+
+// Captions: a line splits at its sentences, each shown for its share of the line's time.
+function chunks(text) {
+  const parts = text.split(/(?<=[.?!])\s+/);
+  const out = [];
+  for (const part of parts.map((p) => p.trim())) {
+    if (out.length && (out.at(-1) + ' ' + part).length <= 58) out[out.length - 1] += ' ' + part;
+    else out.push(part);
+  }
+  return out;
+}
+
+window.setup = function setup(timing) {
+  let t = 0;
+  const lines = [];
+  SCENES.forEach((scene, i) => {
+    const seconds = timing.lines[i].seconds;
+    scene.start = t;
+    scene.line = { at: scene.lead, seconds, text: timing.lines[i].text, chunks: chunks(timing.lines[i].text) };
+    scene.end = t + scene.lead + seconds + scene.tail;
+    lines.push({ at: t + scene.lead, seconds, file: `voice/${String(i + 1).padStart(2, '0')}.wav` });
+    t = scene.end - XF;
+  });
+  const duration = SCENES.at(-1).end;
+  TIMELINE = { duration, lines, cuts: SCENES.slice(1).map((scene) => scene.start) };
+  return TIMELINE;
+};
+
+window.seek = function seek(t) {
+  let caption = '';
+  SCENES.forEach((scene, i) => {
+    const u = t - scene.start;
+    const fadeIn = i === 0 ? 1 : clamp(u / XF);
+    const fadeOut = i === SCENES.length - 1 ? 1 : clamp((scene.end - t) / XF);
+    const o = Math.min(fadeIn, fadeOut);
+    scene.root.style.opacity = o;
+    scene.root.style.display = o > 0 ? '' : 'none';
+    if (o > 0) {
+      scene.draw(scene.root, u, scene.line);
+      scene.root.style.transform = `scale(${1 + clamp(u / (scene.end - scene.start)) * 0.025})`;
+    }
+    const v = u - scene.line.at;
+    if (v >= -0.1 && v <= scene.line.seconds + 0.25) {
+      const lengths = scene.line.chunks.map((c) => c.length);
+      const total = lengths.reduce((a, b) => a + b, 0);
+      let acc = 0;
+      caption = scene.line.chunks.at(-1);
+      for (const [k, c] of scene.line.chunks.entries()) { acc += lengths[k] / total; if (v <= acc * scene.line.seconds) { caption = c; break; } }
+    }
+  });
+  cap.textContent = caption;
+  cap.style.opacity = caption ? 1 : 0;
+  document.getElementById('black').style.opacity = TIMELINE ? clamp((t - (TIMELINE.duration - 0.8)) / 0.8) : 0;
+};
+
+window.ready = (async () => {
+  await Promise.all(['600 40px Fraunces', '500 40px Inter', '600 40px Inter', '700 40px Inter', "10px 'Press Start 2P'"].map((font) => document.fonts.load(font)));
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((img) => (img.complete ? null : new Promise((done) => { img.onload = img.onerror = done; }))));
+  return true;
+})();
+</script>
+</body>
+</html>
