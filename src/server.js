@@ -181,12 +181,14 @@ async function startParked(id) {
 async function quitSession(id) {
   const { live, processes } = await loadLive();
   const running = live.find(({ file }) => file.sessionId === id);
-  if (running && !(running.tab && !running.screenName && !running.jobId)) return { status: 409, body: { error: 'Only a session in a Terminal tab can be quit from Roost.' } };
+  // A screen that Roost started (roost-…) ends with its session; other screens, such as agents, belong to their own tools.
+  const ownScreen = running?.screenName?.startsWith('roost-') && !running.jobId;
+  if (running && !ownScreen && !(running.tab && !running.screenName && !running.jobId)) return { status: 409, body: { error: 'Only a session in a Terminal tab, or in a screen that Roost started, can be quit from Roost.' } };
   quitting.add(id);
   try {
     if (running) {
       if (!(await stopSession(running.file.pid, shellChildren(running.file.pid, processes)))) return { status: 409, body: { error: 'The session did not stop.' } };
-      await closeTab(running.tab).catch(() => {});
+      if (running.tab) await closeTab(running.tab).catch(() => {});
     }
     lastInTabs.delete(id);
     store.update(id, { parked: null, snoozeUntil: null });
