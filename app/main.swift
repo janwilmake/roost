@@ -2296,6 +2296,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editor?.show()
     }
 
+    /// A dialog that says what the text is for; the inline editor suits only renames.
+    private func askInDialog(_ title: String, _ info: String, value: String, placeholder: String, button: String, onCommit: @escaping (String) -> Void) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = info
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = value
+        field.placeholderString = placeholder
+        alert.accessoryView = field
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { onCommit(text) }
+    }
+
+    private func askNewCircle() {
+        askInDialog(
+            "Make a circle",
+            "A circle is the people who see the sessions you share with it, such as your team. Roost copies an invite link for you to send them. Did a teammate send you a link? Cancel, and choose Circles › Join Circle… instead.",
+            value: "", placeholder: "Circle name, such as Hyre", button: "Make Circle"
+        ) { [weak self] name in
+            self?.call("api/cloud/circles", ["name": name]) { root in self?.copyInvite(root["link"] as? String, circle: name, watchOnly: false) }
+        }
+    }
+
     func buildMenu(for face: Face, beside view: NSView) -> NSMenu {
         if face.remote { return remoteMenu(for: face, beside: view) }
         let menu = NSMenu()
@@ -2415,11 +2443,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menu.addItem(busy)
             }
         }
-        menu.addItem(ActionItem("Suggest a Prompt…") { [weak self, weak view] in
-            guard let self, let view else { return }
-            self.askForText("", placeholder: "A prompt for \(owner)'s session", beside: view) { text in
-                if !text.isEmpty { self.call("\(path)/suggest", ["text": text]) }
-            }
+        menu.addItem(ActionItem("Suggest a Prompt…") { [weak self] in
+            self?.askInDialog(
+                "Suggest a prompt to \(owner)",
+                "It shows on \(owner)'s tile, who sends it to the session with one click, or dismisses it.",
+                value: "", placeholder: "A prompt for this session", button: "Suggest"
+            ) { text in self?.call("\(path)/suggest", ["text": text]) }
         })
         menu.addItem(.separator())
         menu.addItem(ActionItem("Hide") { [weak self] in self?.post("\(path)/hide") })
@@ -2479,10 +2508,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         item.submenu = menu
         guard cloud["signedIn"] as? Bool == true else {
-            menu.addItem(ActionItem("Sign In…") { [weak self, weak view] in
-                guard let self, let view else { return }
-                self.askForText(NSFullUserName(), placeholder: "Your name, as your team sees it", beside: view) { name in
-                    if !name.isEmpty { self.call("api/cloud/signup", ["name": name]) }
+            menu.addItem(ActionItem("Sign In…") { [weak self] in
+                guard let self else { return }
+                self.askInDialog(
+                    "Sign in to share sessions with your team",
+                    "Roost makes you an account on roostmac.com with only your name: no email, no password. This Mac keeps the key. Your team sees this name on the sessions you share.",
+                    value: NSFullUserName(), placeholder: "Your name", button: "Sign In"
+                ) { name in
+                    self.call("api/cloud/signup", ["name": name]) { _ in self.askNewCircle() }
                 }
             })
             return item
@@ -2504,18 +2537,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(entry)
         }
         if !cloudCircles.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(ActionItem("New Circle…") { [weak self, weak view] in
-            guard let self, let view else { return }
-            self.askForText("", placeholder: "Circle name, such as your team", beside: view) { name in
-                guard !name.isEmpty else { return }
-                self.call("api/cloud/circles", ["name": name]) { root in self.copyInvite(root["link"] as? String, circle: name, watchOnly: false) }
-            }
-        })
-        menu.addItem(ActionItem("Join Circle…") { [weak self, weak view] in
-            guard let self, let view else { return }
-            self.askForText(NSPasteboard.general.string(forType: .string)?.contains("/join#") == true ? NSPasteboard.general.string(forType: .string)! : "", placeholder: "Invite link", beside: view) { link in
-                if !link.isEmpty { self.call("api/cloud/join", ["link": link]) }
-            }
+        menu.addItem(ActionItem("New Circle…") { [weak self] in self?.askNewCircle() })
+        menu.addItem(ActionItem("Join Circle…") { [weak self] in
+            guard let self else { return }
+            let pasted = NSPasteboard.general.string(forType: .string) ?? ""
+            self.askInDialog(
+                "Join a circle",
+                "Paste the invite link a teammate sent you. You then see the sessions they share with the circle.",
+                value: pasted.contains("/join#") ? pasted : "", placeholder: "https://roostmac.com/join#…", button: "Join"
+            ) { link in self.call("api/cloud/join", ["link": link]) }
         })
         let accept = ActionItem("Take Sessions Handed to Me at Once") { [weak self] in
             self?.call("api/cloud/settings", ["autoAccept": !(self?.cloud["autoAccept"] as? Bool ?? false)])
