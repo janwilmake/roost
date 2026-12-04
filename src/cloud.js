@@ -282,6 +282,14 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       for (const topic of local.topics.filter((candidate) => !candidate.remote)) {
         await put(circleId, 'topic', topic.id, (topic.share ?? []).includes(circleId) ? { v: 1, id: topic.id, name: topic.name } : null);
       }
+      // A session that left your strip (it ended, or you quit it) and a topic you deleted leave the circle too;
+      // a session stopped for a handoff stays until the taker claims it.
+      const present = new Set([...mine.map((tile) => `session:${tile.id}`), ...local.topics.map((topic) => `topic:${topic.id}`), ...(circles.get(circleId).handoffs ?? []).map((handoff) => `session:${handoff.session}`)]);
+      for (const item of [...circles.get(circleId).items.values()]) {
+        if (item.owner !== me() || (item.kind !== 'session' && item.kind !== 'topic') || present.has(`${item.kind}:${item.id}`)) continue;
+        published.set(`${circleId}:${item.kind}:${item.id}`, 'gone');
+        await put(circleId, item.kind, item.id, null);
+      }
       const circle = circles.get(circleId);
       if (circle.role === 'admin') {
         const visible = new Set([...circle.items.values()].filter((item) => item.kind === 'session').map((item) => item.id));
