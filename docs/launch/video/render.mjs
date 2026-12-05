@@ -1,4 +1,4 @@
-// Renders video.html frame by frame and mixes the voice, a soft pad and whooshes into one MP4.
+// Renders video.html frame by frame and mixes the voice, the score and the sound effects into one MP4.
 //   node render.mjs                 the whole film, to OUT (default ~/Desktop/roost-launch.mp4)
 //   node render.mjs --stills 1,8,20 PNGs of those seconds in out/, to check the look quickly
 import { spawn } from 'node:child_process';
@@ -62,15 +62,18 @@ if (stillsAt > 0) {
     stdin.end();
   });
 
-  // The sound: the voice lines at their times, a quiet pad under all of it, a soft whoosh at each cut.
+  // The sound: the voice lines at their times; the score, lower at night and under the voice; the effects at their cues.
   const d = timeline.duration.toFixed(3);
-  const inputs = timeline.lines.flatMap((line) => ['-i', join(here, line.file)]);
-  const voice = timeline.lines.map((line, i) => `[${i + 1}:a]adelay=${Math.round(line.at * 1000)}:all=1,apad[v${i}]`).join(';');
-  const n = timeline.lines.length;
-  const pad = `sine=f=110:d=${d}[p1];sine=f=164.81:d=${d}[p2];sine=f=220:d=${d}[p3];sine=f=277.18:d=${d}[p4];[p1][p2][p3][p4]amix=inputs=4,lowpass=f=900,tremolo=f=0.18:d=0.35,volume=1.1,afade=t=in:d=2.5,afade=t=out:st=${(timeline.duration - 3).toFixed(2)}:d=3[pad]`;
-  const whooshes = timeline.cuts.map((cut, i) => `anoisesrc=color=pink:d=0.7:a=0.5,bandpass=f=1400:w=1200,afade=t=in:d=0.35,afade=t=out:st=0.35:d=0.35,volume=0.16,adelay=${Math.max(0, Math.round((cut - 0.25) * 1000))}:all=1,apad[w${i}]`).join(';');
-  const labels = [...timeline.lines.map((_, i) => `[v${i}]`), '[pad]', ...timeline.cuts.map((_, i) => `[w${i}]`)].join('');
-  const filter = `${voice};${pad};${whooshes};${labels}amix=inputs=${n + 1 + timeline.cuts.length}:normalize=0,atrim=0:${d}[a]`;
+  const stereo = 'aformat=sample_rates=48000:channel_layouts=stereo';
+  const files = [...timeline.lines.map((line) => line.file), timeline.music.file, ...timeline.sfx.map((s) => s.file)];
+  const inputs = files.flatMap((file) => ['-i', join(here, file)]);
+  const n = timeline.lines.length, m = n + 1;
+  const voice = timeline.lines.map((line, i) => `[${i + 1}:a]${stereo},adelay=${Math.round(line.at * 1000)}:all=1,apad[v${i}]`).join(';');
+  const voiceBus = `${timeline.lines.map((_, i) => `[v${i}]`).join('')}amix=inputs=${n}:normalize=0,asplit=2[vox][key]`;
+  const music = `[${m}:a]${stereo},volume='${timeline.music.gain}':eval=frame,apad[mus0];[mus0][key]sidechaincompress=threshold=0.025:ratio=5:attack=15:release=450[mus]`;
+  const effects = timeline.sfx.map((s, i) => `[${m + 1 + i}:a]${stereo},volume=${s.gain},adelay=${Math.round(s.at * 1000)}:all=1,apad[s${i}]`).join(';');
+  const labels = `[vox][mus]${timeline.sfx.map((_, i) => `[s${i}]`).join('')}`;
+  const filter = `${voice};${voiceBus};${music};${effects};${labels}amix=inputs=${2 + timeline.sfx.length}:normalize=0,atrim=0:${d},afade=t=out:st=${(timeline.duration - 1.2).toFixed(2)}:d=1.2[a]`;
   const mix = join(here, 'out/mix.wav');
   await run(['-y', '-loglevel', 'error', '-i', video, ...inputs, '-filter_complex', filter, '-map', '[a]', '-c:a', 'pcm_s24le', '-ar', '48000', mix]);
   // Two passes, so the gain is one constant: the pad stays under the voice instead of rising in the quiet parts.

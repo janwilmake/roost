@@ -2,585 +2,603 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Roost launch video</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600;700&family=Press+Start+2P&display=block">
+<title>Roost: the film</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Inter:wght@500;600&display=block">
 <style>
-:root {
-  --bg: #120f0c; --bg-2: #1a1612; --surface: #221d18; --surface-2: #2b2620;
-  --line: rgba(255, 245, 224, 0.1); --text: #fff5e0; --text-2: rgba(255, 245, 224, 0.74); --muted: rgba(255, 245, 224, 0.5);
-  --terracotta: #cc542b; --deep: #99381c; --flash: #f08a5c; --red: #ff453a; --green: #30d158; --cream: #f6ead6;
-  --serif: "Fraunces", Georgia, serif; --sans: "Inter", system-ui, sans-serif; --mono: "SF Mono", Menlo, monospace;
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; background: #000; }
-#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); }
-.glow { position: absolute; inset: 0; background: radial-gradient(1200px 700px at 50% -10%, rgba(204, 84, 43, 0.22), transparent 70%); }
-.scene { position: absolute; inset: 0; opacity: 0; transform-origin: 50% 50%; }
-.pixel { position: absolute; inset: 0; width: 1920px; height: 1080px; }
-
-/* Captions: most viewers watch muted. */
-#cap { position: absolute; left: 50%; bottom: 54px; transform: translateX(-50%); max-width: 1560px; padding: 16px 34px; border-radius: 20px; background: rgba(10, 8, 6, 0.72); font: 600 44px/1.25 var(--sans); text-align: center; letter-spacing: -0.01em; opacity: 0; white-space: nowrap; }
-
-/* Terminal windows */
-.term { position: absolute; width: 440px; height: 270px; border-radius: 12px; background: #1c1a18; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); overflow: hidden; }
-.term .bar { height: 30px; background: #2d2a27; display: flex; align-items: center; gap: 7px; padding: 0 12px; font: 500 14px var(--sans); color: rgba(255, 255, 255, 0.55); }
-.term .bar i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-.term .bar span { margin-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.term pre { margin: 0; padding: 12px 14px; font: 15px/1.5 var(--mono); color: #d9d4cc; white-space: pre-wrap; }
-.term pre b { color: #e8873a; font-weight: 600; }
-.term pre em { color: #8be28b; font-style: normal; }
-.menubar { position: absolute; left: 0; right: 0; top: 0; height: 40px; background: rgba(20, 18, 16, 0.85); display: flex; align-items: center; gap: 28px; padding: 0 26px; font: 600 19px var(--sans); color: rgba(255, 255, 255, 0.85); z-index: 50; }
-.menubar span:not(:first-child) { font-weight: 500; color: rgba(255, 255, 255, 0.7); }
-.counter { position: absolute; right: 60px; top: 74px; padding: 14px 26px; border-radius: 18px; background: rgba(10, 8, 6, 0.8); font: 600 40px var(--sans); z-index: 60; }
-.counter b { color: var(--flash); }
-
-/* The strip */
-.strip { position: absolute; left: 36px; top: 112px; width: 226px; height: 776px; border-radius: 24px; background: rgba(28, 24, 20, 0.86); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
-.goal { position: absolute; left: 16px; height: 30px; padding: 0 12px; border-radius: 9px; background: rgba(0, 0, 0, 0.45); font: 600 17px/30px var(--sans); white-space: nowrap; }
-.goal small { color: var(--muted); margin-left: 6px; font-weight: 600; }
-.tile { position: absolute; width: 92px; height: 92px; border-radius: 20px; display: grid; place-items: center; font-size: 46px; background: var(--surface-2); }
-.tile > img.pic { width: 100%; height: 100%; object-fit: cover; border-radius: 20px; }
-.tile .logo { position: absolute; left: -5px; bottom: -5px; width: 32px; height: 32px; border-radius: 9px; border: 2px solid #1c1814; }
-.tile .who { position: absolute; right: -5px; bottom: -5px; width: 34px; height: 34px; border-radius: 50%; overflow: hidden; border: 2px solid #1c1814; background: #3a332b; font-size: 18px; display: grid; place-items: center; }
-.tile .who img { width: 100%; height: 100%; object-fit: cover; }
-.tile .badge { position: absolute; top: -9px; right: -9px; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 15px; background: var(--red); color: #fff; font: 700 18px/30px var(--sans); text-align: center; }
-.tile .ring { position: absolute; inset: -6px; border-radius: 25px; border: 3px solid var(--red); }
-.tile .dot { position: absolute; left: 8px; top: 8px; width: 14px; height: 14px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.4); }
-.headline { position: absolute; left: 1010px; top: 330px; font: 600 112px/1.02 var(--serif); letter-spacing: -0.02em; }
-.headline em { font-style: normal; color: var(--flash); }
-.peek { position: absolute; left: 300px; top: 126px; width: 620px; padding: 26px; border-radius: 26px; background: rgba(34, 29, 24, 0.97); border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55); display: grid; grid-template-columns: 128px 1fr; gap: 24px; align-items: center; }
-.peek img { width: 128px; height: 128px; border-radius: 26px; object-fit: cover; }
-.peek h3 { margin: 0 0 8px; font: 600 44px/1.1 var(--serif); }
-.pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px; font: 600 21px var(--sans); }
-.pill.red { background: rgba(255, 69, 58, 0.18); color: #ff8a80; }
-.pill.green { background: rgba(48, 209, 88, 0.16); color: #7ee29a; }
-.peek p { grid-column: 1 / -1; margin: 0; font: 500 28px/1.35 var(--sans); color: var(--text-2); }
-
-/* Menus, toasts, the browser */
-.menu { position: absolute; min-width: 330px; padding: 8px; border-radius: 14px; background: rgba(44, 39, 34, 0.98); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); font: 500 25px var(--sans); }
-.menu div { padding: 8px 16px; border-radius: 8px; white-space: nowrap; display: flex; justify-content: space-between; gap: 30px; }
-.menu div.off { color: var(--muted); }
-.menu div.hl { background: #2f6fe4; color: #fff; }
-.cursor { position: absolute; width: 34px; height: 46px; z-index: 90; }
-.toast { position: absolute; left: 50%; top: 70px; width: 760px; margin-left: -380px; padding: 24px 28px; border-radius: 22px; background: rgba(44, 39, 34, 0.98); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6); display: grid; grid-template-columns: 76px 1fr; gap: 22px; align-items: center; }
-.toast h4 { margin: 0 0 6px; font: 700 30px var(--sans); }
-.toast p { margin: 0; font: 500 24px/1.35 var(--sans); color: var(--text-2); }
-.toast code { font: 500 22px var(--mono); color: var(--flash); }
-.app-icon { width: 76px; height: 76px; border-radius: 18px; background: var(--cream); display: grid; place-items: center; }
-.browser { position: absolute; left: 330px; top: 70px; width: 1530px; height: 850px; border-radius: 18px; overflow: hidden; background: var(--bg); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 40px 100px rgba(0, 0, 0, 0.65); }
-.browser .top { height: 62px; background: #2b2620; display: flex; align-items: center; gap: 10px; padding: 0 20px; }
-.browser .top i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
-.browser .url { margin-left: 30px; flex: 0 0 640px; height: 40px; border-radius: 20px; background: rgba(0, 0, 0, 0.35); font: 500 21px/40px var(--sans); padding: 0 20px; color: var(--text-2); }
-.watch-head { display: flex; align-items: center; gap: 24px; padding: 30px 44px; border-bottom: 1px solid var(--line); }
-.watch-head .face { width: 88px; height: 88px; border-radius: 22px; background: #12283a; display: grid; place-items: center; font-size: 48px; }
-.watch-head h2 { margin: 0; font: 600 46px/1.1 var(--serif); }
-.watch-head .meta { margin-top: 6px; font: 500 23px var(--sans); color: var(--text-2); display: flex; align-items: center; gap: 10px; }
-.live { width: 13px; height: 13px; border-radius: 50%; background: var(--green); display: inline-block; }
-.watcher { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 8px 18px 8px 8px; border-radius: 999px; background: var(--surface-2); font: 600 22px var(--sans); }
-.watcher img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
-.log { padding: 26px 44px; display: flex; flex-direction: column; gap: 18px; }
-.entry { display: grid; grid-template-columns: 120px 1fr; gap: 18px; font: 500 28px/1.4 var(--sans); }
-.entry .who { font-weight: 700; color: var(--muted); font-size: 22px; padding-top: 4px; }
-.entry.user .text { background: var(--surface-2); padding: 12px 20px; border-radius: 16px; justify-self: start; }
-.entry.tool .text { font: 500 22px var(--mono); color: var(--muted); }
-.suggest { position: absolute; left: 44px; right: 44px; bottom: 30px; display: flex; gap: 16px; align-items: center; }
-.suggest .field { flex: 1; height: 68px; border-radius: 18px; background: var(--surface); border: 2px solid var(--terracotta); font: 500 27px/64px var(--sans); padding: 0 22px; white-space: nowrap; overflow: hidden; }
-.suggest .field .ph { color: var(--muted); }
-.suggest .send { height: 68px; padding: 0 30px; border-radius: 18px; background: var(--terracotta); font: 700 26px/68px var(--sans); }
-.sent { position: absolute; right: 44px; bottom: 116px; }
-
-/* Night */
-.sky { position: absolute; inset: 0; }
-.star { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff; }
-.moon { position: absolute; left: 1600px; top: 120px; width: 120px; height: 120px; border-radius: 50%; background: #f6ead6; box-shadow: 0 0 80px 20px rgba(246, 234, 214, 0.25); }
-.moon::after { content: ""; position: absolute; left: 34px; top: -10px; width: 110px; height: 110px; border-radius: 50%; background: #0a0f1d; }
-.clock { position: absolute; left: 80px; top: 70px; font: 600 64px var(--mono); color: var(--text); letter-spacing: 0.02em; }
-.clock small { display: block; font: 600 22px var(--sans); color: var(--muted); letter-spacing: 0; margin-top: 4px; }
-.bigtile { position: absolute; width: 190px; height: 190px; border-radius: 42px; background: #3a1d12; display: grid; place-items: center; font-size: 100px; box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5); }
-.bigtile-label { position: absolute; font: 600 34px var(--serif); }
-.server { position: absolute; left: 1080px; top: 330px; width: 660px; padding: 30px; border-radius: 28px; background: rgba(26, 30, 44, 0.95); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
-.server .headrow { display: flex; align-items: center; gap: 22px; }
-.rack { width: 96px; display: flex; flex-direction: column; gap: 6px; }
-.rack div { height: 26px; border-radius: 6px; background: #3b4258; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
-.rack i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
-.server h3 { margin: 0; font: 600 40px var(--serif); }
-.server .steps { margin-top: 22px; display: flex; flex-direction: column; gap: 12px; font: 500 27px var(--sans); color: var(--text-2); }
-
-/* Encryption */
-.laptop { position: absolute; left: 150px; top: 300px; width: 560px; }
-.laptop .screen { height: 350px; border-radius: 22px 22px 6px 6px; background: #0d0b09; border: 12px solid #2e2a26; padding: 30px; }
-.laptop .base { height: 26px; margin: 0 -40px; border-radius: 0 0 26px 26px; background: linear-gradient(#45403a, #2a2622); }
-.card { width: 100%; padding: 22px; border-radius: 20px; background: var(--surface-2); }
-.card h4 { margin: 0 0 10px; font: 600 32px var(--serif); }
-.card p { margin: 0; font: 500 25px/1.35 var(--mono); color: var(--text-2); word-break: break-all; }
-.packet { position: absolute; top: 470px; width: 380px; padding: 18px 22px; border-radius: 18px; background: #1d2a22; border: 2px solid rgba(48, 209, 88, 0.5); font: 500 22px/1.4 var(--mono); color: #9ce7b0; word-break: break-all; }
-.wire { position: absolute; left: 720px; top: 520px; width: 560px; height: 4px; background: repeating-linear-gradient(90deg, rgba(255, 245, 224, 0.35) 0 16px, transparent 16px 30px); }
-.cloud { position: absolute; left: 1300px; top: 330px; width: 460px; padding: 30px; border-radius: 28px; background: var(--surface); border: 1px solid var(--line); text-align: center; }
-.cloud h3 { margin: 16px 0 6px; font: 600 38px var(--serif); }
-.cloud p { margin: 0; font: 500 26px/1.35 var(--sans); color: var(--text-2); }
-.lock { position: absolute; left: 1000px; top: 200px; width: 160px; margin-left: -80px; }
-.oss { position: absolute; left: 50%; top: 820px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 16px 30px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font: 600 32px var(--sans); white-space: nowrap; }
-.oss b { font: 700 32px var(--mono); color: var(--flash); }
-.oss span { color: var(--muted); font-weight: 500; }
-
-/* End card */
-.endcard { position: absolute; left: 0; right: 0; top: 96px; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.plate { width: 230px; height: 230px; border-radius: 54px; background: var(--cream); display: grid; place-items: center; box-shadow: 0 30px 90px rgba(204, 84, 43, 0.35); }
-.word { margin-top: 30px; font: 600 150px/1 var(--serif); letter-spacing: -0.03em; }
-.tag { margin-top: 18px; font: 500 40px var(--sans); color: var(--text-2); }
-.ctas { margin-top: 40px; display: flex; gap: 22px; }
-.cta { padding: 20px 38px; border-radius: 999px; font: 700 36px var(--sans); }
-.cta.solid { background: var(--terracotta); }
-.cta.line { border: 2px solid rgba(255, 245, 224, 0.4); }
-#black { position: absolute; inset: 0; background: #000; opacity: 0; z-index: 100; }
+  html, body { margin: 0; background: #000; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+  canvas { display: block; }
 </style>
 </head>
 <body>
-<div id="stage"><div class="glow"></div><div id="scenes"></div><div id="cap"></div><div id="black"></div></div>
+<div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
 <script type="module">
-import { CHICK, COLORS, ROOSTER } from '../../../site/public/rooster.js';
+// The film, drawn on one canvas. seek(t) draws any moment, so every render is the same.
+// Seven scenes: One, Many, Noise, Waiting (the desk, in world space), Night, Dawn (the farm, as 320x180 pixel art), Roost (the logo).
+import { ROOSTER, CHICK, COLORS } from '/site/public/rooster.js';
 
-// ---- helpers ----
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const prog = (u, a, b) => clamp((u - a) / (b - a));
-const lerp = (a, b, t) => a + (b - a) * t;
-const eio = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-const eout = (t) => 1 - Math.pow(1 - t, 3);
-const back = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
-const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let r = Math.imul(seed ^ (seed >>> 15), 1 | seed); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
-const $ = (root, sel) => root.querySelector(sel);
-const css = (el, styles) => { for (const [k, v] of Object.entries(styles)) el.style[k] = v; };
-const show = (el, o, extra = '') => { el.style.opacity = o; el.style.transform = extra; };
-const pop = (u, at, len = 0.45) => { const p = prog(u, at, at + len); return { o: clamp(p * 3), s: p ? back(p) : 0 }; };
+const W = 1920, H = 1080, DURATION = 51.5;
+const SCENES = { many: 6, noise: 13, waiting: 20.5, night: 27, dawn: 34, roost: 43 };
+const START = [1.4, 6.8, 13.5, 20.9, 28.4, 40.3, 46.2]; // when each voice line starts
+const CAPTIONED = [0, 1, 3, 4, 5]; // the other lines are on screen already
+const MONO = '"SF Mono", Menlo, monospace';
+const CREAM = '#fff5e0', TERRA = '#cc542b', FLASH = '#f08a5c', RED = '#ff453a';
 
-function pixels(rows, dx = 0, dy = 0, colors = COLORS) {
-  let out = '';
-  rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') out += `<rect x="${i + dx}" y="${j + dy}" width="1.02" height="1.02" fill="${colors[ch]}"/>`; }));
-  return out;
+const cv = document.getElementById('c');
+const g = cv.getContext('2d');
+const lo = document.createElement('canvas');
+lo.width = 320; lo.height = 180;
+const lg = lo.getContext('2d');
+const loImage = lg.createImageData(320, 180);
+
+// ---------- math ----------
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+const easeOut = (k) => 1 - Math.pow(1 - k, 3);
+const back = (k) => (k <= 0 ? 0 : 1 + 2.70158 * Math.pow(k - 1, 3) + 1.70158 * Math.pow(k - 1, 2));
+function rng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
-const STEP = [...ROOSTER.slice(0, 12), '......O.O.....', '.....OO.OO....'];
-const CROW = [...ROOSTER.slice(0, 3), '....BBBEBBYYY.', '....BBBBBB....', '....BBBBBWYY..', ...ROOSTER.slice(6)];
-const NEED = (x, y) => `<rect x="${x + 2}" y="${y - 7}" width="4" height="6" fill="#ff453a"/><rect x="${x + 3.5}" y="${y - 6}" width="1" height="2.5" fill="#fff"/><rect x="${x + 3.5}" y="${y - 2.8}" width="1" height="1" fill="#fff"/>`;
-const roosterIcon = (size) => `<svg width="${size}" height="${size}" viewBox="-1 -1 16 16" shape-rendering="crispEdges">${pixels(ROOSTER)}</svg>`;
-
-// ---- people and sessions (fictional) ----
-const face = (n) => `../../../site/public/demo/face-${n}.jpg`;
-const PEOPLE = { sam: face(9), maya: face(2), tom: face(8), lea: face(4), cody: null };
-const logo = (bg, glyph) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" rx="5" fill="${bg}"/>${glyph}</svg>`);
-const LOGOS = {
-  northwind: logo('#2563eb', '<path d="M5 15V5l10 10V5" stroke="#fff" stroke-width="2.4" fill="none" stroke-linejoin="round"/>'),
-  lumen: logo('#f59e0b', '<circle cx="10" cy="10" r="4" fill="#fff"/>'),
-  kestrel: logo('#059669', '<path d="M4 15L10 5l6 10z" fill="#fff"/>'),
-  harbor: logo('#0e7490', '<path d="M3 11c2.3-2.5 4.7-2.5 7 0s4.7 2.5 7 0" stroke="#fff" stroke-width="2.4" fill="none"/>'),
-  atlas: logo('#dc2626', '<path d="M5.5 15L10 5l4.5 10M7.3 11h5.4" stroke="#fff" stroke-width="2.2" fill="none"/>'),
+const hash = (a, b = 0) => {
+  let h = Math.imul(a ^ 0x9e3779b9, 2654435761) ^ Math.imul(b + 0x85ebca6b, 2246822519);
+  h = Math.imul(h ^ (h >>> 13), 3266489917);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
-const GOALS = [
-  { name: 'Customers', tiles: [
-    { photo: face(1), logo: 'northwind', who: 'maya', s: 'waiting', badge: 2 },
-    { photo: face(3), logo: 'lumen', who: 'sam', s: 'working' },
-    { photo: face(6), logo: 'kestrel', who: 'lea', s: 'idle' },
-    { photo: face(10), logo: 'harbor', who: 'tom', s: 'waiting', badge: 1 },
-    { photo: face(11), logo: 'atlas', who: 'cody', s: 'working' },
-  ] },
-  { name: 'Launch v2', tiles: [
-    { e: '🚀', who: 'sam', s: 'working', c: '#3a1d12' },
-    { e: '🧪', who: 'tom', s: 'waiting', badge: 1, c: '#12283a' },
-    { e: '🔐', who: 'cody', s: 'working', c: '#1c2440' },
-  ] },
-  { name: 'Security', tiles: [
-    { e: '🛡️', who: 'lea', s: 'working', c: '#13262a' },
-    { e: '🧾', who: 'maya', s: 'idle', c: '#262019' },
-  ] },
-];
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.47);
 
-// The strip layout: goal headers, then two columns of tiles.
-const TILES = [];
-const HEADERS = [];
-{
-  let y = 16;
-  for (const goal of GOALS) {
-    HEADERS.push({ name: goal.name, n: goal.tiles.length, y });
-    y += 40;
-    goal.tiles.forEach((tile, k) => TILES.push({ ...tile, x: 16 + (k % 2) * 102, y: y + Math.floor(k / 2) * 102 }));
-    y += Math.ceil(goal.tiles.length / 2) * 102 + 6;
+// ---------- sprites ----------
+const PALETTE = { ...COLORS, C: CREAM, S: '#e3d2b2', K: '#1a120d', X: RED };
+const ROOSTER_CROW = ROOSTER.map((row, j) => ({ 2: '.....BBBBB.YY.', 3: '....BBBEBBYY..', 4: '....BBBBBB....', 5: '....BBBBBWYYY.' })[j] ?? row);
+const ROOSTER_BLINK = ROOSTER.map((row) => row.replace('E', 'B'));
+const CHICK_BLINK = CHICK.map((row) => row.replaceAll('E', 'Q'));
+const EGG = ['...CC...', '..CCCS..', '.CCCCCS.', '.CCCCCS.', 'CCCCCCSS', 'CCCCCCSS', 'CCCCCCSS', '.CCCCSS.', '..CCSS..'];
+const EGG_TOP = EGG.map((row, j) => (j < 5 ? row : '........'));
+const EGG_BOTTOM = EGG.map((row, j) => (j < 5 ? '........' : row));
+const BANG = ['.CCCCC.', 'CCCXCCC', 'CCCXCCC', 'CCCXCCC', 'CCCCCCC', 'CCCXCCC', '.CCCCC.', '..C....'];
+const ASK = ['.CCCCC.', 'CCKKKCC', 'CCCCKCC', 'CCCKKCC', 'CCCCCCC', 'CCCKCCC', '.CCCCC.', '..C....'];
+const SONG = ['CCCCCCCCC', 'CKCKCCKCC', 'CKCKCCKCC', 'CCCCCCCCC', '.C.......'];
+const sprites = new Map();
+/** A sprite as a canvas with one pixel per letter; `dark` mixes every color toward the night. */
+function sprite(rows, dark = 0) {
+  const key = rows.join('|') + Math.round(dark * 20);
+  if (!sprites.has(key)) {
+    const c = document.createElement('canvas');
+    c.width = rows[0].length;
+    c.height = rows.length;
+    const x = c.getContext('2d');
+    rows.forEach((row, j) => [...row].forEach((ch, i) => {
+      if (ch === '.') return;
+      x.fillStyle = rgb(mix(hex(PALETTE[ch]), [9, 10, 20], Math.round(dark * 20) / 20));
+      x.fillRect(i, j, 1, 1);
+    }));
+    sprites.set(key, c);
   }
-  const order = TILES.map((_, i) => i);
-  const r = rng(11);
-  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-  // Unsorted, the tiles fill the slots top to bottom without headers.
-  order.forEach((tileIndex, slot) => Object.assign(TILES[tileIndex], { ux: 16 + (slot % 2) * 102, uy: 16 + Math.floor(slot / 2) * 102 }));
+  return sprites.get(key);
 }
-const tileHtml = (tile) => `<div class="tile" style="${tile.c ? `background:${tile.c}` : ''}">${tile.photo ? `<img class="pic" src="${tile.photo}"><img class="logo" src="${LOGOS[tile.logo]}">` : tile.e}<span class="who">${PEOPLE[tile.who] ? `<img src="${PEOPLE[tile.who]}">` : '🦀'}</span>${tile.s === 'working' ? '<span class="dot"></span>' : ''}${tile.badge ? `<span class="ring"></span><span class="badge">${tile.badge}</span>` : ''}</div>`;
-const stripHtml = () => `<div class="strip">${HEADERS.map((h) => `<div class="goal" style="top:${h.y}px">${h.name}<small>${h.n}</small></div>`).join('')}${TILES.map(tileHtml).join('')}</div>`;
-
-function placeStrip(root, { sort = 1, headers = 1, badges = 1, pulse = 0, dim = [] }) {
-  const tiles = root.querySelectorAll('.strip .tile');
-  TILES.forEach((tile, i) => {
-    const t = eio(clamp(sort * 1.25 - (i % 5) * 0.06));
-    css(tiles[i], { left: `${lerp(tile.ux, tile.x, t)}px`, top: `${lerp(tile.uy, tile.y, t)}px`, opacity: dim.includes(i) ? 0.35 : tile.s === 'idle' ? 0.6 : 1 });
-    const badge = tiles[i].querySelector('.badge');
-    const ring = tiles[i].querySelector('.ring');
-    if (badge) {
-      const b = clamp(badges);
-      badge.style.transform = `scale(${b ? back(b) : 0})`;
-      ring.style.opacity = b >= 1 ? 0.9 * (1 - pulse) : 0;
-      ring.style.transform = `scale(${1 + pulse * 0.35})`;
-    }
-  });
-  root.querySelectorAll('.strip .goal').forEach((goal) => css(goal, { opacity: headers, transform: `translateX(${(1 - headers) * -20}px)` }));
+function blit(ctx, rows, x, y, scale = 1, { dark = 0, flip = false, alpha = 1, rot = 0, sx = 1, sy = 1 } = {}) {
+  const s = sprite(rows, dark);
+  const w = s.width * scale, h = s.height * scale;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.translate(x + w / 2, y + h);
+  ctx.rotate(rot);
+  ctx.scale(flip ? -sx : sx, sy);
+  ctx.drawImage(s, -w / 2, -h, w, h);
+  ctx.restore();
 }
 
-// ---- scenes ----
-// Each scene: build(root) once, then draw(root, u, line) where u is seconds since the scene started.
-const SCENES = [];
-
-// 1. The rooster struts in and crows; the chicks, the sessions, wander and never sleep.
-SCENES.push({
-  lead: 3.2, tail: 1.2,
-  build: (root) => { root.innerHTML = '<svg class="pixel" viewBox="0 0 160 90" shape-rendering="crispEdges"></svg>'; },
-  draw(root, u) {
-    const svg = root.firstChild;
-    const walk = prog(u, 0.25, 1.75);
-    const rx = Math.round(lerp(-18, 22, walk));
-    const crowing = u >= 1.95 && u < 2.95;
-    const walking = walk > 0 && walk < 1;
-    const sprite = crowing ? CROW : walking && Math.floor(u / 0.12) % 2 ? STEP : ROOSTER;
-    const bob = !walking && !crowing && Math.floor(u / 0.45) % 2 ? 1 : 0;
-    let out = '';
-    // Ground, with a few tufts.
-    out += '<rect x="0" y="72" width="160" height="18" fill="#17130f"/><rect x="0" y="72" width="160" height="1" fill="#2b2620"/>';
-    for (let i = 0; i < 22; i++) out += `<rect x="${(i * 37) % 160}" y="${74 + (i * 7) % 12}" width="1" height="1" fill="#2b2620"/>`;
-    // Chicks.
-    const scare = prog(u, 2.0, 2.4);
-    for (let n = 0; n < 7; n++) {
-      const born = 0.15 + n * 0.13;
-      if (u < born) continue;
-      const startled = scare > 0 && scare < 1;
-      const base = 60 + n * 13;
-      const x = Math.round(base + 2 * Math.sin(u * (1.1 + n * 0.17) + n * 1.9));
-      const hopWave = Math.sin(u * (6.5 + n * 0.6) + n);
-      const lift = startled ? Math.round(4 * Math.sin(scare * Math.PI)) : Math.max(0, Math.round(hopWave * 2.2));
-      const y = 65 - lift;
-      out += `<rect x="${x + 1}" y="72" width="6" height="1" fill="rgba(0,0,0,0.45)"/>`;
-      out += pixels(CHICK, x, y);
-      if ((n === 1 || n === 4) && Math.floor(u * 3) % 3 !== 2) out += NEED(x, y);
-      if (n === 3 && u < 2.0) out += `<text x="${x + 6}" y="${y - 2}" font-family="'Press Start 2P'" font-size="3.4" fill="rgba(255,245,224,0.6)">z</text>`;
-    }
-    out += `<rect x="${rx + 3}" y="72" width="8" height="1" fill="rgba(0,0,0,0.45)"/>`;
-    out += pixels(sprite, rx, 58 + bob - (crowing && u < 2.1 ? 1 : 0));
-    if (crowing) {
-      out += '<g><rect x="14" y="40" width="58" height="10" fill="#fff5e0"/><rect x="13" y="41" width="60" height="8" fill="#fff5e0"/><rect x="31" y="50" width="2" height="1" fill="#fff5e0"/><rect x="31" y="51" width="1" height="2" fill="#fff5e0"/>';
-      out += '<text x="43" y="46.9" text-anchor="middle" font-family="\'Press Start 2P\'" font-size="2.9" fill="#1a120d">COCK-A-DOODLE-DOO!</text></g>';
-    }
-    svg.innerHTML = `<g transform="translate(0 -12)">${out}</g>`;
-    const shake = u >= 1.95 && u < 2.3 ? (Math.floor(u * 30) % 2 ? 6 : -6) : 0;
-    svg.style.transform = `translate(${shake}px, ${shake ? -shake / 2 : 0}px)`;
-  },
-});
-
-// 2. Forty terminal windows pile up.
-const TERM_TITLES = ['release-notes', 'northwind-pilot', 'checkout-tests', 'sso', 'billing-migration', 'harbor-call', 'lumen-import', 'audit-log', 'key-rotation', 'atlas-export', 'onboarding-email', 'pricing-page', 'flaky-ci', 'api-docs', 'perf-budget', 'search-index'];
-const TERM_BODIES = [
-  '<b>❯</b> fix the flaky checkout test\n<em>⏺</em> Read(tests/checkout.spec.ts)\n✻ Thinking…',
-  '<b>❯</b> draft a reply to the pilot thread\n<em>⏺</em> Write(drafts/reply.md)\nDo you want to proceed?\n<b>❯ 1. Yes</b>  2. No',
-  '<em>⏺</em> Bash(npm test)\n  ⎿ 212 passed, 1 failed\n✻ Investigating…',
-  '<b>❯</b> write the release notes\n<em>⏺</em> Update(CHANGELOG.md)\n✻ Writing…',
-  '<em>⏺</em> Edit(src/billing.ts)\n  ⎿ Updated 3 lines\n<b>?</b> Waiting for input',
-  '<b>❯</b> migrate the users table\n✻ Planning… (esc to interrupt)',
-];
-SCENES.push({
-  lead: 0.9, tail: 1.2,
-  build(root) {
-    const r = rng(7);
-    let html = '<div class="menubar"><span>Terminal</span><span>Shell</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span></div><div class="desk">';
-    for (let i = 0; i < 40; i++) {
-      const x = Math.round(r() * 1520 - 40);
-      const y = Math.round(60 + r() * 700);
-      html += `<div class="term" style="left:${x}px;top:${y}px"><div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span>claude — ~/work/${TERM_TITLES[i % TERM_TITLES.length]}</span></div><pre>${TERM_BODIES[(i * 5) % TERM_BODIES.length]}</pre></div>`;
-    }
-    root.innerHTML = `${html}</div><div class="counter"><b>0</b> sessions</div>`;
-  },
-  draw(root, u, line) {
-    const terms = root.querySelectorAll('.term');
-    let count = 0;
-    terms.forEach((term, i) => {
-      const at = 0.15 + Math.pow(i / 40, 0.8) * 3.1;
-      const p = prog(u, at, at + 0.35);
-      if (p > 0) count++;
-      css(term, { opacity: clamp(p * 2), transform: `scale(${p ? lerp(0.82, 1, back(p)) : 0.8})` });
-    });
-    $(root, '.counter b').textContent = String(count);
-    // "Which one is waiting for you?": everything dims, nothing says which.
-    const q = prog(u, line.at + line.seconds * 0.62, line.at + line.seconds * 0.62 + 0.6);
-    $(root, '.desk').style.filter = `brightness(${1 - q * 0.45}) blur(${q * 2}px)`;
-    $(root, '.desk').style.transform = `scale(${1 + u * 0.008})`;
-  },
-});
-
-// 3. The strip slides in; the sessions sort under their goals; the red badges pulse.
-SCENES.push({
-  lead: 0.9, tail: 1.6,
-  build(root) {
-    root.innerHTML = `${stripHtml()}<div class="headline">One strip.<br><em>Grouped by goal.</em></div>
-      <div class="peek"><img src="${face(1)}"><div><h3>Northwind pilot</h3><span class="pill red">● Waiting for you</span></div><p>Maya: the draft reply about the pilot is ready.</p></div>`;
-  },
-  draw(root, u, line) {
-    const slide = eout(prog(u, 0.1, 0.8));
-    $(root, '.strip').style.transform = `translateX(${(1 - slide) * -300}px)`;
-    $(root, '.strip').style.opacity = slide;
-    const badgeAt = line.at + line.seconds * 0.6;
-    placeStrip(root, { sort: prog(u, 1.0, 2.2), headers: eout(prog(u, 1.6, 2.3)), badges: prog(u, badgeAt, badgeAt + 0.45), pulse: ((u - badgeAt) % 1.1 + 1.1) % 1.1 / 1.1 });
-    const h = eout(prog(u, 1.7, 2.4));
-    show($(root, '.headline'), h, `translateY(${(1 - h) * 30}px)`);
-    const k = pop(u, badgeAt + 0.6, 0.5);
-    show($(root, '.peek'), k.o, `scale(${lerp(0.92, 1, k.s)})`);
-  },
-});
-
-// 4. Share My Strip; a teammate watches a session live in the browser and suggests a prompt.
-const CURSOR = '<svg class="cursor" viewBox="0 0 17 23"><path d="M1 1v18l5-5 3.5 7.5 3-1.4L9 12.8h7z" fill="#000" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+// ---------- the timeline, set by setup() from the voice ----------
+const T = { lines: [], words: {} };
 const LOG = [
-  ['user', 'Tom', 'The checkout test fails one run in five. Find out why.'],
-  ['claude', 'Claude', 'Two requests race for the same cart. I will add a lock, then a test.'],
-  ['tool', '', 'Read · Edit · Bash(npm test)'],
-  ['claude', 'Claude', 'The test now passes 200 runs in a row.'],
+  ['dim', '✻ Thinking…'], ['tool', '⏺ Read(src/checkout/cart.ts)'], ['tool', '⏺ Bash(npm test)'], ['ok', '  ✓ 128 tests passed'],
+  ['err', '  ✗ 1 failing: webhook retries'], ['tool', '⏺ Edit(app/main.swift)'], ['txt', '  + 14 lines, − 3 lines'], ['dim', '  … reading 23 files'],
+  ['tool', '⏺ Grep("TODO", src/)'], ['tool', '⏺ Write(docs/changelog.md)'], ['ok', '  ✓ build succeeded'], ['dim', '✻ Planning the migration…'],
+  ['tool', '⏺ Bash(git push)'], ['txt', '  + retry with backoff'], ['tool', '⏺ Read(package.json)'], ['dim', '✻ Compacting conversation…'],
+  ['err', '  ✗ TypeError: cannot read "id"'], ['tool', '⏺ Fetch(api.stripe.com)'], ['ok', '  ✓ lint clean'], ['txt', '  Should I also update the docs?'],
 ];
-const SUGGESTION = 'Also cover the empty cart.';
-SCENES.push({
-  lead: 0.9, tail: 1.8,
-  build(root) {
-    root.innerHTML = `${stripHtml()}
-      <div class="menu m1" style="left:290px;top:150px"><div>Wide Mode</div><div>Restart All Sessions…</div><div class="c">Circles <span>›</span></div><div>Quit Roost</div></div>
-      <div class="menu m2" style="left:632px;top:214px"><div class="off">Signed in as Tom</div><div class="s">Share My Strip…</div><div>New Circle…</div><div>Join Circle…</div></div>
-      ${CURSOR}
-      <div class="toast"><div class="app-icon">${roosterIcon(58)}</div><div><h4>Link to your strip copied</h4><p>Whoever opens it watches your sessions.<br><code>roostmac.com/join#…</code></p></div></div>
-      <div class="browser"><div class="top"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><div class="url">🔒 roostmac.com/watch</div></div>
-        <div class="watch-head"><div class="face">🧪</div><div><h2>Flaky checkout test</h2><div class="meta"><span class="live"></span>Tom · Working</div></div><div class="watcher"><img src="${PEOPLE.maya}">Maya is watching</div></div>
-        <div class="log">${LOG.map(([kind, who, text]) => `<div class="entry ${kind}"><div class="who">${who}</div><div class="text">${text}</div></div>`).join('')}</div>
-        <div class="pill green sent">✓ Sent to Tom</div>
-        <div class="suggest"><div class="field"><span class="typed"></span><span class="ph">Suggest a prompt…</span></div><div class="send">Suggest</div></div>
-      </div>`;
-  },
-  draw(root, u, line) {
-    placeStrip(root, { dim: [] });
-    const strip = $(root, '.strip');
-    const browserIn = eout(prog(u, 1.75, 2.35));
-    strip.style.opacity = 1 - browserIn * 0.55;
-    const menus = u > 0.15 && u < 1.25 ? 1 : 0;
-    $(root, '.m1').style.opacity = menus;
-    $(root, '.m2').style.opacity = u > 0.55 && u < 1.25 ? 1 : 0;
-    $(root, '.m1 .c').className = u > 0.5 ? 'c hl' : 'c';
-    $(root, '.m2 .s').className = u > 0.85 ? 's hl' : 's';
-    const c = $(root, '.cursor');
-    const cx = u < 0.5 ? lerp(180, 420, eio(prog(u, 0.1, 0.5))) : lerp(420, 760, eio(prog(u, 0.6, 0.9)));
-    const cy = u < 0.5 ? lerp(120, 245, eio(prog(u, 0.1, 0.5))) : lerp(245, 290, eio(prog(u, 0.6, 0.9)));
-    css(c, { left: `${cx}px`, top: `${cy}px`, opacity: u < 1.25 ? 1 : 0, transform: u > 1.05 && u < 1.2 ? 'scale(0.85)' : 'none' });
-    const t = pop(u, 1.2, 0.45);
-    show($(root, '.toast'), t.o * (1 - prog(u, 2.1, 2.4)), `translateY(${(1 - t.s) * -30}px)`);
-    show($(root, '.browser'), browserIn, `translateY(${(1 - browserIn) * 60}px)`);
-    root.querySelectorAll('.entry').forEach((entry, i) => {
-      const p = eout(prog(u, 2.35 + i * 0.55, 2.75 + i * 0.55));
-      show(entry, p, `translateY(${(1 - p) * 16}px)`);
+const INK = { dim: 'rgba(255,245,224,0.42)', tool: '#e8873a', ok: '#8be28b', err: '#ff6b5e', txt: 'rgba(255,245,224,0.82)', wait: '#ff6b5e' };
+const TITLES = ['fix-flaky-checkout', 'release-1.4', 'reply-acme-ticket', 'untitled (7)', 'refactor-auth', 'bump-deps', 'investigate-500s', 'claude', 'onboarding-email',
+  'write-changelog', 'ios-crash', 'pricing-page', 'claude (2)', 'db-index', 'q3-report', 'sso-bug', '???', 'cleanup', 'perf-pass', 'claude (14)'];
+
+const wins = [];
+(function buildWall() {
+  const R = rng(7);
+  const COLS = 21, ROWS = 15, CW = 172, CH = 114;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const cx = (c - 10) * CW, cy = (r - 7) * CH;
+    const center = c === 10 && r === 7;
+    wins.push({
+      x: center ? 0 : cx + (R() - 0.5) * 56, y: center ? 0 : cy + (R() - 0.5) * 44,
+      w: center ? 150 : 150 * (0.88 + R() * 0.24), h: center ? 96 : 96 * (0.88 + R() * 0.24),
+      rot: center ? 0 : (R() - 0.5) * 0.09, seed: (R() * 997) | 0, rate: 1.4 + R() * 3.2,
+      title: center ? 'fix-flaky-checkout' : TITLES[(R() * TITLES.length) | 0],
+      d: center ? -1 : Math.hypot(cx, cy * 1.45) + R() * 120, badge: R() < 0.2 ? 13 + R() * 7 : 0, red: R() < 0.08,
     });
-    const typeAt = 4.6;
-    const typed = Math.floor(clamp((u - typeAt) / 1.0) * SUGGESTION.length);
-    $(root, '.typed').textContent = SUGGESTION.slice(0, typed) + (u > typeAt && u < typeAt + 1.3 && Math.floor(u * 4) % 2 ? '|' : '');
-    $(root, '.ph').style.display = typed ? 'none' : '';
-    const sent = pop(u, typeAt + 1.35, 0.4);
-    show($(root, '.sent'), sent.o, `scale(${lerp(0.8, 1, sent.s)})`);
-    if (u > typeAt + 1.35) $(root, '.typed').textContent = '';
-    if (u > typeAt + 1.35) $(root, '.ph').style.display = '';
-  },
-});
-
-// 5. Hand a session to a server; night falls and it keeps working.
-const STEPS = ['✓ Changelog from 14 merged PRs', '✓ Screenshots for the post', '⏺ Drafting the announcement…'];
-SCENES.push({
-  lead: 0.9, tail: 1.7,
-  build(root) {
-    const r = rng(3);
-    let stars = '';
-    for (let i = 0; i < 140; i++) stars += `<div class="star" style="left:${Math.round(r() * 1920)}px;top:${Math.round(r() * 760)}px" data-p="${(r() * 6.28).toFixed(2)}" data-s="${(0.4 + r() * 0.6).toFixed(2)}"></div>`;
-    root.innerHTML = `<div class="sky"></div>${stars}<div class="moon"></div><div class="clock"><span class="time">18:42</span><small class="day">You went home</small></div>
-      <div class="bigtile" style="left:330px;top:390px">🚀</div><div class="bigtile-label" style="left:300px;top:604px">Release notes</div>
-      <div class="menu m1" style="left:560px;top:400px"><div>Watch</div><div class="h">Hand To <span>›</span></div><div>Snooze</div></div>
-      <div class="menu m2" style="left:902px;top:452px"><div>Sam</div><div>Maya</div><div class="cody">Cody, a server</div></div>
-      ${CURSOR}
-      <svg class="pixel sleeper" viewBox="0 0 160 90" shape-rendering="crispEdges"></svg>
-      <div class="server"><div class="headrow"><div class="rack"><div><i></i><i></i></div><div><i></i><i></i></div><div><i></i><i></i></div></div><div><h3>Cody, a server</h3><span class="pill green"><span class="live"></span> Working</span></div></div>
-      <div class="steps">${STEPS.map((s) => `<div>${s}</div>`).join('')}</div></div>`;
-  },
-  draw(root, u, line) {
-    const night = eio(prog(u, 1.4, 3.6));
-    $(root, '.sky').style.background = `linear-gradient(180deg, rgb(${lerp(26, 6, night)},${lerp(22, 10, night)},${lerp(18, 26, night)}) 0%, rgb(${lerp(18, 10, night)},${lerp(15, 9, night)},${lerp(12, 16, night)}) 100%)`;
-    root.querySelectorAll('.star').forEach((star) => { star.style.opacity = night * (0.35 + 0.65 * Math.abs(Math.sin(u * 1.6 * star.dataset.s + Number(star.dataset.p)))); });
-    const moon = eout(prog(u, 2.0, 3.2));
-    show($(root, '.moon'), moon, `translateY(${(1 - moon) * 60}px)`);
-    // The clock runs from 18:42 to 03:17 once the session is handed over.
-    const minutes = 18 * 60 + 42 + Math.round(eio(prog(u, 2.2, 5.6)) * (8 * 60 + 35));
-    $(root, '.time').textContent = `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-    $(root, '.day').textContent = minutes > 23 * 60 ? 'You are asleep' : 'You went home';
-    $(root, '.m1').style.opacity = u > 0.2 && u < 1.45 ? 1 : 0;
-    $(root, '.m2').style.opacity = u > 0.65 && u < 1.45 ? 1 : 0;
-    $(root, '.m1 .h').className = u > 0.55 ? 'h hl' : 'h';
-    $(root, '.m2 .cody').className = u > 1.0 ? 'cody hl' : 'cody';
-    const c = $(root, '.cursor');
-    css(c, { left: `${lerp(470, 1010, eio(prog(u, 0.25, 1.0)))}px`, top: `${lerp(470, 556, eio(prog(u, 0.25, 1.0)))}px`, opacity: u < 1.45 ? 1 : 0 });
-    // The tile flies over to the server.
-    const fly = eio(prog(u, 1.5, 2.4));
-    const tile = $(root, '.bigtile');
-    const tx = lerp(0, 735, fly);
-    const ty = -Math.sin(fly * Math.PI) * 150 + lerp(0, -82, fly);
-    css(tile, { transform: `translate(${tx}px, ${ty}px) scale(${lerp(1, 0.42, fly)})`, opacity: 1 - prog(u, 2.25, 2.45) });
-    $(root, '.bigtile-label').style.opacity = 1 - fly;
-    const server = eout(prog(u, 1.2, 1.9));
-    show($(root, '.server'), server, `translateY(${(1 - server) * 40}px)`);
-    root.querySelectorAll('.rack i').forEach((led, i) => { led.style.opacity = Math.floor(u * 5 + i * 1.7) % 3 ? 1 : 0.25; });
-    // At home, the rooster sleeps; the server does not.
-    const asleep = prog(u, 2.4, 3.0);
-    let zz = '<rect x="0" y="72" width="160" height="18" fill="#0b0d14"/><rect x="0" y="72" width="160" height="0.6" fill="#1c2233"/>';
-    zz += pixels(ROOSTER.map((row) => row.replace(/E/g, 'B')), 14, 66, { ...COLORS, B: '#a8471f', R: '#c23d31', W: '#c23d31' }).replace(/y="(\d+)"/g, (m, y) => `y="${y - 8}"`);
-    for (let k = 0; k < 3; k++) {
-      const z = ((u * 0.6 + k / 3) % 1);
-      if (asleep > 0) zz += `<text x="${29 + z * 6 + k}" y="${56 - z * 14}" font-family="'Press Start 2P'" font-size="${2.6 + z * 2}" fill="rgba(255,245,224,${(0.7 * (1 - z) * asleep).toFixed(2)})">z</text>`;
-    }
-    $(root, '.sleeper').innerHTML = zz;
-    $(root, '.sleeper').style.opacity = eout(prog(u, 1.8, 2.6));
-    root.querySelectorAll('.steps div').forEach((step, i) => { const p = eout(prog(u, 2.9 + i * 0.9, 3.3 + i * 0.9)); show(step, p, `translateX(${(1 - p) * 20}px)`); });
-  },
-});
-
-// 6. Encrypted on your Mac; the server sees names and times, never the work. Open source.
-const PLAIN = 'Found the race in the cart. Merge the fix?';
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const LOCK = ['..XXXX..', '.X....X.', '.X....X.', 'XXXXXXXX', 'XXXXXXXX', 'XXX..XXX', 'XXX..XXX', 'XXXXXXXX'];
-SCENES.push({
-  lead: 0.9, tail: 1.6,
-  build(root) {
-    root.innerHTML = `<div class="laptop"><div class="screen"><div class="card"><h4>🧪 Flaky checkout test</h4><p class="plain"></p></div></div><div class="base"></div></div>
-      <div class="wire"></div><div class="packet"></div>
-      <svg class="lock" viewBox="0 -3 8 11" shape-rendering="crispEdges"></svg>
-      <div class="cloud"><div style="display:flex;justify-content:center"><div class="rack" style="width:120px"><div><i></i><i></i></div><div><i></i><i></i></div><div><i></i><i></i></div></div></div><h3>roostmac.com</h3><p class="sees">Sees names and times.<br>Never your work.</p></div>
-      <div class="oss"><b>{ }</b> Open source <span>· MIT on GitHub</span></div>`;
-  },
-  draw(root, u, line) {
-    const seal = prog(u, 0.8, 1.6);
-    const scramble = (text, p, salt) => [...text].map((ch, i) => (i / text.length < p ? B64[Math.floor(rng(i * 131 + salt)() * 64)] : ch)).join('');
-    const bucket = Math.floor(u * 12);
-    $(root, '.plain').textContent = PLAIN;
-    const travel = eio(prog(u, 1.7, 3.2));
-    const packet = $(root, '.packet');
-    css(packet, { left: `${lerp(720, 1340, travel)}px`, opacity: prog(u, 0.7, 0.9) * (1 - prog(u, 3.15, 3.35)) });
-    packet.textContent = scramble(PLAIN, seal, bucket);
-    // The lock closes as the text seals.
-    const shut = Math.round(lerp(-3, 0, eio(prog(u, 1.3, 1.6))));
-    const rows = LOCK.map((row, j) => [...row].map((ch, i) => (ch === 'X' ? `<rect x="${i}" y="${j + (j < 3 ? shut : 0)}" width="1.02" height="1.02" fill="${j < 3 ? '#fff5e0' : '#cc542b'}"/>` : '')).join('')).join('');
-    const lock = $(root, '.lock');
-    lock.innerHTML = rows;
-    const l = pop(u, 0.5, 0.5);
-    show(lock, l.o, `scale(${lerp(0.6, 1, l.s)})`);
-    const cloud = eout(prog(u, 0.2, 0.8));
-    show($(root, '.cloud'), cloud, `translateX(${(1 - cloud) * 40}px)`);
-    $(root, '.sees').style.opacity = eout(prog(u, 3.2, 3.7));
-    const laptop = eout(prog(u, 0.0, 0.6));
-    show($(root, '.laptop'), laptop, `translateX(${(1 - laptop) * -40}px)`);
-    $(root, '.wire').style.opacity = laptop * 0.9;
-    root.querySelectorAll('.cloud .rack i').forEach((led, i) => { led.style.opacity = Math.floor(u * 5 + i * 1.7) % 3 ? 1 : 0.25; });
-    const o = pop(u, line.at + line.seconds * 0.72, 0.5);
-    $(root, '.oss').style.opacity = o.o;
-    $(root, '.oss').style.transform = `translateX(-50%) scale(${lerp(0.85, 1, o.s)})`;
-  },
-});
-
-// 7. The end card.
-SCENES.push({
-  lead: 0.8, tail: 3.0,
-  build(root) {
-    root.innerHTML = `<div class="endcard"><div class="plate">${roosterIcon(170)}</div><div class="word">Roost</div><div class="tag">See what your team's agents are working on.</div>
-      <div class="ctas"><div class="cta solid">Free for Mac</div><div class="cta line">roostmac.com</div></div></div>
-      <svg class="pixel chicks" viewBox="0 0 160 90" shape-rendering="crispEdges"></svg>`;
-  },
-  draw(root, u) {
-    const parts = root.querySelectorAll('.plate, .word, .tag, .ctas');
-    parts.forEach((part, i) => { const p = pop(u, 0.1 + i * 0.22, 0.55); show(part, p.o, `translateY(${(1 - p.s) * 24}px) scale(${i === 0 ? lerp(0.7, 1, p.s) : 1})`); });
-    let out = '<rect x="30" y="74" width="100" height="1" fill="#2b2620"/>';
-    for (let n = 0; n < 9; n++) {
-      const at = 0.9 + n * 0.12;
-      if (u < at) continue;
-      const lift = Math.max(0, Math.round(Math.sin(u * 5 + n * 0.8) * 1.5));
-      out += pixels(CHICK, 44 + n * 8, 67 - lift);
-    }
-    $(root, '.chicks').innerHTML = out;
-  },
-});
-
-// ---- timeline ----
-const XF = 0.45;
-let TIMELINE = null;
-const scenesEl = document.getElementById('scenes');
-const cap = document.getElementById('cap');
-SCENES.forEach((scene) => { scene.root = document.createElement('div'); scene.root.className = 'scene'; scenesEl.appendChild(scene.root); scene.build(scene.root); });
-
-// Captions: a line splits at its sentences, each shown for its share of the line's time.
-function chunks(text) {
-  const parts = text.split(/(?<=[.?!])\s+/);
-  const out = [];
-  for (const part of parts.map((p) => p.trim())) {
-    if (out.length && (out.at(-1) + ' ' + part).length <= 58) out[out.length - 1] += ' ' + part;
-    else out.push(part);
   }
-  return out;
+  wins.sort((a, b) => a.d - b.d);
+  wins.forEach((w, i) => (w.i = i));
+  const wait = wins.reduce((best, w) => (Math.hypot(w.x - 520, w.y + 240) < Math.hypot(best.x - 520, best.y + 240) ? w : best));
+  Object.assign(wait, { wait: true, title: 'migrate-prod-db', rot: 0.018, badge: 0, red: false });
+  T.wait = wait;
+})();
+
+const flock = Array.from({ length: 42 }, (_, i) => {
+  const R = rng(300 + i * 13);
+  return { bx: 8 + R() * 296, by: 152 + R() * 24, ph: R() * 6.283, sp: 0.5 + R() * 0.9, amp: 4 + R() * 12, mark: i % 5 === 0 ? BANG : i % 7 === 3 ? ASK : null };
+});
+[...flock].sort((a, b) => a.bx - b.bx).forEach((c, s) => {
+  c.order = s;
+  c.slot = { x: 18 + Math.floor(s / 3) * 21, y: [158, 167, 176][s % 3] };
+});
+const stars = Array.from({ length: 90 }, (_, i) => { const R = rng(900 + i); return { x: (R() * 320) | 0, y: (R() * 96) | 0, ph: R() * 6.283, b: 0.4 + R() * 0.6 }; });
+
+// ---------- the desk: One, Many, Noise, Waiting ----------
+function deskCam(t) {
+  const shake = (s) => ({ x: Math.sin(s * 0.9) * 14 + (s - 13) * 6, y: Math.cos(s * 0.7) * 10 });
+  if (t < 6.2) return { x: 0, y: 0, z: lerp(4.4, 3.9, ease(seg(t, 0, 6.2))) };
+  if (t < 13) {
+    // Pull back as far as the new windows reach, averaged over half a second so the camera glides.
+    let sum = 0;
+    for (let n = -5; n <= 5; n++) {
+      const s = t + n * 0.05, reach = wins.reduce((m, w) => (s >= w.spawn ? Math.max(m, w.d) : m), 0);
+      sum += Math.log(clamp(820 / (reach + 230), 0.5, 3.9));
+    }
+    return { x: 0, y: 0, z: Math.exp(lerp(Math.log(3.9), sum / 11, ease(seg(t, 6.2, 7.2)))) };
+  }
+  if (t < SCENES.waiting) return { ...shake(t), z: lerp(0.5, 0.58, seg(t, 13, 20.5)) };
+  // The dive: the waiting window moves smoothly to the middle of the screen while the zoom grows.
+  const from = shake(SCENES.waiting), z0 = 0.58, k = ease(seg(t, 20.6, 23.7));
+  const z = Math.exp(lerp(Math.log(z0), Math.log(5.4), k)) * (1 + 0.1 * seg(t, 23.7, 27));
+  const s0 = { x: (T.wait.x - from.x) * z0, y: (T.wait.y - from.y) * z0 };
+  return { x: T.wait.x - lerp(s0.x, 0, k) / z, y: T.wait.y - lerp(s0.y, 18, k) / z, z };
 }
 
-window.setup = function setup(timing) {
-  let t = 0;
-  const lines = [];
-  SCENES.forEach((scene, i) => {
-    const seconds = timing.lines[i].seconds;
-    scene.start = t;
-    scene.line = { at: scene.lead, seconds, text: timing.lines[i].text, chunks: chunks(timing.lines[i].text) };
-    scene.end = t + scene.lead + seconds + scene.tail;
-    lines.push({ at: t + scene.lead, seconds, file: `voice/${String(i + 1).padStart(2, '0')}.wav` });
-    t = scene.end - XF;
-  });
-  const duration = SCENES.at(-1).end;
-  TIMELINE = { duration, lines, cuts: SCENES.slice(1).map((scene) => scene.start) };
-  return TIMELINE;
-};
+function windowLines(w, t) {
+  if (w.wait) {
+    const e = t < T.hour ? 3600 - (T.hour - t) * 3 : 3600 + (t - T.hour);
+    const s = Math.floor(e), mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0'), ss = String(s % 60).padStart(2, '0');
+    return [['tool', '⏺ Migration ready: 14 tables, 2.1M rows'], ['txt', ''], ['txt', '  Run it on production now?'], ['txt', '  ❯ 1. Yes'], ['txt', '    2. No, wait'], ['txt', ''],
+      ['wait', `  ⏳ Waiting for you · ${s >= 3600 ? `1:${mm}:${ss}` : `${mm}:${ss}`}`]];
+  }
+  if (w.i === 0 && t < SCENES.many) {
+    const typed = 'claude'.slice(0, Math.floor(seg(t, 0.7, 1.25) * 6));
+    const cursor = t < 1.45 && Math.floor(t * 2.4) % 2 === 0 ? '▍' : '';
+    const lines = [['txt', `❯ ${typed}${cursor}`]];
+    if (t > 1.45) lines.push(['dim', '✻ Starting…']);
+    if (t > 4.25) lines.push(['tool', '⏺ Fixing the flaky checkout test']);
+    if (t > 4.9) lines.push(['tool', '⏺ Read(src/checkout/cart.ts)']);
+    if (t > 5.5) lines.push(['dim', '✻ Thinking…']);
+    return lines;
+  }
+  const k = Math.floor(t * w.rate + w.seed);
+  return Array.from({ length: 8 }, (_, j) => LOG[Math.floor(hash(k + j, w.seed) * LOG.length)]);
+}
 
-window.seek = function seek(t) {
-  let caption = '';
-  SCENES.forEach((scene, i) => {
-    const u = t - scene.start;
-    const fadeIn = i === 0 ? 1 : clamp(u / XF);
-    const fadeOut = i === SCENES.length - 1 ? 1 : clamp((scene.end - t) / XF);
-    const o = Math.min(fadeIn, fadeOut);
-    scene.root.style.opacity = o;
-    scene.root.style.display = o > 0 ? '' : 'none';
-    if (o > 0) {
-      scene.draw(scene.root, u, scene.line);
-      scene.root.style.transform = `scale(${1 + clamp(u / (scene.end - scene.start)) * 0.025})`;
+function drawWindow(w, t, z, dim) {
+  const age = t - w.spawn;
+  const pop = w.i === 0 ? ease(seg(age, 0, 0.5)) : back(seg(age, 0, 0.3));
+  if (pop <= 0.001) return;
+  const pw = w.w * z, x = -w.w / 2, y = -w.h / 2, bar = 11;
+  g.save();
+  g.translate(w.x, w.y);
+  g.rotate(w.rot);
+  g.scale(pop, pop);
+  g.globalAlpha = (1 - dim) * clamp(pop * 1.6);
+  g.fillStyle = 'rgba(0,0,0,0.5)';
+  g.beginPath(); g.roundRect(x + 2, y + 5, w.w, w.h, 5); g.fill();
+  g.fillStyle = '#1b1815';
+  g.beginPath(); g.roundRect(x, y, w.w, w.h, 5); g.fill();
+  g.fillStyle = w.red && t > SCENES.noise + 1 ? '#4a1f1a' : '#2a2521';
+  g.beginPath(); g.roundRect(x, y, w.w, bar, [5, 5, 0, 0]); g.fill();
+  if (pw > 40) ['#ff5f57', '#febc2e', '#28c840'].forEach((c, n) => { g.fillStyle = c; g.beginPath(); g.arc(x + 7 + n * 6, y + 5.5, 1.8, 0, 7); g.fill(); });
+  if (pw > 150) {
+    g.font = '500 5.4px Inter'; g.textAlign = 'center'; g.fillStyle = 'rgba(255,245,224,0.55)';
+    g.fillText(w.title, 0, y + 7.4);
+    g.textAlign = 'left';
+  }
+  const lines = windowLines(w, t);
+  if (pw > 190) {
+    g.save();
+    g.beginPath(); g.rect(x, y + bar, w.w, w.h - bar); g.clip();
+    g.font = `5.6px ${MONO}`;
+    lines.forEach(([kind, text], j) => {
+      g.fillStyle = INK[kind];
+      if (kind === 'wait') g.font = `${t >= T.hour ? 'bold ' : ''}5.6px ${MONO}`;
+      g.fillText(text, x + 6, y + bar + 10 + j * 9);
+    });
+    g.restore();
+  } else if (pw > 22) {
+    lines.forEach(([kind, text], j) => {
+      if (!text.trim()) return;
+      g.fillStyle = INK[kind];
+      g.globalAlpha *= 0.85;
+      g.fillRect(x + 6, y + bar + 6 + j * 9, Math.min(w.w - 12, text.length * 3.1), 3.4);
+      g.globalAlpha /= 0.85;
+    });
+  }
+  // The red mark of the window that waits: easy to miss in the wall, impossible once the camera is there.
+  if (w.wait && t > SCENES.many + 2) {
+    const pulse = 0.55 + 0.45 * Math.sin(t * 6);
+    g.fillStyle = rgb([255, 69, 58], pulse);
+    g.beginPath(); g.arc(x + w.w - 8, y + 5.5, 2.2, 0, 7); g.fill();
+    if (t > T.hour) {
+      g.strokeStyle = rgb([255, 69, 58], 0.5 + 0.3 * Math.sin(t * 5));
+      g.lineWidth = 0.8;
+      g.beginPath(); g.roundRect(x - 1.5, y - 1.5, w.w + 3, w.h + 3, 6); g.stroke();
     }
-    const v = u - scene.line.at;
-    if (v >= -0.1 && v <= scene.line.seconds + 0.25) {
-      const lengths = scene.line.chunks.map((c) => c.length);
-      const total = lengths.reduce((a, b) => a + b, 0);
-      let acc = 0;
-      caption = scene.line.chunks.at(-1);
-      for (const [k, c] of scene.line.chunks.entries()) { acc += lengths[k] / total; if (v <= acc * scene.line.seconds) { caption = c; break; } }
-    }
-  });
-  cap.textContent = caption;
-  cap.style.opacity = caption ? 1 : 0;
-  document.getElementById('black').style.opacity = TIMELINE ? clamp((t - (TIMELINE.duration - 0.8)) / 0.8) : 0;
-};
+  }
+  if (w.badge && t > w.badge) {
+    const b = back(seg(t, w.badge, w.badge + 0.25));
+    g.fillStyle = RED;
+    g.beginPath(); g.arc(x + 2, y + 1, 6 * b, 0, 7); g.fill();
+    if (pw > 60) { g.fillStyle = '#fff'; g.font = '600 7px Inter'; g.textAlign = 'center'; g.fillText(String(1 + (w.seed % 9)), x + 2, y + 3.6); g.textAlign = 'left'; }
+  }
+  drawPerch(w, t, x, y);
+  g.restore();
+}
 
-window.ready = (async () => {
-  await Promise.all(['600 40px Fraunces', '500 40px Inter', '600 40px Inter', '700 40px Inter', "10px 'Press Start 2P'"].map((font) => document.fonts.load(font)));
-  await document.fonts.ready;
-  await Promise.all([...document.images].map((img) => (img.complete ? null : new Promise((done) => { img.onload = img.onerror = done; }))));
-  return true;
-})();
+/** The chick on the window's top edge; the first window gets an egg that hatches. */
+function drawPerch(w, t, x, y) {
+  const cx = x + w.w - 34, base = y + 0.5, P = 3;
+  if (w.i === 0 && t < 4.6) {
+    if (t < 2.4) return;
+    const appear = back(seg(t, 2.4, 2.75));
+    const wobble = t > 2.9 && t < 3.85 ? Math.sin(t * 34) * 0.18 * Math.sin(seg(t, 2.9, 3.85) * Math.PI) : 0;
+    if (t < 3.85) {
+      blit(g, EGG, cx, base - 27 * appear, P, { rot: wobble, sy: appear });
+      if (t > 3.45) {
+        g.fillStyle = '#1a120d';
+        [[0, 5], [1, 4], [2, 5], [3, 4], [4, 5], [5, 4], [6, 5], [7, 4]].forEach(([i, j], n) => { if (n < (t - 3.45) * 28) g.fillRect(cx + i * P, base - 27 + j * P, P, 1.6); });
+      }
+      return;
+    }
+    const k = seg(t, 3.85, 4.6);
+    blit(g, EGG_TOP, cx + k * 20, base - 27 - easeOut(k) * 26 + k * k * 20, P, { rot: k * 2.2, alpha: 1 - k });
+    blit(g, EGG_BOTTOM, cx, base - 27, P, { alpha: 1 - seg(t, 4.3, 4.6) });
+  }
+  const hatch = w.i === 0 ? seg(t, 3.85, 4.15) : 1;
+  const squash = w.i === 0 && t < 4.5 ? 1 + 0.35 * Math.sin(seg(t, 3.85, 4.5) * Math.PI * 2) * (1 - seg(t, 3.85, 4.5)) : 1;
+  const hop = Math.max(0, Math.sin(t * 2.3 + w.seed)) > 0.93 ? -3 : 0;
+  const blink = (t * 0.8 + w.seed * 0.13) % 3.2 < 0.12;
+  blit(g, blink ? CHICK_BLINK : CHICK, cx, base - 21 + hop - (1 - hatch) * 6, P, { sy: hatch * squash, sx: 1 / Math.sqrt(squash) });
+  if (w.wait && t > SCENES.waiting + 0.6) {
+    const b = back(seg(t, SCENES.waiting + 0.6, SCENES.waiting + 0.95));
+    blit(g, BANG, cx + 2, base - 47 + Math.sin(t * 5) * 1.2, 3 * b);
+  }
+}
+
+function drawDesk(t) {
+  const cam = deskCam(t);
+  const glow = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, 1100);
+  glow.addColorStop(0, '#1d1712'); glow.addColorStop(1, '#0b0908');
+  g.fillStyle = glow; g.fillRect(0, 0, W, H);
+  g.save();
+  g.translate(W / 2, H / 2);
+  g.scale(cam.z, cam.z);
+  g.translate(-cam.x, -cam.y);
+  const dim = seg(t, 20.7, 22) * 0.82;
+  const halfW = W / 2 / cam.z + 120, halfH = H / 2 / cam.z + 120;
+  for (const w of wins) {
+    if (t < w.spawn || Math.abs(w.x - cam.x) > halfW || Math.abs(w.y - cam.y) > halfH) continue;
+    drawWindow(w, t, cam.z, w.wait ? 0 : dim);
+  }
+  g.restore();
+  // How many: counted, until nobody can.
+  const show = seg(t, 6.9, 7.3) * (1 - seg(t, SCENES.waiting, SCENES.waiting + 0.5));
+  if (show > 0) {
+    const count = wins.filter((w) => t >= w.spawn).length;
+    let label = String(count);
+    if (t > T.stop + 0.3) {
+      const R = rng(Math.floor(t * 30));
+      label = Array.from({ length: 2 + Math.floor(seg(t, T.stop, SCENES.noise) * 5) }, () => '0123456789'[(R() * 10) | 0]).join('');
+    }
+    if (t > SCENES.noise + 0.4) label = '???';
+    g.globalAlpha = show;
+    const shade = g.createRadialGradient(150, 150, 0, 150, 150, 380);
+    shade.addColorStop(0, 'rgba(8,6,5,0.85)'); shade.addColorStop(1, 'rgba(8,6,5,0)');
+    g.fillStyle = shade; g.fillRect(0, 0, 600, 420);
+    g.fillStyle = 'rgba(255,245,224,0.5)'; g.font = '600 22px Inter';
+    g.fillText('AGENTS RUNNING', 84, 112);
+    g.fillStyle = t > SCENES.noise + 0.4 ? FLASH : CREAM; g.font = `600 84px ${MONO}`;
+    g.fillText(label, 80, 200);
+    g.globalAlpha = 1;
+  }
+  // Noise: the questions nobody can answer.
+  const qs = [[T.q1, 'Which one is the release?'], [T.q2, 'Who started that one?'], [T.q3, 'Is it even still running?']];
+  qs.forEach(([at, text], n) => {
+    const end = n < 2 ? qs[n + 1][0] : T.q3 + 2.3;
+    if (t < at || t > end) return;
+    const k = easeOut(seg(t, at, at + 0.22));
+    const shade = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, 760);
+    shade.addColorStop(0, 'rgba(8,6,5,0.78)'); shade.addColorStop(1, 'rgba(8,6,5,0)');
+    g.fillStyle = shade; g.fillRect(0, 0, W, H);
+    g.save();
+    g.translate(W / 2, H / 2 + 30);
+    g.scale(1.08 - 0.08 * k, 1.08 - 0.08 * k);
+    g.filter = `blur(${(1 - k) * 14}px)`;
+    g.globalAlpha = k * (1 - seg(t, end - 0.12, end));
+    g.font = '600 118px Fraunces'; g.textAlign = 'center'; g.fillStyle = CREAM;
+    g.shadowColor = 'rgba(0,0,0,0.8)'; g.shadowBlur = 40;
+    g.fillText(text, 0, 0);
+    g.restore();
+  });
+}
+
+// ---------- the farm: Night and Dawn ----------
+function sunY(t) { return t < 37.4 ? lerp(152, 114, easeOut(seg(t, 34, 37.4))) : lerp(114, 104, seg(t, 37.4, 43)); }
+function farmLight(t) { return { dawn: ease(seg(t, 34, 38)), day: ease(seg(t, 37.6, 42)) }; }
+const hillY = (x) => 112 + 5 * Math.sin(x * 0.021 + 1.3) + 3 * Math.sin(x * 0.067);
+
+function paintFarm(t) {
+  const { dawn, day } = farmLight(t);
+  const top = mix(mix(hex('#05060d'), hex('#3a1f3c'), dawn), hex('#5d2f45'), day);
+  const horizon = mix(mix(hex('#161b31'), hex('#e0683a'), dawn), hex('#ffc46b'), day);
+  const hill = mix(mix(hex('#0b0c15'), hex('#3a1d1a'), dawn), hex('#4c2a1f'), day);
+  const ground = mix(mix(hex('#0e0d12'), hex('#2b1c14'), dawn), hex('#3a2818'), day);
+  const grass = mix(ground, mix(hex('#2a2c2a'), hex('#8a6a3a'), dawn), 0.3);
+  const sun = hex('#fff0c4'), sunRim = hex('#ffd27a');
+  const sy = sunY(t), moonX = 262 + dawn * 30, moonY = 34 + dawn * 40, moonA = 1 - dawn;
+  const data = loImage.data;
+  for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) {
+    const i = (y * 320 + x) * 4, d = BAYER[(y & 3) * 4 + (x & 3)];
+    let c;
+    const hy = hillY(x);
+    if (y < hy) {
+      const v = clamp(Math.floor(clamp(y / hy + d / 7) * 7) / 6);
+      c = mix(top, horizon, Math.pow(v, 1.25));
+      const ds = Math.hypot(x - 160, y - sy);
+      const halo = clamp(1 - ds / 90) * dawn;
+      if (halo > 0) c = mix(c, sunRim, Math.floor(clamp(halo * halo + d / 5) * 4) / 4 * 0.55);
+      if (ds < 22) c = ds > 20 ? sunRim : sun;
+      const dm = Math.hypot(x - moonX, y - moonY);
+      if (dm < 11 && moonA > 0) c = mix(c, (dm < 3 && x > moonX) || Math.hypot(x - moonX + 4, y - moonY - 3) < 2 ? hex('#e3d2b2') : hex(CREAM), moonA);
+    } else if (y < 122) {
+      c = hill;
+    } else {
+      c = hash(x, y) < 0.035 ? grass : mix(ground, hex('#050404'), seg(y, 140, 180) * 0.5);
+    }
+    data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+  }
+  for (const s of stars) {
+    const a = s.b * (0.5 + 0.5 * Math.sin(t * 2.2 + s.ph)) * (1 - dawn);
+    if (s.y >= hillY(s.x) || a <= 0) continue;
+    const i = (s.y * 320 + s.x) * 4;
+    for (let k = 0; k < 3; k++) data[i + k] = lerp(data[i + k], 255, a);
+  }
+  lg.putImageData(loImage, 0, 0);
+
+  const rays = seg(t, 37.45, 38.4) * (1 - seg(t, 42.4, 43.2));
+  if (rays > 0) {
+    lg.save();
+    lg.beginPath(); lg.moveTo(0, 0); lg.lineTo(320, 0);
+    for (let x = 320; x >= 0; x -= 4) lg.lineTo(x, hillY(x));
+    lg.clip();
+    lg.globalAlpha = rays * 0.2; lg.fillStyle = '#ffe2a8';
+    for (let n = 0; n < 14; n++) {
+      const a = n * (Math.PI * 2 / 14) + t * 0.05;
+      lg.beginPath(); lg.moveTo(160, sunY(t)); lg.arc(160, sunY(t), 400, a, a + 0.12); lg.closePath(); lg.fill();
+    }
+    lg.restore();
+  }
+  const fence = rgb(mix(hex('#1c1a22'), hex('#5a4636'), dawn * 0.8));
+  lg.fillStyle = fence;
+  lg.fillRect(0, 137, 320, 1.5); lg.fillRect(0, 142, 320, 1.5);
+  for (let x = 4; x < 320; x += 14) if (Math.abs(x - 160) > 6) lg.fillRect(x, 133, 2, 15);
+  lg.fillRect(157, 128, 6, 20);
+
+  const dark = (1 - dawn) * 0.42;
+  // The flock: lost in the dark, then in line on the crow.
+  const placed = flock.map((c) => {
+    const start = 37.65 + c.order * 0.012;
+    const wander = (s) => ({ x: c.bx + c.amp * Math.sin(s * c.sp * 0.6 + c.ph), y: c.by + 2 * Math.sin(s * c.sp * 0.45 + c.ph * 2) });
+    let p = wander(t), hop = Math.sin(t * c.sp * 2.4 + c.ph) > 0.86 ? -2 : 0, flip = Math.cos(t * c.sp * 0.6 + c.ph) < 0;
+    if (t > start) {
+      const k = seg(t, start, start + 0.55), from = wander(start);
+      p = { x: lerp(from.x, c.slot.x, ease(k)), y: lerp(from.y, c.slot.y, ease(k)) };
+      hop = -Math.sin(k * Math.PI) * 10 - (k >= 1 ? Math.abs(Math.sin((t - 39) * 4.4 + (c.order % 3))) * 1.2 : 0);
+      flip = k < 1 ? c.slot.x < from.x : c.slot.x > 160;
+    }
+    return { c, p, hop, flip, start };
+  }).sort((a, b) => a.p.y - b.p.y);
+  for (const { c, p, hop, flip, start } of placed) {
+    const blink = (t * 0.9 + c.ph) % 3 < 0.1;
+    blit(lg, blink ? CHICK_BLINK : CHICK, p.x, p.y - 7 + hop, 1, { dark, flip });
+    if (c.mark) {
+      const gone = seg(t, start - 0.05, start + 0.12);
+      if (gone < 1) blit(lg, c.mark, p.x + 4, p.y - 17 + hop + Math.sin(t * 4 + c.ph) * 0.6, 1, { alpha: 1 - gone, sx: 1 + gone * 0.8, sy: 1 + gone * 0.8 });
+    }
+  }
+
+  // The rooster: walks in at first light, jumps on the post, crows.
+  if (t > 35 && t < SCENES.roost) {
+    const r = roosterAt(t);
+    const crowing = t > 37.45 && t < 38.7;
+    const rows = crowing ? ROOSTER_CROW : (t * 0.6) % 2.6 < 0.08 ? ROOSTER_BLINK : ROOSTER;
+    blit(lg, rows, r.x, r.y, 2, { dark: dark * 0.8, rot: crowing ? -0.14 * Math.sin(seg(t, 37.45, 38.7) * Math.PI) : 0, sy: crowing ? 1 + 0.08 * Math.sin(seg(t, 37.45, 37.7) * Math.PI) : 1 });
+    if (crowing) blit(lg, SONG, r.x + 25, r.y - 4 - seg(t, 37.45, 38.7) * 6, 1, { alpha: 1 - seg(t, 38.3, 38.7) });
+    lg.strokeStyle = CREAM;
+    for (const at of [37.5, 37.72, 37.94]) {
+      const k = seg(t, at, at + 1.25);
+      if (k <= 0 || k >= 1) continue;
+      lg.globalAlpha = (1 - k) * 0.85;
+      lg.lineWidth = 2 - k;
+      lg.beginPath(); lg.arc(r.x + 22, r.y + 6, 6 + k * 190, 0, 7); lg.stroke();
+    }
+    lg.globalAlpha = 1;
+  }
+}
+
+function roosterAt(t) {
+  if (t < 36.3) {
+    const k = seg(t, 35, 36.3);
+    return { x: lerp(334, 162, k) - 14, y: 150 - 28 - Math.abs(Math.sin(k * Math.PI * 5)) * 2 };
+  }
+  const k = seg(t, 36.3, 36.75);
+  return { x: lerp(162, 160, k) - 14, y: lerp(150, 128, ease(k)) - 28 - Math.sin(k * Math.PI) * 16 };
+}
+
+function farmCam(t) {
+  let z = t < 37 ? lerp(1.12, 1, ease(seg(t, SCENES.night, 37))) : Math.exp(Math.log(3.4) * ease(seg(t, 41.3, 43.3)));
+  if (t > 37.45 && t < 38.1) z *= 1 + 0.012 * Math.sin((t - 37.45) * 90) * (1 - seg(t, 37.45, 38.1));
+  const fx = 160, fy = 90 + clamp(24, -90 * (1 - 1 / z), 90 * (1 - 1 / z));
+  return { z, fx, fy, s: 6 * z };
+}
+
+function drawFarm(t, alpha = 1) {
+  paintFarm(t);
+  const cam = farmCam(t);
+  g.save();
+  g.globalAlpha = alpha;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(lo, W / 2 - cam.fx * cam.s, H / 2 - cam.fy * cam.s, 320 * cam.s, 180 * cam.s);
+  g.imageSmoothingEnabled = true;
+  g.restore();
+}
+
+// ---------- the logo: Roost ----------
+function roosterRect(t) {
+  const cam = farmCam(t), r = roosterAt(t);
+  return { x: W / 2 + (r.x - cam.fx) * cam.s, y: H / 2 + (r.y - cam.fy) * cam.s, size: 28 * cam.s };
+}
+function drawLogo(t) {
+  const plate = 300, px = plate / 18, cx = W / 2, cy = 400;
+  const glow = g.createRadialGradient(cx, cy, 0, cx, cy, 900);
+  glow.addColorStop(0, rgb(hex(TERRA), 0.22 * seg(t, 43.2, 44.5))); glow.addColorStop(1, 'rgba(18,15,12,0)');
+  g.fillStyle = '#120f0c'; g.fillRect(0, 0, W, H);
+  g.fillStyle = glow; g.fillRect(0, 0, W, H);
+  const p = back(seg(t, 43.3, 44.05)) * (1 + 0.04 * Math.sin(seg(t, 46.2, 46.6) * Math.PI));
+  if (p > 0) {
+    g.save();
+    g.translate(cx, cy); g.scale(p, p);
+    g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 60; g.shadowOffsetY = 20;
+    g.fillStyle = CREAM;
+    g.beginPath(); g.roundRect(-plate / 2, -plate / 2, plate, plate, 72); g.fill();
+    g.restore();
+  }
+  // The rooster flies from the farm into the plate.
+  const from = roosterRect(SCENES.roost), k = ease(seg(t, SCENES.roost, 43.95));
+  const to = { x: cx - plate / 2 + 2 * px, y: cy - plate / 2 + 2 * px, size: 14 * px };
+  const size = lerp(from.size, to.size, k) * (k >= 1 ? p : 1);
+  const x = k >= 1 ? cx + (to.x - cx) * p : lerp(from.x, to.x, k), y = k >= 1 ? cy + (to.y - cy) * p : lerp(from.y, to.y, k);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(sprite((t > 47.6 && t < 47.75) || (t > 49.9 && t < 50.05) ? ROOSTER_BLINK : ROOSTER), x, y, size, size);
+  g.imageSmoothingEnabled = true;
+
+  const text = (s, font, color, y, at, rise = 26) => {
+    const k = easeOut(seg(t, at, at + 0.6));
+    if (k <= 0) return;
+    g.globalAlpha = k; g.font = font; g.fillStyle = color; g.textAlign = 'center';
+    g.fillText(s, cx, y + (1 - k) * rise);
+    g.globalAlpha = 1; g.textAlign = 'left';
+  };
+  g.letterSpacing = '-3px';
+  text('Roost', '600 150px Fraunces', CREAM, 700, 44.1);
+  g.letterSpacing = '0px';
+  text('Rule the roost.', 'italic 600 60px Fraunces', FLASH, 790, 45.0);
+  text('Free for Mac  ·  roostmac.com', '500 36px Inter', 'rgba(255,245,224,0.62)', 880, T.free);
+  // A small flock walks by, in line.
+  g.imageSmoothingEnabled = false;
+  for (let n = 0; n < 6; n++) {
+    const x = -120 + (t - 45.6) * 190 - n * 64;
+    if (x < -80 || x > W + 80) continue;
+    const hop = Math.abs(Math.sin((t - 45.6) * 7 + n * 0.6)) * 6;
+    g.drawImage(sprite(CHICK), x, 978 - hop, 48, 42);
+  }
+  g.imageSmoothingEnabled = true;
+}
+
+// ---------- the finish: captions, grain, vignette, fades ----------
+const grain = Array.from({ length: 4 }, (_, n) => {
+  const c = document.createElement('canvas');
+  c.width = 960; c.height = 540;
+  const x = c.getContext('2d'), img = x.createImageData(960, 540), R = rng(50 + n);
+  for (let i = 0; i < img.data.length; i += 4) { const v = 128 + (R() - 0.5) * 120; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  x.putImageData(img, 0, 0);
+  return c;
+});
+
+function drawCaption(t) {
+  for (const n of CAPTIONED) {
+    const line = T.lines[n];
+    if (!line) continue;
+    const a = seg(t, line.at - 0.1, line.at + 0.08) * (1 - seg(t, line.at + line.seconds + 0.15, line.at + line.seconds + 0.35));
+    if (a <= 0) continue;
+    g.globalAlpha = a;
+    g.font = '600 42px Inter'; g.textAlign = 'center';
+    g.shadowColor = 'rgba(0,0,0,0.9)'; g.shadowBlur = 18;
+    g.fillStyle = CREAM;
+    g.fillText(line.text, W / 2, t > SCENES.night && t < SCENES.roost ? 118 : H - 92);
+    g.shadowBlur = 0; g.globalAlpha = 1; g.textAlign = 'left';
+  }
+}
+
+function draw(t) {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1; g.filter = 'none';
+  if (t < SCENES.night) drawDesk(t);
+  else if (t < SCENES.roost) drawFarm(t);
+  else {
+    drawLogo(t);
+    if (t < 43.6) drawFarm(Math.min(t, 43.6), 1 - seg(t, SCENES.roost, 43.6));
+    if (t < 43.95) { // the rooster flies on top of the fading farm
+      const from = roosterRect(SCENES.roost), k = ease(seg(t, SCENES.roost, 43.95)), to = { x: W / 2 - 150 + 2 * 300 / 18, y: 250 + 2 * 300 / 18, size: 14 * 300 / 18 };
+      g.imageSmoothingEnabled = false;
+      g.drawImage(sprite(ROOSTER), lerp(from.x, to.x, k), lerp(from.y, to.y, k), lerp(from.size, to.size, k), lerp(from.size, to.size, k));
+      g.imageSmoothingEnabled = true;
+    }
+  }
+  const vignette = g.createRadialGradient(W / 2, H / 2, 380, W / 2, H / 2, 1180);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)'); vignette.addColorStop(1, `rgba(0,0,0,${t > SCENES.roost ? 0.4 : 0.62})`);
+  g.fillStyle = vignette; g.fillRect(0, 0, W, H);
+  g.globalAlpha = 0.07;
+  g.globalCompositeOperation = 'overlay';
+  g.drawImage(grain[Math.floor(t * 24) % 4], 0, 0, W, H);
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  drawCaption(t);
+  const black = Math.max(1 - seg(t, 0, 0.35), t < SCENES.night ? seg(t, 26.3, SCENES.night) : 1 - seg(t, SCENES.night, 28.1), seg(t, 50.5, DURATION));
+  if (black > 0) { g.fillStyle = `rgba(0,0,0,${black})`; g.fillRect(0, 0, W, H); }
+}
+
+window.ready = Promise.all(['600 118px Fraunces', 'italic 600 60px Fraunces', '600 42px Inter', '500 36px Inter'].map((f) => document.fonts.load(f))).then(() => document.fonts.ready);
+
+/** Fits the film to the voice: lines and word times from voice/timing.json. Returns what render.mjs mixes. */
+window.setup = (timing) => {
+  T.lines = timing.lines.map((line, n) => ({ ...line, at: START[n], file: `voice/${String(n + 1).padStart(2, '0')}.wav` }));
+  const word = (n, w, nth = 0, guess = 0.3) => START[n] + ((T.lines[n].words ?? []).filter((x) => x.word === w)[nth]?.at ?? guess);
+  Object.assign(T, {
+    two: word(1, 'two', 0, 0.2), ten: word(1, 'ten', 0, 1.4), stop: word(1, 'stopped', 0, 2.7),
+    q1: word(2, 'which', 0, 0), q2: word(2, 'who', 0, 1.4), q3: word(2, 'is', 1, 3), hour: word(3, 'hour', 0, 3.5), free: word(6, 'free', 0, 0.5),
+  });
+  wins.forEach((w, i) => {
+    w.spawn = i === 0 ? 0.35 : i === 1 ? T.two : i < 10 ? T.ten + (i - 2) * 0.035 : T.stop + Math.pow(Math.log(i / 10) / Math.log(wins.length / 10), 0.85) * (12.7 - T.stop);
+  });
+  const sfx = (name, at, gain) => ({ file: `sound/${name}.wav`, at, gain });
+  return {
+    duration: DURATION,
+    cuts: Object.values(SCENES),
+    lines: T.lines.map(({ file, at }) => ({ file, at })),
+    music: { file: 'sound/music.wav', gain: 'if(lt(t,27),0.55,if(lt(t,34),0.55-0.42*min(1,(t-27)/0.8),0.13+0.5*min(1,(t-34)/3.4)))' },
+    sfx: [
+      sfx('typing', 0.62, 0.5), sfx('crack', 3.4, 0.8), sfx('chirp', 3.92, 0.9), sfx('whoosh', 6.3, 0.45),
+      sfx('pop', T.two - 0.02, 0.6), sfx('pop', T.ten - 0.02, 0.6), sfx('pop', T.ten + 0.12, 0.45), sfx('swarm', T.stop - 0.2, 0.4),
+      sfx('pings', 12.6, 0.42), sfx('tick', 20.55, 0.55), sfx('ping', 22.7, 0.55), sfx('ping', T.hour + 0.4, 0.4), sfx('whoosh', 26.2, 0.5),
+      sfx('night', 27, 0.6), sfx('crow', 37.4, 1.0), sfx('boom', 37.45, 0.55), sfx('flutter', 37.75, 0.75), sfx('birds', 38.2, 0.32),
+      sfx('whoosh', 42.9, 0.4), sfx('shimmer', 43.45, 0.55),
+    ],
+  };
+};
+window.seek = (t) => draw(clamp(t, 0, DURATION - 1e-6));
 </script>
 </body>
 </html>
