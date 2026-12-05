@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Roost: the film</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Inter:wght@500;600&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,600&family=Inter:wght@500;600;800&display=block">
 <style>
   html, body { margin: 0; background: #000; }
   #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
@@ -14,9 +14,9 @@
 <div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
 <script type="module">
 // The film, drawn on one canvas. seek(t) draws any moment, so every render is the same.
-// Seven scenes: One, Many, Noise, Waiting (the desk, in world space), Night, Dawn (the farm: 320x180 pixel art with sprites on top), Roost (the logo).
-// The characters are the logo's own pixel rows, upscaled 4x with Scale2x and shaded, so they stay the brand's rooster and chicks.
-import { ROOSTER, CHICK, COLORS } from '/site/public/rooster.js';
+// Seven scenes: One, Many, Noise, Waiting (the desk), Night, Dawn (the farm), Roost (the logo).
+// The chicks, the rooster and the farm are vector drawings, sharp at any zoom; only the logo is pixel art, and the rooster becomes it at the end.
+import { ROOSTER } from '/site/public/rooster.js';
 
 const W = 1920, H = 1080, DURATION = 51.5;
 const SCENES = { many: 6, noise: 13, waiting: 20.5, night: 27, dawn: 34, roost: 43 };
@@ -28,9 +28,8 @@ const CREAM = '#fff5e0', TERRA = '#cc542b', FLASH = '#f08a5c', RED = '#ff453a';
 const cv = document.getElementById('c');
 const g = cv.getContext('2d');
 const layer = (w = W, h = H) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-const lo = layer(320, 180), lg = lo.getContext('2d'), loImage = lg.createImageData(320, 180);
 const far = layer(), fg = far.getContext('2d');
-const acc = layer(), ag = acc.getContext('2d');
+const front = layer(), fl = front.getContext('2d');
 
 // ---------- math ----------
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -55,79 +54,197 @@ const hash = (a, b = 0) => {
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.47);
+const tri = (c, a, b, d) => { c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.lineTo(...d); c.closePath(); };
 
-// ---------- sprites ----------
-const PALETTE = { ...COLORS, C: CREAM, S: '#e3d2b2', K: '#1a120d', X: RED };
-const NIGHT = [9, 10, 20], INKY = [38, 14, 6];
-const ROOSTER_CROW = ROOSTER.map((row, j) => ({ 2: '.....BBBBB.YY.', 3: '....BBBEBBYY..', 4: '....BBBBBB....', 5: '....BBBBBWYYY.' })[j] ?? row);
-const ROOSTER_BLINK = ROOSTER.map((row) => row.replace('E', 'B'));
-const CHICK_BLINK = CHICK.map((row) => row.replaceAll('E', 'O'));
-const EGG = ['...CC...', '..CCCS..', '.CCCCCS.', '.CCCCCS.', 'CCCCCCSS', 'CCCCCCSS', 'CCCCCCSS', '.CCCCSS.', '..CCSS..'];
-const EGG_TOP = EGG.map((row, j) => (j < 5 ? row : '........'));
-const EGG_BOTTOM = EGG.map((row, j) => (j < 5 ? '........' : row));
-const BANG = ['.CCCCC.', 'CCCXCCC', 'CCCXCCC', 'CCCXCCC', 'CCCCCCC', 'CCCXCCC', '.CCCCC.', '..C....'];
-const ASK = ['.CCCCC.', 'CCKKKCC', 'CCCCKCC', 'CCCKKCC', 'CCCCCCC', 'CCCKCCC', '.CCCCC.', '..C....'];
-const SONG = ['CCCCCCCCC', 'CKCKCCKCC', 'CKCKCCKCC', 'CCCCCCCCC', '.C.......'];
+// ---------- the characters ----------
+const LINE = '#4a1a0c';
+/** A chick, feet at (x, y), about `size` wide. */
+function drawChick(c, x, y, size, { blink = false, flip = false, squash = 1, alpha = 1, shadow = true, cheep = 0 } = {}) {
+  const u = size / 60;
+  c.save();
+  c.globalAlpha *= alpha;
+  c.translate(x, y);
+  c.scale((flip ? -u : u) / Math.sqrt(squash), u * squash);
+  c.lineJoin = 'round'; c.lineCap = 'round';
+  if (shadow) { c.fillStyle = 'rgba(0,0,0,0.25)'; c.beginPath(); c.ellipse(0, 0, 22, 4, 0, 0, 7); c.fill(); }
+  c.strokeStyle = '#e8873a'; c.lineWidth = 3.2;
+  for (const fx of [-9, 9]) { c.beginPath(); c.moveTo(fx, -8); c.lineTo(fx, -1); c.moveTo(fx - 4, -0.6); c.lineTo(fx + 5, -0.6); c.stroke(); }
+  const body = c.createRadialGradient(-10, -42, 2, -2, -28, 38);
+  body.addColorStop(0, '#fff7c9'); body.addColorStop(0.45, '#ffd84a'); body.addColorStop(1, '#eba025');
+  c.fillStyle = body; c.strokeStyle = '#8f520a'; c.lineWidth = 1.8;
+  c.beginPath();
+  c.moveTo(-4, -53); c.quadraticCurveTo(-7, -63, 1, -64); c.quadraticCurveTo(-1, -59, 3, -54);
+  c.quadraticCurveTo(6, -62, 12, -60); c.quadraticCurveTo(7, -57, 7, -53);
+  c.fill(); c.stroke();
+  c.beginPath();
+  c.moveTo(0, -54);
+  c.bezierCurveTo(17, -54, 27, -42, 27, -28);
+  c.bezierCurveTo(28, -12, 17, -5, 0, -5);
+  c.bezierCurveTo(-17, -5, -28, -12, -27, -28);
+  c.bezierCurveTo(-27, -42, -17, -54, 0, -54);
+  c.fill(); c.stroke();
+  c.save(); c.translate(-20, -16); c.rotate(0.25);
+  c.fillStyle = '#f2b12e'; c.beginPath(); c.ellipse(0, 0, 6.2, 9.5, 0, 0, 7); c.fill();
+  c.strokeStyle = 'rgba(143,82,10,0.7)'; c.lineWidth = 1.3; c.stroke();
+  c.restore();
+  c.fillStyle = 'rgba(255,120,80,0.38)';
+  c.beginPath(); c.ellipse(-10, -28, 4.2, 2.5, 0, 0, 7); c.ellipse(18, -28, 4.2, 2.5, 0, 0, 7); c.fill();
+  for (const ex of [-5, 11]) {
+    if (blink) { c.strokeStyle = '#2a1a0c'; c.lineWidth = 2; c.beginPath(); c.arc(ex, -36, 3.4, 0.15 * Math.PI, 0.85 * Math.PI); c.stroke(); continue; }
+    c.fillStyle = '#1e140c'; c.beginPath(); c.ellipse(ex, -35, 3.4, 4.3, 0, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(ex + 1.2, -36.7, 1.35, 0, 7); c.fill();
+  }
+  c.fillStyle = '#e8743a'; tri(c, [-3, -29.5], [9, -29.5], [3, -25 + cheep * 4]); c.fill();
+  c.fillStyle = '#ffa043'; tri(c, [-3, -29.5], [9, -29.5], [3, -33 - cheep * 2]); c.fill();
+  c.restore();
+}
 
-/** Scale2x (EPX) on a grid of letters: twice the pixels, rounded diagonals. */
-function upscale(rows) {
-  const h = rows.length, w = rows[0].length, at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? '.' : rows[y][x]);
-  const out = Array.from({ length: h * 2 }, () => []);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const P = at(x, y), A = at(x, y - 1), B = at(x + 1, y), C = at(x - 1, y), D = at(x, y + 1);
-    out[2 * y][2 * x] = C === A && C !== D && A !== B ? A : P;
-    out[2 * y][2 * x + 1] = A === B && A !== C && B !== D ? B : P;
-    out[2 * y + 1][2 * x] = D === C && D !== B && C !== A ? C : P;
-    out[2 * y + 1][2 * x + 1] = B === D && B !== A && D !== C ? D : P;
+/** The rooster, facing right like the logo, feet at (x, y). `size` is its body height unit; it stands about 1.3 size tall. */
+function drawRooster(c, x, y, size, { crow = 0, blink = false, swell = 1, alpha = 1, shadow = true, flip = false } = {}) {
+  const u = size / 100;
+  c.save();
+  c.globalAlpha *= alpha;
+  c.translate(x, y);
+  c.scale(flip ? -u : u, u);
+  c.lineJoin = 'round'; c.lineCap = 'round';
+  if (shadow) { c.fillStyle = 'rgba(0,0,0,0.25)'; c.beginPath(); c.ellipse(2, 0, 34, 6, 0, 0, 7); c.fill(); }
+  c.strokeStyle = '#e8873a';
+  for (const lx of [-7, 10]) {
+    c.lineWidth = 4.6; c.beginPath(); c.moveTo(lx, -30); c.lineTo(lx, -2); c.stroke();
+    c.lineWidth = 3.4; c.beginPath(); c.moveTo(lx, -2); c.lineTo(lx + 10, 0); c.moveTo(lx, -2); c.lineTo(lx - 6, 0); c.stroke();
   }
-  return out.map((row) => row.join(''));
-}
-const sprites = new Map();
-/** A character at 4x the logo's pixels: light from the top left, a dark outline, a glint in the eye. `dark` mixes it toward the night. */
-function hdSprite(rows, dark = 0) {
-  const d = Math.round(dark * 20) / 20, key = rows.join('|') + d;
-  if (sprites.has(key)) return sprites.get(key);
-  const art = upscale(upscale(rows)), h = art.length, w = art[0].length;
-  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? '.' : art[y][x]);
-  const c = layer(w + 2, h + 2), x2 = c.getContext('2d'), img = x2.createImageData(w + 2, h + 2);
-  for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
-    const ch = at(x, y);
-    let col;
-    if (ch === '.') {
-      const n = [at(x, y - 1), at(x - 1, y), at(x + 1, y), at(x, y + 1)].find((v) => v !== '.');
-      if (!n) continue;
-      col = mix(hex(PALETTE[n]), [26, 12, 8], 0.8);
-    } else if (ch === 'E') {
-      col = at(x - 1, y) !== 'E' && at(x, y - 1) !== 'E' && at(x + 1, y) === 'E' ? [255, 255, 255] : hex(PALETTE.E);
-    } else {
-      col = hex(PALETTE[ch]);
-      if (at(x - 1, y - 1) === '.' || at(x, y - 1) === '.' || at(x - 1, y) === '.') col = mix(col, [255, 250, 225], 0.3);
-      else if (at(x + 1, y + 1) === '.' || at(x, y + 1) === '.' || at(x + 1, y) === '.') col = mix(col, INKY, 0.32);
-      else if (at(x + 2, y + 2) === '.' || at(x, y + 2) === '.' || at(x + 2, y) === '.') col = mix(col, INKY, 0.16);
-      else if (at(x, y - 1) !== ch && at(x, y - 1) !== 'E') col = mix(col, INKY, 0.14);
-      else if (at(x - 2, y - 2) === '.' || at(x, y - 2) === '.') col = mix(col, [255, 250, 225], 0.12);
-    }
-    col = mix(col, NIGHT, d);
-    const i = ((y + 1) * (w + 2) + x + 1) * 4;
-    img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = 255;
+  c.save();
+  c.translate(0, -46); c.scale(swell, swell); c.translate(0, 46);
+  // The tail: three sweeping feathers behind the body.
+  for (const [rot, len, col] of [[-0.62, 1.0, '#6e2712'], [-0.22, 1.14, '#8f3419'], [0.16, 0.96, '#b0432a']]) {
+    c.save(); c.translate(-20, -50); c.rotate(rot);
+    c.beginPath();
+    c.moveTo(4, 2);
+    c.bezierCurveTo(-24 * len, -6 * len, -44 * len, -34 * len, -32 * len, -68 * len);
+    c.bezierCurveTo(-20 * len, -46 * len, -6 * len, -24 * len, 12, -8);
+    c.closePath();
+    const gr = c.createLinearGradient(0, 0, -32 * len, -68 * len);
+    gr.addColorStop(0, col); gr.addColorStop(1, '#4e1a0b');
+    c.fillStyle = gr; c.fill();
+    c.strokeStyle = LINE; c.lineWidth = 1.8; c.stroke();
+    c.strokeStyle = 'rgba(255,170,120,0.25)'; c.lineWidth = 1.4;
+    c.beginPath(); c.moveTo(0, -4); c.quadraticCurveTo(-26 * len, -24 * len, -30 * len, -60 * len); c.stroke();
+    c.restore();
   }
-  x2.putImageData(img, 0, 0);
-  sprites.set(key, c);
-  return c;
+  // The body.
+  const bg = c.createRadialGradient(-4, -64, 4, 4, -46, 46);
+  bg.addColorStop(0, '#f28a55'); bg.addColorStop(0.5, '#cc542b'); bg.addColorStop(1, '#8a3218');
+  c.fillStyle = bg; c.strokeStyle = LINE; c.lineWidth = 2;
+  c.beginPath();
+  c.moveTo(-30, -52);
+  c.bezierCurveTo(-28, -68, -6, -72, 8, -64);
+  c.bezierCurveTo(26, -62, 38, -54, 38, -42);
+  c.bezierCurveTo(38, -27, 22, -21, 6, -21);
+  c.bezierCurveTo(-14, -21, -32, -34, -30, -52);
+  c.fill(); c.stroke();
+  // The wing.
+  c.fillStyle = '#93361b';
+  c.beginPath();
+  c.moveTo(-18, -50); c.bezierCurveTo(-6, -60, 15, -55, 19, -44); c.bezierCurveTo(10, -35, -4, -31, -17, -38); c.closePath();
+  c.fill(); c.strokeStyle = LINE; c.lineWidth = 1.6; c.stroke();
+  c.strokeStyle = 'rgba(232,120,80,0.55)'; c.lineWidth = 1.4;
+  for (const dy of [0, 5, 10]) { c.beginPath(); c.moveTo(-13 + dy * 0.4, -47 + dy); c.quadraticCurveTo(-2, -42 + dy * 0.6, 9 - dy * 0.3, -44 + dy * 0.5); c.stroke(); }
+  // The head turns up to crow.
+  c.save();
+  c.translate(16, -62); c.rotate(-0.4 * crow); c.translate(-16, 62);
+  c.fillStyle = '#e5483b'; c.strokeStyle = LINE; c.lineWidth = 1.6;
+  c.beginPath();
+  c.arc(16, -97, 6, 0, 7); c.moveTo(31, -102); c.arc(24, -102, 7, 0, 7); c.moveTo(37.5, -97); c.arc(32, -97, 5.5, 0, 7);
+  c.fill(); c.stroke();
+  c.fillStyle = '#ff7a66'; c.beginPath(); c.arc(22, -105, 2, 0, 7); c.fill();
+  const hg = c.createRadialGradient(18, -92, 2, 24, -82, 22);
+  hg.addColorStop(0, '#f28a55'); hg.addColorStop(1, '#c04d27');
+  c.fillStyle = hg;
+  c.beginPath();
+  c.moveTo(2, -58);
+  c.bezierCurveTo(4, -76, 6, -96, 23, -96);
+  c.bezierCurveTo(36, -96, 40, -86, 38, -79);
+  c.bezierCurveTo(37, -70, 33, -64, 31, -54);
+  c.closePath();
+  c.fill();
+  c.strokeStyle = LINE; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(2, -58); c.bezierCurveTo(4, -76, 6, -96, 23, -96); c.bezierCurveTo(36, -96, 40, -86, 38, -79); c.bezierCurveTo(37, -70, 33, -64, 31, -54); c.stroke();
+  // The beak opens to crow; the wattle hangs below it.
+  if (crow > 0) { c.fillStyle = '#5a1a10'; tri(c, [37, -80], [49, -82 - 6 * crow], [48, -77 + 6 * crow]); c.fill(); }
+  c.fillStyle = '#f2b134'; c.strokeStyle = '#9a6a10'; c.lineWidth = 1.2;
+  tri(c, [37, -87], [53, -81 - 9 * crow], [37, -79]); c.fill(); c.stroke();
+  c.fillStyle = '#d9951f';
+  tri(c, [37, -79], [50, -79 + 9 * crow], [38, -74]); c.fill(); c.stroke();
+  c.fillStyle = '#e5483b'; c.strokeStyle = LINE; c.lineWidth = 1.4;
+  c.beginPath(); c.ellipse(37, -68 + crow * 2, 4, 7, 0.15, 0, 7); c.fill(); c.stroke();
+  if (blink) { c.strokeStyle = '#2a1208'; c.lineWidth = 2; c.beginPath(); c.arc(28, -85, 4, 0.1 * Math.PI, 0.9 * Math.PI); c.stroke(); }
+  else {
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(28, -85, 4.8, 0, 7); c.fill();
+    c.fillStyle = '#1a0d06'; c.beginPath(); c.arc(29.4, -85, 2.9, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(30.5, -86.4, 1, 0, 7); c.fill();
+  }
+  c.restore();
+  c.restore();
+  c.restore();
 }
-/** Draws a character with its art area at (x, y), `unit` world units per art pixel; it turns and squashes around its feet. */
-function blit(ctx, rows, x, y, unit, { dark = 0, flip = false, alpha = 1, rot = 0, sx = 1, sy = 1 } = {}) {
-  const s = hdSprite(rows, dark), w = rows[0].length * 4 * unit, h = rows.length * 4 * unit;
-  ctx.save();
-  ctx.globalAlpha *= alpha;
-  ctx.translate(x + w / 2, y + h);
-  ctx.rotate(rot);
-  ctx.scale(flip ? -sx : sx, sy);
-  ctx.drawImage(s, -w / 2 - unit, -h - unit, w + 2 * unit, h + 2 * unit);
-  ctx.restore();
+
+/** A speech bubble whose tail points at (x, y): "!" for waiting, "?" for lost. */
+function drawBubble(c, x, y, size, kind, { alpha = 1, rot = 0 } = {}) {
+  const w = size, h = size * 0.92, bx = -w * 0.28, by = -h - size * 0.24;
+  c.save();
+  c.globalAlpha *= alpha;
+  c.translate(x, y); c.rotate(rot);
+  c.fillStyle = CREAM; c.strokeStyle = 'rgba(70,35,12,0.6)'; c.lineWidth = size * 0.06; c.lineJoin = 'round';
+  c.beginPath();
+  c.moveTo(bx + w * 0.18, by + h - 0.5); c.lineTo(0, 0); c.lineTo(bx + w * 0.46, by + h - 0.5);
+  c.roundRect(bx, by, w, h, size * 0.32);
+  c.fill(); c.stroke();
+  c.beginPath(); c.moveTo(bx + w * 0.2, by + h - size * 0.05); c.lineTo(bx + w * 0.44, by + h - size * 0.05); c.strokeStyle = CREAM; c.lineWidth = size * 0.1; c.stroke();
+  c.fillStyle = kind === '!' ? '#e5483b' : '#3a2414';
+  c.font = `800 ${size * 0.68}px Inter`; c.textAlign = 'center';
+  c.fillText(kind, bx + w / 2, by + h * 0.75);
+  c.restore();
 }
+
+/** The egg, standing at (x, y), `size` tall. `part` cuts it along the crack. */
+const EGG_CRACK = Array.from({ length: 9 }, (_, i) => [-13 + i * 3.25, -15 + (i % 2 ? -2.2 : 2.2)]);
+function eggPath(c) {
+  c.beginPath();
+  c.moveTo(0, -30);
+  c.bezierCurveTo(10, -30, 13, -15, 12.5, -9);
+  c.bezierCurveTo(12, -2, 6, 0, 0, 0);
+  c.bezierCurveTo(-6, 0, -12, -2, -12.5, -9);
+  c.bezierCurveTo(-13, -15, -10, -30, 0, -30);
+}
+function drawEgg(c, x, y, size, { part = 'whole', crack = 0, rot = 0, alpha = 1 } = {}) {
+  const e = size / 30;
+  c.save();
+  c.globalAlpha *= alpha;
+  c.translate(x, y); c.rotate(rot); c.scale(e, e);
+  if (part !== 'whole') {
+    c.beginPath();
+    if (part === 'top') { c.moveTo(-20, -40); c.lineTo(20, -40); for (const p of [...EGG_CRACK].reverse()) c.lineTo(...p); }
+    else { for (const p of EGG_CRACK) c.lineTo(...p); c.lineTo(20, 5); c.lineTo(-20, 5); }
+    c.closePath();
+    c.clip();
+  }
+  const fill = c.createRadialGradient(-4, -21, 1, 0, -14, 19);
+  fill.addColorStop(0, '#fffdf6'); fill.addColorStop(0.55, '#f2e7d0'); fill.addColorStop(1, '#cdb791');
+  eggPath(c);
+  c.fillStyle = fill; c.fill();
+  c.strokeStyle = '#9c8058'; c.lineWidth = 0.7; c.stroke();
+  if (crack > 0) {
+    c.strokeStyle = '#3a2412'; c.lineWidth = 0.9; c.lineJoin = 'miter';
+    c.beginPath();
+    EGG_CRACK.forEach((p, i) => { if (i <= crack * 8) (i ? c.lineTo(...p) : c.moveTo(...p)); });
+    c.stroke();
+  }
+  c.restore();
+}
+
 /** The logo's flat rooster: one pixel per letter. */
+const PALETTE = { R: '#e5483b', W: '#e5483b', B: '#cc542b', D: '#99381c', E: '#1a120d', Y: '#f2b134', O: '#e8873a' };
+const ROOSTER_BLINK = ROOSTER.map((row) => row.replace('E', 'B'));
 const flat = (() => {
   const c = layer(14, 14), x = c.getContext('2d');
   return (rows) => {
@@ -149,7 +266,7 @@ const LOG = [
 const INK = { dim: 'rgba(214,224,255,0.42)', tool: '#e8873a', ok: '#7fe0a0', err: '#ff6b5e', txt: 'rgba(232,238,255,0.85)', wait: '#ff6b5e' };
 const TITLES = ['fix-flaky-checkout', 'release-1.4', 'reply-acme-ticket', 'untitled (7)', 'refactor-auth', 'bump-deps', 'investigate-500s', 'claude', 'onboarding-email',
   'write-changelog', 'ios-crash', 'pricing-page', 'claude (2)', 'db-index', 'q3-report', 'sso-bug', '???', 'cleanup', 'perf-pass', 'claude (14)'];
-const U = 0.75; // world units per art pixel on the desk
+const DESK_CHICK = 26; // a perched chick's size in desk units
 
 const wins = [];
 (function buildWall() {
@@ -171,23 +288,27 @@ const wins = [];
   Object.assign(wait, { wait: true, title: 'migrate-prod-db', rot: 0.018, badge: 0, red: false, far: false });
   T.wait = wait;
 })();
-/** Where a window's chick sits, in world space: it perches on the top edge, near the right. */
+/** The middle of a window's chick, in world space: it perches on the top edge, near the right. */
 function perchOf(w) {
-  const lx = w.w / 2 - 36 + 12, ly = -w.h / 2 + 0.5 - 10.5, c = Math.cos(w.rot), s = Math.sin(w.rot);
+  const lx = w.w / 2 - 22, ly = -w.h / 2 + 0.5 - DESK_CHICK * 0.5, c = Math.cos(w.rot), s = Math.sin(w.rot);
   return { x: w.x + lx * c - ly * s, y: w.y + lx * s + ly * c };
 }
-const EGG_AT = { x: 51, y: -61 };
+const EGG_AT = { x: 53, y: -60 };
 
-const flock = Array.from({ length: 42 }, (_, i) => {
-  const R = rng(300 + i * 13);
-  return { bx: 8 + R() * 296, by: 152 + R() * 24, ph: R() * 6.283, sp: 0.5 + R() * 0.9, amp: 4 + R() * 12, mark: i % 5 === 0 ? BANG : i % 7 === 3 ? ASK : null };
+const FARM_CHICK = 11; // a chick's size in farm units
+const flock = Array.from({ length: 30 }, (_, i) => {
+  const R = rng(300 + i * 13), col = i % 10, row = Math.floor(i / 10);
+  return { bx: 18 + col * 30 + (row % 2) * 12 + (R() - 0.5) * 16, by: 153 + row * 7 + R() * 4, ph: R() * 6.283, sp: 0.5 + R() * 0.9, amp: 3 + R() * 7, mark: i % 4 === 1 ? '!' : i % 5 === 3 ? '?' : null };
 });
-Object.assign(flock[0], { bx: 150, by: 166, amp: 1.2, sp: 0.4, mark: BANG, hero: true });
+Object.assign(flock[0], { bx: 150, by: 166, amp: 1.2, sp: 0.4, mark: '!', hero: true });
+for (const c of flock.slice(1)) if (Math.abs(c.bx - 150) < 20 && Math.abs(c.by - 166) < 10) c.bx += c.bx < 150 ? -16 : 16;
 [...flock].sort((a, b) => a.bx - b.bx).forEach((c, s) => {
   c.order = s;
-  c.slot = { x: 16 + Math.floor(s / 3) * 21, y: [158, 167, 176][s % 3] };
+  c.slot = { x: 18 + Math.floor(s / 2) * 20 + (s % 2) * 10, y: s % 2 ? 172 : 159 };
 });
-const stars = Array.from({ length: 90 }, (_, i) => { const R = rng(900 + i); return { x: (R() * 320) | 0, y: (R() * 96) | 0, ph: R() * 6.283, b: 0.4 + R() * 0.6 }; });
+const stars = Array.from({ length: 120 }, (_, i) => { const R = rng(900 + i); return { x: R() * 320, y: R() * 108, ph: R() * 6.283, b: 0.4 + R() * 0.6 }; });
+const tufts = Array.from({ length: 140 }, (_, i) => { const R = rng(1500 + i); return { x: R() * 340 - 10, y: 124 + Math.pow(R(), 0.8) * 60, s: 0.6 + R() * 0.8 }; })
+  .filter((f) => Math.hypot(f.x - 150, (f.y - 162) * 1.4) > 22); // nothing big behind the hero chick at the cut
 
 // ---------- the desk: One, Many, Noise, Waiting ----------
 const wobble = (s) => ({ x: Math.sin(s * 0.9) * 14 + (s - 13) * 6, y: Math.cos(s * 0.7) * 10 });
@@ -225,7 +346,7 @@ function deskCam(t) {
   if (t < 25.5) return dive(t);
   // Into the chick that waits, faster and faster: the match cut to the farm.
   const from = dive(25.5);
-  return track(perchOf(T.wait), from, from.z, 44, Math.pow(seg(t, 25.5, SCENES.night), 2.2));
+  return track(perchOf(T.wait), from, from.z, 36, Math.pow(seg(t, 25.5, SCENES.night), 2.2));
 }
 
 function windowLines(w, t) {
@@ -311,34 +432,35 @@ function drawWindow(c, w, t, z, dim) {
   c.restore();
 }
 
+
+/** A "!" or "?" over a character's head; the tail points at the top of its head. */
+function markOver(c, x, y, size, kind, { alpha = 1, k = 1, rot = 0, dx = 0, dy = 0 } = {}) {
+  if (k <= 0.01 || alpha <= 0) return;
+  drawBubble(c, x + 0.3 * size + dx, y - 1.06 * size + dy, 0.62 * size * k, kind, { alpha, rot });
+}
+
 /** The chick on the window's top edge; on the first window it hatches from an egg, in the film's first second. */
 function drawPerch(c, w, t, x, y) {
-  const cx = x + w.w - 36, base = y + 0.5;
-  if (w.i === 0 && t < 1.3) {
-    if (t < 0.8) {
-      const shake = Math.sin(t * 38) * 0.16 * (1 - seg(t, 0.25, 0.45)) * seg(t, 0, 0.08);
-      blit(c, EGG, cx, base - 27, U, { rot: shake });
-      const crack = seg(t, 0.3, 0.75);
-      if (crack > 0) {
-        c.strokeStyle = '#2a1a10'; c.lineWidth = U * 1.4; c.lineJoin = 'miter';
-        c.beginPath();
-        for (let i = 0; i <= 8 * crack; i++) { const px = cx + i * 3, py = base - 27 + 17 * U + (i % 2 ? -2 : 2) * U; i ? c.lineTo(px, py) : c.moveTo(px, py); }
-        c.stroke();
-      }
-      return;
-    }
-    const k = seg(t, 0.8, 1.3), fly = seg(t, 0.8, 1.05);
-    blit(c, EGG_TOP, cx + fly * 40, base - 27 - easeOut(fly) * 46, U, { rot: fly * 1.6, alpha: 1 - fly });
-    blit(c, EGG_BOTTOM, cx, base - 27, U, { alpha: 1 - seg(t, 1.0, 1.3) });
+  const cx = x + w.w - 22, base = y + 0.5, egg = 24;
+  if (w.i === 0 && t < 0.8) {
+    const shake = Math.sin(t * 38) * 0.12 * (1 - seg(t, 0.25, 0.45)) * seg(t, 0, 0.08);
+    drawEgg(c, cx, base, egg, { rot: shake, crack: seg(t, 0.3, 0.75) });
+    return;
   }
-  const hatch = w.i === 0 ? seg(t, 0.8, 1.05) : 1;
-  const squash = w.i === 0 && t < 1.5 ? 1 + 0.35 * Math.sin(seg(t, 0.8, 1.5) * Math.PI * 2) * (1 - seg(t, 0.8, 1.5)) : 1;
+  const hatch = w.i === 0 ? easeOut(seg(t, 0.8, 1.05)) : 1;
+  const squash = w.i === 0 && t < 1.5 ? 1 + 0.3 * Math.sin(seg(t, 0.8, 1.5) * Math.PI * 2) * (1 - seg(t, 0.8, 1.5)) : 1;
   const hop = !w.wait && Math.max(0, Math.sin(t * 2.3 + w.seed)) > 0.93 ? -3 : 0;
   const blink = (t * 0.8 + w.seed * 0.13) % 3.2 < 0.12;
-  blit(c, blink ? CHICK_BLINK : CHICK, cx, base - 21 + hop - (1 - hatch) * 6, U, { sy: hatch * squash, sx: 1 / Math.sqrt(squash) });
+  const cheep = w.i === 0 ? Math.sin(seg(t, 0.85, 1.3) * Math.PI) : 0;
+  drawChick(c, cx, base + hop, DESK_CHICK * lerp(0.6, 1, hatch), { blink, squash, cheep });
+  if (w.i === 0 && t < 1.3) {
+    const fly = seg(t, 0.8, 1.1);
+    drawEgg(c, cx + fly * 40, base - 12 - easeOut(fly) * 44 + fly * fly * 30, egg, { part: 'top', crack: 1, rot: fly * 2.6, alpha: 1 - seg(t, 1.0, 1.1) });
+    const drop = seg(t, 1.12, 1.3);
+    drawEgg(c, cx, base + drop * drop * 30, egg, { part: 'bottom', crack: 1, alpha: 1 - seg(t, 1.2, 1.3) });
+  }
   if (w.wait && t > SCENES.waiting + 0.6) {
-    const b = back(seg(t, SCENES.waiting + 0.6, SCENES.waiting + 0.95));
-    blit(c, BANG, cx + 1.5, base - 21 - 26 + Math.sin(t * 5) * 1.2, U * b);
+    markOver(c, cx, base, DESK_CHICK, '!', { k: back(seg(t, SCENES.waiting + 0.6, SCENES.waiting + 0.95)), dy: Math.sin(t * 5) * 0.04 * DESK_CHICK });
   }
 }
 
@@ -401,7 +523,7 @@ function drawDock(t) {
 function drawDesk(t) {
   const cam = deskCam(t);
   const glow = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, 1100);
-  glow.addColorStop(0, '#16203a'); glow.addColorStop(1, '#05070c');
+  glow.addColorStop(0, '#141a26'); glow.addColorStop(1, '#06080c');
   g.fillStyle = glow; g.fillRect(0, 0, W, H);
   const dim = seg(t, 20.7, 22) * 0.82;
   // Depth: once the wall grows, two in five windows sit further back, smaller and out of focus.
@@ -414,7 +536,6 @@ function drawDesk(t) {
     fg.translate(W / 2, H / 2);
     fg.scale(cam.z * 0.95, cam.z * 0.95);
     fg.translate(-cam.x * 0.9, -cam.y * 0.9);
-    fg.imageSmoothingEnabled = false;
     for (const w of visible) if (w.far) drawWindow(fg, w, t, cam.z * 0.95, dim * 0.6);
     g.save();
     g.globalAlpha = 0.78;
@@ -470,149 +591,228 @@ function drawDesk(t) {
   });
 }
 
+
 // ---------- the farm: Night and Dawn ----------
-function sunY(t) { return t < 37.4 ? lerp(152, 114, easeOut(seg(t, 34, 37.4))) : lerp(114, 104, seg(t, 37.4, 43)); }
-const hillY = (x) => 112 + 5 * Math.sin(x * 0.021 + 1.3) + 3 * Math.sin(x * 0.067);
+function sunY(t) { return t < 37.4 ? lerp(150, 112, easeOut(seg(t, 34, 37.4))) : lerp(112, 102, seg(t, 37.4, 43)); }
+const hillY = (x) => 113 + 4 * Math.sin(x * 0.021 + 1.3) + 2.5 * Math.sin(x * 0.067);
+const farHillY = (x) => 101 + 7 * Math.sin(x * 0.016 + 4) + 3 * Math.sin(x * 0.049 + 1);
 /** The flock's clock: everything holds its breath in the silence before the crow. */
 const still = (t) => (t < 36.9 ? t : t < 37.5 ? 36.9 : t - 0.6);
 const CREST = 37.5; // the crow
+const ROOSTER_S = 30; // the rooster's size in farm units
 
-function paintSky(t) {
-  const dawn = ease(seg(t, 34, 38)), day = ease(seg(t, 37.6, 42));
-  const top = mix(mix(hex('#05060d'), hex('#3a1f3c'), dawn), hex('#5d2f45'), day);
-  const horizon = mix(mix(hex('#161b31'), hex('#e0683a'), dawn), hex('#ffc46b'), day);
-  const hill = mix(mix(hex('#0b0c15'), hex('#3a1d1a'), dawn), hex('#4c2a1f'), day);
-  const ground = mix(mix(hex('#0e0d12'), hex('#2b1c14'), dawn), hex('#3a2818'), day);
-  const grass = mix(ground, mix(hex('#2a2c2a'), hex('#8a6a3a'), dawn), 0.3);
-  const sun = hex('#fff0c4'), sunRim = hex('#ffd27a');
-  const sy = sunY(t), moonX = 262 + dawn * 30, moonY = 34 + dawn * 40, moonA = 1 - dawn;
-  const data = loImage.data;
-  for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) {
-    const i = (y * 320 + x) * 4, d = BAYER[(y & 3) * 4 + (x & 3)], hy = hillY(x);
-    let c;
-    if (y < hy) {
-      const v = clamp(Math.floor(clamp(y / hy + d / 7) * 7) / 6);
-      c = mix(top, horizon, Math.pow(v, 1.25));
-      const ds = Math.hypot(x - 160, y - sy), halo = clamp(1 - ds / 90) * dawn;
-      if (halo > 0) c = mix(c, sunRim, Math.floor(clamp(halo * halo + d / 5) * 4) / 4 * 0.55);
-      if (ds < 22) c = ds > 20 ? sunRim : sun;
-      const dm = Math.hypot(x - moonX, y - moonY);
-      if (dm < 11 && moonA > 0) c = mix(c, (dm < 3 && x > moonX) || Math.hypot(x - moonX + 4, y - moonY - 3) < 2 ? hex('#e3d2b2') : hex(CREAM), moonA);
-    } else if (y < 122) c = hill;
-    else c = hash(x, y) < 0.035 ? grass : mix(ground, hex('#050404'), seg(y, 140, 180) * 0.5);
-    data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
-  }
+function hill(c, f, bottom) {
+  c.beginPath(); c.moveTo(-40, bottom);
+  for (let x = -40; x <= 360; x += 2) c.lineTo(x, f(x));
+  c.lineTo(360, bottom); c.closePath();
+}
+const tone = (night, dawnC, dayC, dawn, day) => mix(mix(hex(night), hex(dawnC), dawn), hex(dayC), day);
+
+/** The sky, the moon, the sun and the hills: everything behind the fence. */
+function drawSky(c, t, dawn, day) {
+  const base = c.globalAlpha;
+  const top = tone('#060812', '#33203f', '#5d3050', dawn, day), horizon = tone('#1a2142', '#e86a3c', '#ffc874', dawn, day);
+  const sky = c.createLinearGradient(0, -30, 0, 118);
+  sky.addColorStop(0, rgb(top)); sky.addColorStop(0.6, rgb(mix(top, horizon, 0.4))); sky.addColorStop(1, rgb(horizon));
+  c.fillStyle = sky; c.fillRect(-60, -60, 440, 190);
   for (const s of stars) {
-    const a = s.b * (0.5 + 0.5 * Math.sin(t * 2.2 + s.ph)) * (1 - dawn);
-    if (s.y >= hillY(s.x) || a <= 0) continue;
-    const i = (s.y * 320 + s.x) * 4;
-    for (let k = 0; k < 3; k++) data[i + k] = lerp(data[i + k], 255, a);
+    const a = s.b * (0.55 + 0.45 * Math.sin(t * 2.2 + s.ph)) * (1 - dawn);
+    if (a < 0.03) continue;
+    c.fillStyle = `rgba(255,248,232,${a})`;
+    c.beginPath(); c.arc(s.x, s.y, 0.25 + s.b * 0.3, 0, 7); c.fill();
   }
-  lg.putImageData(loImage, 0, 0);
-  const rays = seg(t, CREST, CREST + 0.9) * (1 - seg(t, 42.4, 43.2));
-  if (rays > 0) {
-    lg.save();
-    lg.beginPath(); lg.moveTo(0, 0); lg.lineTo(320, 0);
-    for (let x = 320; x >= 0; x -= 4) lg.lineTo(x, hillY(x));
-    lg.clip();
-    lg.globalAlpha = rays * 0.2; lg.fillStyle = '#ffe2a8';
-    for (let n = 0; n < 14; n++) {
-      const a = n * (Math.PI * 2 / 14) + t * 0.05;
-      lg.beginPath(); lg.moveTo(160, sy); lg.arc(160, sy, 400, a, a + 0.12); lg.closePath(); lg.fill();
+  const moonA = 1 - dawn, mx = 226 + dawn * 14, my = 76 + dawn * 34;
+  if (moonA > 0.01) {
+    const halo = c.createRadialGradient(mx, my, 4, mx, my, 42);
+    halo.addColorStop(0, `rgba(220,228,255,${0.22 * moonA})`); halo.addColorStop(1, 'rgba(220,228,255,0)');
+    c.fillStyle = halo; c.fillRect(mx - 42, my - 42, 84, 84);
+    c.save(); c.globalAlpha = base * moonA;
+    c.fillStyle = '#f6efdc'; c.beginPath(); c.arc(mx, my, 8, 0, 7); c.fill();
+    c.fillStyle = 'rgba(190,180,160,0.55)';
+    for (const [dx, dy, r] of [[-2.5, -1.5, 1.6], [2.2, 2.4, 1.1], [1.5, -3.6, 0.8]]) { c.beginPath(); c.arc(mx + dx, my + dy, r, 0, 7); c.fill(); }
+    c.restore();
+  }
+  const sy = sunY(t);
+  if (dawn > 0.01) {
+    const glow = c.createRadialGradient(160, sy, 6, 160, sy, 150);
+    glow.addColorStop(0, `rgba(255,214,140,${0.75 * dawn})`); glow.addColorStop(0.3, `rgba(255,160,90,${0.32 * dawn})`); glow.addColorStop(1, 'rgba(255,140,80,0)');
+    c.fillStyle = glow; c.fillRect(0 - 60, sy - 150, 440, 300);
+    const rays = seg(t, CREST, CREST + 0.9) * (1 - seg(t, 42.4, 43.2));
+    if (rays > 0) {
+      c.save(); c.globalAlpha = base * rays * 0.14; c.fillStyle = '#fff0c8';
+      for (let n = 0; n < 16; n++) {
+        const a = n * (Math.PI * 2 / 16) + t * 0.05;
+        c.beginPath(); c.moveTo(160, sy); c.arc(160, sy, 420, a, a + 0.1); c.closePath(); c.fill();
+      }
+      c.restore();
     }
-    lg.restore();
+    const disc = c.createRadialGradient(156, sy - 6, 2, 160, sy, 19);
+    disc.addColorStop(0, '#fffbea'); disc.addColorStop(0.7, '#ffe7a6'); disc.addColorStop(1, '#ffc96e');
+    c.globalAlpha = base * clamp(dawn * 1.4);
+    c.fillStyle = disc; c.beginPath(); c.arc(160, sy, 18, 0, 7); c.fill();
+    c.globalAlpha = base;
   }
-  lg.fillStyle = rgb(mix(hex('#1c1a22'), hex('#5a4636'), dawn * 0.8));
-  lg.fillRect(0, 137, 320, 1.5); lg.fillRect(0, 142, 320, 1.5);
-  for (let x = 4; x < 320; x += 14) if (Math.abs(x - 160) > 6) lg.fillRect(x, 133, 2, 15);
-  lg.fillRect(157, 128, 6, 20);
-  return { dawn };
+  hill(c, farHillY, 130);
+  const farG = c.createLinearGradient(0, 92, 0, 120);
+  farG.addColorStop(0, rgb(tone('#161a36', '#8a4048', '#c4744c', dawn, day))); farG.addColorStop(1, rgb(tone('#10132a', '#5a2a34', '#8a4c36', dawn, day)));
+  c.fillStyle = farG; c.fill();
+  hill(c, hillY, 130);
+  const nearG = c.createLinearGradient(0, 106, 0, 124);
+  nearG.addColorStop(0, rgb(tone('#0e1022', '#4a2428', '#6a3a28', dawn, day))); nearG.addColorStop(1, rgb(tone('#090a16', '#2c1618', '#45261a', dawn, day)));
+  c.fillStyle = nearG; c.fill();
+  // The light along the ridge, toward the sun.
+  if (dawn > 0.01) {
+    c.save(); hill(c, hillY, 130); c.clip();
+    const rim = c.createRadialGradient(160, sy, 10, 160, sy, 130);
+    rim.addColorStop(0, `rgba(255,190,110,${0.35 * dawn})`); rim.addColorStop(1, 'rgba(255,190,110,0)');
+    c.fillStyle = rim; c.fillRect(0, 100, 320, 30);
+    c.restore();
+  }
+}
+
+/** The yard and the fence, in front of the hills. */
+function drawYard(c, t, dawn, day) {
+  const yard = c.createLinearGradient(0, 120, 0, 186);
+  yard.addColorStop(0, rgb(tone('#141626', '#4a3424', '#6a4c30', dawn, day)));
+  yard.addColorStop(1, rgb(tone('#07080e', '#1e140e', '#2e2016', dawn, day)));
+  c.fillStyle = yard; c.fillRect(-60, 120, 440, 80);
+  const sy = sunY(t);
+  if (dawn > 0.01) {
+    const light = c.createRadialGradient(160, 120, 4, 160, 120, 160);
+    light.addColorStop(0, `rgba(255,190,120,${0.28 * dawn})`); light.addColorStop(1, 'rgba(255,190,120,0)');
+    c.fillStyle = light; c.fillRect(-60, 120, 440, 80);
+  }
+  const blade = rgb(tone('#1c2232', '#6a5a30', '#8c7a3e', dawn, day));
+  c.strokeStyle = blade; c.lineCap = 'round';
+  for (const f of tufts) {
+    c.lineWidth = 0.22 * f.s;
+    c.beginPath();
+    for (const a of [-0.5, 0, 0.45]) { c.moveTo(f.x, f.y); c.quadraticCurveTo(f.x + a * 2 * f.s, f.y - 1.6 * f.s, f.x + a * 3 * f.s, f.y - 2.6 * f.s); }
+    c.stroke();
+  }
+  const wood = rgb(tone('#1e1c2a', '#5a3c2a', '#7a5438', dawn, day)), dark = rgb(tone('#12111a', '#3a261a', '#4e3424', dawn, day));
+  const rim = `rgba(255,200,130,${0.7 * dawn})`;
+  const rail = (y) => {
+    c.fillStyle = wood; c.fillRect(-60, y, 440, 1.6);
+    c.fillStyle = dark; c.fillRect(-60, y + 1.1, 440, 0.5);
+    if (dawn > 0.01) { c.fillStyle = rim; c.fillRect(-60, y, 440, 0.3); }
+  };
+  const post = (x, top, w) => {
+    c.fillStyle = wood; c.beginPath(); c.roundRect(x - w / 2, top, w, 148 - top, [0.6, 0.6, 0, 0]); c.fill();
+    c.fillStyle = dark; c.fillRect(x + w / 2 - w * 0.3, top + 0.5, w * 0.3, 147.5 - top);
+    if (dawn > 0.01) { c.fillStyle = rim; c.fillRect(x - w / 2, top, w, 0.35); c.fillRect(x - w / 2, top, 0.3, 148 - top); }
+    c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(x, 148, w, 0.8, 0, 0, 7); c.fill();
+  };
+  rail(137); rail(142);
+  for (let x = 4; x < 320; x += 14) if (Math.abs(x - 160) > 8) post(x, 133, 2.2);
+  post(160, 128, 6.5);
 }
 
 function roosterAt(t) {
   if (t < 36.3) {
     const k = seg(t, 35, 36.3);
-    return { x: lerp(334, 162, k) - 14, y: 150 - 28 - Math.abs(Math.sin(k * Math.PI * 5)) * 2 };
+    return { x: lerp(350, 167, k), y: 151 - Math.abs(Math.sin(k * Math.PI * 5)) * 1.6, flip: true };
   }
   const k = seg(t, 36.3, 36.75);
-  return { x: lerp(162, 160, k) - 14, y: lerp(150, 128, ease(k)) - 28 - Math.sin(k * Math.PI) * 16 };
+  return { x: lerp(167, 160, k), y: lerp(151, 128.2, ease(k)) - Math.sin(k * Math.PI) * 14, flip: k < 0.5 };
 }
-const roosterHead = (t) => { const r = roosterAt(t); return { x: r.x + 18, y: r.y + 8 }; };
+/** Where the crow comes from: the rooster's open beak. */
+const roosterHead = (t) => { const r = roosterAt(t); return { x: r.x + 0.4 * ROOSTER_S, y: r.y - 0.9 * ROOSTER_S }; };
 function wander(c, t) {
   const s = still(t);
   return { x: c.bx + c.amp * Math.sin(s * c.sp * 0.6 + c.ph), y: c.by + 2 * Math.sin(s * c.sp * 0.45 + c.ph * 2) };
 }
-const CHICK_W = 32 / 3, CHICK_H = 28 / 3; // a chick in farm units: two screen pixels per art pixel in the wide shot
-const heroCenter = (t) => { const p = wander(flock[0], t); return { x: p.x + CHICK_W / 2, y: p.y - CHICK_H / 2 }; };
+const heroCenter = (t) => { const p = wander(flock[0], t); return { x: p.x, y: p.y - FARM_CHICK / 2 }; };
 
 function aim(z, x, y) {
   const m = 1 - 1 / z;
   return { z, s: 6 * z, fx: 160 + clamp(x - 160, -160 * m, 160 * m), fy: 90 + clamp(y - 90, -90 * m, 90 * m) };
 }
+/** At night the camera stays low, on the yard; the sky opens only at dawn. */
+const NIGHT_CAM = (t) => aim(lerp(1.6, 1.5, seg(t, 30.2, 34)), 160, 124);
 function farmCam(t) {
   if (t < 30.2) {
     // The match cut: the hero chick starts exactly where the desk's chick filled the screen, then the shot opens on the whole flock.
-    const k = ease(seg(t, SCENES.night, 30.2)), hero = heroCenter(t);
-    const z = Math.exp(lerp(Math.log(T.cut.w / CHICK_W / 6), Math.log(1.12), k)), s = 6 * z;
-    const wide = { x: W / 2 + (hero.x - 160) * 6 * 1.12, y: H / 2 + (hero.y - 90) * 6 * 1.12 };
+    const k = ease(seg(t, SCENES.night, 30.2)), hero = heroCenter(t), end = NIGHT_CAM(30.2);
+    const z = Math.exp(lerp(Math.log(T.cut.w / FARM_CHICK / 6), Math.log(end.z), k)), s = 6 * z;
+    const wide = { x: W / 2 + (hero.x - end.fx) * end.s, y: H / 2 + (hero.y - end.fy) * end.s };
     const sx = lerp(T.cut.x, wide.x, k), sy = lerp(T.cut.y, wide.y, k);
     return { z, s, fx: hero.x - (sx - W / 2) / s, fy: hero.y - (sy - H / 2) / s };
   }
   let cam;
-  const head = roosterHead(Math.min(t, 40));
-  if (t < 36.8) cam = aim(lerp(1.12, 1, ease(seg(t, 30.2, 36.6))), 160, 90);
-  else if (t < 38.4) { const k = ease(seg(t, 36.8, 37.35)); cam = aim(lerp(1, 2.6, k) * (1 + 0.05 * seg(t, 37.35, 38.4)), lerp(160, head.x, k), lerp(90, head.y + 4, k)); }
-  else if (t < 41.3) { const k = ease(seg(t, 38.4, 39.5)); cam = aim(lerp(2.73, 1, k), lerp(head.x, 160, k), lerp(head.y + 4, 90, k)); }
-  else { const k = ease(seg(t, 41.3, 43.3)); cam = aim(Math.exp(Math.log(3.4) * k), lerp(160, head.x - 4, k), lerp(90, head.y + 6, k)); }
+  const head = roosterHead(Math.min(t, 40)), look = { x: head.x - 4, y: head.y + 6 };
+  if (t < 34) cam = NIGHT_CAM(t);
+  else if (t < 36.8) { const k = ease(seg(t, 34, 36.6)), from = NIGHT_CAM(34); cam = aim(lerp(from.z, 1, k), 160, lerp(from.fy, 90, k)); }
+  else if (t < 38.4) { const k = ease(seg(t, 36.8, 37.35)); cam = aim(lerp(1, 2.6, k) * (1 + 0.05 * seg(t, 37.35, 38.4)), lerp(160, look.x, k), lerp(90, look.y, k)); }
+  else if (t < 41.3) { const k = ease(seg(t, 38.4, 39.5)); cam = aim(lerp(2.73, 1, k), lerp(look.x, 160, k), lerp(look.y, 90, k)); }
+  else { const k = ease(seg(t, 41.3, 43.3)); cam = aim(Math.exp(Math.log(3.2) * k), lerp(160, look.x, k), lerp(90, look.y + 2, k)); }
   const shake = 1 - seg(t, CREST, CREST + 0.6);
-  if (t > CREST && shake > 0) { cam.fx += Math.sin(t * 97) * 0.7 * shake; cam.fy += Math.cos(t * 83) * 0.5 * shake; }
+  if (t > CREST && shake > 0) { cam.fx += Math.sin(t * 97) * 0.5 * shake; cam.fy += Math.cos(t * 83) * 0.35 * shake; }
   return cam;
 }
 
 function drawFarm(t, alpha = 1) {
-  const { dawn } = paintSky(t);
-  const cam = farmCam(t);
+  const dawn = ease(seg(t, 34, 38)), day = ease(seg(t, 37.6, 42));
+  const cam = farmCam(t), world = [cam.s, 0, 0, cam.s, W / 2 - cam.fx * cam.s, H / 2 - cam.fy * cam.s];
   g.save();
   g.globalAlpha = alpha;
-  g.setTransform(cam.s, 0, 0, cam.s, W / 2 - cam.fx * cam.s, H / 2 - cam.fy * cam.s);
-  g.drawImage(lo, 0, 0, 320, 180);
-  const dark = (1 - dawn) * 0.42, head = roosterHead(t);
+  g.setTransform(...world);
+  drawSky(g, t, dawn, day);
+  // Everything in the yard goes on its own layer, so the night can tint it without dimming the sky.
+  fl.setTransform(1, 0, 0, 1, 0, 0);
+  fl.clearRect(0, 0, W, H);
+  fl.setTransform(...world);
+  drawYard(fl, t, dawn, day);
+  const head = roosterHead(t);
   // The flock: lost in the dark; the crow's wave blows the worries away; then everyone falls in line.
   const placed = flock.map((c) => {
     const start = 38.5 + c.order * 0.012, s = still(t);
-    let p = wander(c, t), hop = Math.sin(s * c.sp * 2.4 + c.ph) > 0.86 && !c.hero ? -2 : 0, flip = !c.hero && Math.cos(s * c.sp * 0.6 + c.ph) < 0;
+    let p = wander(c, t), hop = Math.sin(s * c.sp * 2.4 + c.ph) > 0.86 && !c.hero ? -1.6 : 0, flip = !c.hero && Math.cos(s * c.sp * 0.6 + c.ph) < 0;
     const hit = CREST + 1.25 * (Math.hypot(p.x - head.x, p.y - head.y) - 6) / 190;
-    if (t > hit && t < hit + 0.3) hop -= Math.sin(seg(t, hit, hit + 0.3) * Math.PI) * 4;
+    if (t > hit && t < hit + 0.3) hop -= Math.sin(seg(t, hit, hit + 0.3) * Math.PI) * 3.5;
     if (t > start) {
       const k = seg(t, start, start + 0.55), from = wander(c, start);
       p = { x: lerp(from.x, c.slot.x, ease(k)), y: lerp(from.y, c.slot.y, ease(k)) };
-      hop = -Math.sin(k * Math.PI) * 10 - (k >= 1 ? Math.abs(Math.sin((t - 39.4) * 4.4 + (c.order % 3))) * 1.2 : 0);
+      hop = -Math.sin(k * Math.PI) * 9 - (k >= 1 ? Math.abs(Math.sin((t - 39.4) * 4.4 + (c.order % 3))) * 1.1 : 0);
       flip = k < 1 ? c.slot.x < from.x : c.slot.x > 160;
     }
-    return { c, p, hop, flip, hit };
-  }).sort((a, b) => a.p.y - b.p.y);
-  for (const { c, p, hop, flip, hit } of placed) {
-    const blink = (still(t) * 0.9 + c.ph) % 3 < 0.1;
-    blit(g, blink ? CHICK_BLINK : CHICK, p.x, p.y - CHICK_H + hop, 1 / 3, { dark, flip });
-    if (c.mark && t < hit + 0.6) {
-      const k = seg(t, hit, hit + 0.6), dx = p.x - head.x, dy = p.y - head.y, len = Math.hypot(dx, dy) || 1;
-      blit(g, c.mark, p.x + 1 + (dx / len) * k * 40, p.y - CHICK_H - 12 + hop + Math.sin(t * 4 + c.ph) * 0.6 * (1 - k) + (dy / len) * k * 40 - k * 10, 1 / 3, { alpha: 1 - k, rot: k * (dx > 0 ? 2 : -2) });
-    }
-  }
-  // The rooster: walks in at first light, jumps on the post, swells in the silence, crows.
+    return { y: p.y, draw: () => drawChick(fl, p.x, p.y + hop, FARM_CHICK, { blink: (still(t) * 0.9 + c.ph) % 3 < 0.1, flip, shadow: hop > -4 }), c, p, hop, hit };
+  });
   if (t > 35 && t < SCENES.roost) {
-    const r = roosterAt(t), crowing = t > CREST && t < CREST + 1.25;
-    const rows = crowing ? ROOSTER_CROW : (t * 0.6) % 2.6 < 0.08 ? ROOSTER_BLINK : ROOSTER;
-    const swell = 1 + 0.06 * ease(seg(t, 36.9, CREST)) * (1 - seg(t, CREST, CREST + 0.2));
-    blit(g, rows, r.x, r.y, 0.5, { dark: dark * 0.8, rot: crowing ? -0.14 * Math.sin(seg(t, CREST, CREST + 1.25) * Math.PI) : 0, sx: swell, sy: swell * (crowing ? 1 + 0.08 * Math.sin(seg(t, CREST, CREST + 0.25) * Math.PI) : 1) });
-    if (crowing) blit(g, SONG, r.x + 25, r.y - 6 - seg(t, CREST, CREST + 1.25) * 6, 1 / 3, { alpha: 1 - seg(t, CREST + 0.85, CREST + 1.25) });
+    // The rooster: walks in at first light, jumps on the post, swells in the silence, crows.
+    const r = roosterAt(t);
+    const crow = t > CREST ? Math.sin(seg(t, CREST, CREST + 0.16) * Math.PI / 2) * (1 - ease(seg(t, CREST + 1.0, CREST + 1.35))) : 0;
+    const swell = 1 + 0.07 * ease(seg(t, 36.9, CREST)) * (1 - seg(t, CREST, CREST + 0.25));
+    placed.push({ y: r.y, draw: () => drawRooster(fl, r.x, r.y, ROOSTER_S, { crow, swell, flip: r.flip, blink: crow === 0 && (t * 0.6) % 2.6 < 0.08, shadow: t > 36.75 || t < 36.3 }) });
+  }
+  placed.sort((a, b) => a.y - b.y).forEach((p) => p.draw());
+  fl.setTransform(1, 0, 0, 1, 0, 0);
+  const night = 0.5 * (1 - dawn) * seg(t, SCENES.night, 28.8);
+  if (night > 0) {
+    fl.globalCompositeOperation = 'source-atop';
+    fl.fillStyle = `rgba(10,14,40,${night})`; fl.fillRect(0, 0, W, H);
+    fl.globalCompositeOperation = 'source-over';
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.drawImage(front, 0, 0);
+  g.setTransform(...world);
+  // The worries stay bright in the dark; the crow blows them away.
+  for (const { c, p, hop, hit } of placed.filter((p) => p.c?.mark)) {
+    if (t > hit + 0.6) continue;
+    const k = seg(t, hit, hit + 0.6), dx = p.x - head.x, dy = p.y - head.y, len = Math.hypot(dx, dy) || 1;
+    markOver(g, p.x, p.y + hop, FARM_CHICK, c.mark, {
+      alpha: 1 - k, rot: k * (dx > 0 ? 1.6 : -1.6),
+      dx: (dx / len) * k * 40, dy: (dy / len) * k * 40 - k * 10 + Math.sin(t * 5 + (c.hero ? 0 : c.ph)) * 0.04 * FARM_CHICK * (1 - k),
+    });
+  }
+  if (t > CREST && t < SCENES.roost) {
     g.strokeStyle = CREAM;
     for (const at of [CREST, CREST + 0.22, CREST + 0.44]) {
       const k = seg(t, at, at + 1.25);
       if (k <= 0 || k >= 1) continue;
-      g.globalAlpha = alpha * (1 - k) * 0.85;
-      g.lineWidth = 1.6 - k;
-      g.beginPath(); g.arc(head.x, head.y, 6 + k * 190, 0, 7); g.stroke();
+      g.globalAlpha = alpha * (1 - k) * 0.8;
+      g.lineWidth = (8 - 5 * k) / cam.s;
+      g.beginPath(); g.arc(head.x, head.y, 4 + k * 190, 0, 7); g.stroke();
     }
   }
   g.restore();
@@ -620,15 +820,16 @@ function drawFarm(t, alpha = 1) {
 
 // ---------- the logo: Roost ----------
 const PLATE = 300, PX = PLATE / 18, LOGO = { x: W / 2, y: 400 };
-function roosterRect(t) {
+// The flat rooster's feet and height inside the plate, so the drawn rooster lands on them.
+const LOGO_FEET = { x: LOGO.x - 11, y: LOGO.y - PLATE / 2 + 16 * PX }, LOGO_SIZE = 14 * PX / 1.06;
+function roosterScreen(t) {
   const cam = farmCam(t), r = roosterAt(t);
-  return { x: W / 2 + (r.x - cam.fx) * cam.s, y: H / 2 + (r.y - cam.fy) * cam.s, size: 28 * cam.s };
+  return { x: W / 2 + (r.x - cam.fx) * cam.s, y: H / 2 + (r.y - cam.fy) * cam.s, size: ROOSTER_S * cam.s };
 }
 /** The rooster's flight from the farm into the plate. */
 function flight(t) {
-  const from = roosterRect(SCENES.roost), k = ease(seg(t, SCENES.roost, 43.95));
-  const to = { x: LOGO.x - PLATE / 2 + 2 * PX, y: LOGO.y - PLATE / 2 + 2 * PX, size: 14 * PX };
-  return { x: lerp(from.x, to.x, k), y: lerp(from.y, to.y, k), size: lerp(from.size, to.size, k) };
+  const from = roosterScreen(SCENES.roost), k = ease(seg(t, SCENES.roost, 43.75));
+  return { x: lerp(from.x, LOGO_FEET.x, k), y: lerp(from.y, LOGO_FEET.y, k) - Math.sin(k * Math.PI) * 60, size: Math.exp(lerp(Math.log(from.size), Math.log(LOGO_SIZE), k)) };
 }
 function drawLogo(t) {
   const glow = g.createRadialGradient(LOGO.x, LOGO.y, 0, LOGO.x, LOGO.y, 900);
@@ -644,13 +845,15 @@ function drawLogo(t) {
     g.beginPath(); g.roundRect(-PLATE / 2, -PLATE / 2, PLATE, PLATE, 72); g.fill();
     g.restore();
   }
-  // In flight the rooster becomes the logo's own flat pixels.
-  const f = flight(t), become = seg(t, 43.45, 43.95);
-  const settled = t >= 43.95 ? { x: LOGO.x + (f.x - LOGO.x) * p, y: LOGO.y + (f.y - LOGO.y) * p, size: f.size * p } : f;
+  // The drawn rooster lands, and becomes the logo's own flat pixels.
+  const become = seg(t, 43.76, 43.9);
   if (become > 0) {
+    const s = t >= 43.95 ? p : 1, x = LOGO.x - PLATE / 2 + 2 * PX, y = LOGO.y - PLATE / 2 + 2 * PX;
     g.globalAlpha = become;
+    g.imageSmoothingEnabled = false;
     const blinking = (t > 47.6 && t < 47.75) || (t > 49.9 && t < 50.05);
-    g.drawImage(flat(blinking ? ROOSTER_BLINK : ROOSTER), settled.x, settled.y, settled.size, settled.size);
+    g.drawImage(flat(blinking ? ROOSTER_BLINK : ROOSTER), LOGO.x + (x - LOGO.x) * s, LOGO.y + (y - LOGO.y) * s, 14 * PX * s, 14 * PX * s);
+    g.imageSmoothingEnabled = true;
     g.globalAlpha = 1;
   }
   const text = (s, font, color, y, at, rise = 26) => {
@@ -667,10 +870,10 @@ function drawLogo(t) {
   text('Free for Mac  ·  roostmac.com', '500 36px Inter', 'rgba(255,245,224,0.62)', 880, T.rule + 1.4);
   // A small flock walks by, in line.
   for (let n = 0; n < 6; n++) {
-    const x = -120 + (t - 46.4) * 190 - n * 70;
+    const x = -120 + (t - 46.4) * 200 - n * 96;
     if (x < -80 || x > W + 80) continue;
-    const hop = Math.abs(Math.sin((t - 46.4) * 7 + n * 0.6)) * 6;
-    blit(g, CHICK, x, 962 - hop, 2);
+    const hop = Math.abs(Math.sin((t - 46.4) * 7 + n * 0.6)) * 7;
+    drawChick(g, x, 1012 - hop, 82, { shadow: false, blink: (t * 0.7 + n * 0.37) % 2.9 < 0.1 });
   }
 }
 
@@ -700,20 +903,31 @@ function drawCaption(t) {
 function draw(t) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalAlpha = 1; g.filter = 'none';
-  g.imageSmoothingEnabled = false;
+  g.imageSmoothingEnabled = true;
   if (t < SCENES.night) drawDesk(t);
   else if (t < SCENES.roost) drawFarm(t);
   else {
     drawLogo(t);
-    if (t < 43.6) drawFarm(Math.min(t, 43.6), 1 - seg(t, SCENES.roost, 43.6));
-    const f = flight(t), hd = 1 - seg(t, 43.45, 43.95);
-    if (hd > 0) blit(g, ROOSTER, f.x, f.y, f.size / 56, { alpha: hd });
+    if (t < 43.35) drawFarm(t, 1 - seg(t, SCENES.roost, 43.35));
+    const f = flight(t), drawn = 1 - seg(t, 43.76, 43.9);
+    if (drawn > 0) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      const flap = Math.sin(seg(t, SCENES.roost, 43.75) * Math.PI);
+      drawRooster(g, f.x, f.y, f.size, { alpha: drawn, shadow: false, swell: 1 + 0.06 * flap, crow: 0.25 * flap });
+    }
+    // A flash of light as the drawn rooster becomes the logo.
+    const flash = Math.sin(seg(t, 43.66, 44.05) * Math.PI);
+    if (flash > 0) {
+      const light = g.createRadialGradient(LOGO.x, LOGO.y, 0, LOGO.x, LOGO.y, 330);
+      light.addColorStop(0, `rgba(255,248,232,${0.92 * flash})`); light.addColorStop(0.55, `rgba(255,236,200,${0.45 * flash})`); light.addColorStop(1, 'rgba(255,236,200,0)');
+      g.fillStyle = light; g.fillRect(0, 0, W, H);
+    }
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
   const vignette = g.createRadialGradient(W / 2, H / 2, 380, W / 2, H / 2, 1180);
-  vignette.addColorStop(0, 'rgba(0,0,0,0)'); vignette.addColorStop(1, `rgba(0,0,0,${t > SCENES.roost ? 0.4 : 0.62})`);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)'); vignette.addColorStop(1, `rgba(0,0,0,${t > SCENES.roost ? 0.4 : 0.6})`);
   g.fillStyle = vignette; g.fillRect(0, 0, W, H);
-  g.globalAlpha = 0.07;
+  g.globalAlpha = 0.06;
   g.globalCompositeOperation = 'overlay';
   g.drawImage(grain[Math.floor(t * 24) % 4], 0, 0, W, H);
   g.globalCompositeOperation = 'source-over';
@@ -723,22 +937,7 @@ function draw(t) {
   if (black > 0) { g.fillStyle = `rgba(0,0,0,${black})`; g.fillRect(0, 0, W, H); }
 }
 
-// Motion blur where the camera moves fast: three moments a 90th of a second apart, averaged; never across the cut to the farm.
-const FAST = [[6.2, 13], [20.6, 23.8], [25.5, 30.2], [36.8, 39.6], [41.3, 43.95]];
-function frame(t) {
-  if (!FAST.some(([a, b]) => t > a && t < b)) return draw(t);
-  [-1 / 90, 0, 1 / 90].forEach((d, i) => {
-    const s = (t < SCENES.night) === (t + d < SCENES.night) ? t + d : t;
-    draw(s);
-    ag.globalAlpha = 1 / (i + 1);
-    ag.drawImage(cv, 0, 0);
-  });
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.globalAlpha = 1;
-  g.drawImage(acc, 0, 0);
-}
-
-window.ready = Promise.all(['600 118px Fraunces', 'italic 600 60px Fraunces', '600 42px Inter', '500 36px Inter'].map((f) => document.fonts.load(f))).then(() => document.fonts.ready);
+window.ready = Promise.all(['600 118px Fraunces', 'italic 600 60px Fraunces', '600 42px Inter', '500 36px Inter', '800 40px Inter'].map((f) => document.fonts.load(f))).then(() => document.fonts.ready);
 
 /** Fits the film to the voice: lines and word times from voice/timing.json. Returns what render.mjs mixes. */
 window.setup = (timing) => {
@@ -751,9 +950,9 @@ window.setup = (timing) => {
   wins.forEach((w, i) => {
     w.spawn = i === 0 ? -1 : i === 1 ? T.two : i < 10 ? T.ten + (i - 2) * 0.035 : T.stop + Math.pow(Math.log(i / 10) / Math.log(wins.length / 10), 0.85) * (12.7 - T.stop);
   });
-  // Where the desk's waiting chick is on screen in the last frame before the cut: the farm's first frame puts its chick there.
+  // Where the desk's waiting chick is on screen in the last frame before the cut: the farm's first frame puts its chick there, at the same size.
   const cam = deskCam(SCENES.night - 1e-4), p = perchOf(T.wait);
-  T.cut = { x: W / 2 + (p.x - cam.x) * cam.z, y: H / 2 + (p.y - cam.y) * cam.z, w: 32 * U * cam.z };
+  T.cut = { x: W / 2 + (p.x - cam.x) * cam.z, y: H / 2 + (p.y - cam.y) * cam.z, w: DESK_CHICK * cam.z };
   const sfx = (name, at, gain) => ({ file: `sound/${name}.wav`, at, gain });
   return {
     duration: DURATION,
@@ -767,11 +966,11 @@ window.setup = (timing) => {
       sfx('pings', 12.6, 0.42), sfx('heartbeat', 20.6, 0.75), sfx('ping', 22.7, 0.5), sfx('ping', T.hour + 0.4, 0.4), sfx('riser', SCENES.night - 2, 0.6),
       sfx('night', SCENES.night, 0.6), sfx('chirp', SCENES.night + 0.15, 0.5), sfx('riser', 36.9 - 2, 0.55),
       sfx('crow', CREST, 1.0), sfx('boom', CREST + 0.03, 0.6), sfx('flutter', 38.5, 0.75), sfx('birds', 38.2, 0.32),
-      sfx('whoosh', 42.9, 0.4), sfx('shimmer', 43.45, 0.5), sfx('stinger', T.rule - 0.05, 0.7),
+      sfx('whoosh', 42.9, 0.4), sfx('shimmer', 43.7, 0.5), sfx('stinger', T.rule - 0.05, 0.7),
     ],
   };
 };
-window.seek = (t) => frame(clamp(t, 0, DURATION - 1e-6));
+window.seek = (t) => draw(clamp(t, 0, DURATION - 1e-6));
 </script>
 </body>
 </html>

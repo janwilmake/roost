@@ -2,7 +2,7 @@
 
 A 51-second brand film for Product Hunt, X and the landing page: 1920×1080, 30 fps, voice-over, an original score, sound effects and burned-in captions. It shows the problem and the brand, never the features.
 
-Seven scenes: **One** (an egg on a terminal hatches: one agent), **Many** (the windows multiply on each spoken number), **Noise** (a wall of agents and the questions nobody can answer), **Waiting** (the dive to the one that has waited an hour), **Night** (a pixel farm, chicks lost in the dark), **Dawn** (the rooster crows, the flock falls in line), **Roost** (the logo: "Rule the roost.").
+Seven scenes: **One** (an egg on a terminal hatches: one agent), **Many** (the windows multiply on each spoken number), **Noise** (a wall of agents and the questions nobody can answer), **Waiting** (the dive to the one that has waited an hour), **Night** (a farm at night, chicks lost in the dark), **Dawn** (the rooster crows, the flock falls in line), **Roost** (the logo: "Rule the roost.").
 
 - `lines.json`: the voice-over, one line per voice cue.
 - `video.html`: the film, drawn on one canvas. `seek(t)` draws any moment, so every render is the same. `setup()` lists the voice, score and effect cues.
