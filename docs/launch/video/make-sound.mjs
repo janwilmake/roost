@@ -42,6 +42,9 @@ const SFX = {
   flutter: [1.6, 'a flurry of little chicks running, tiny feet pattering and wings fluttering'],
   shimmer: [2.5, 'a warm bright magical shimmer chime, gentle logo reveal'],
   birds: [9, 'early morning birdsong in the countryside at sunrise, gentle'],
+  riser: [2, 'a cinematic riser, a reverse cymbal swell building tension, ending abruptly'],
+  heartbeat: [6.5, 'a slow deep heartbeat, tense, close, cinematic'],
+  stinger: [3, 'a warm triumphant orchestral hit, strings and brass, one major chord with a long tail'],
 };
 
 const toWav = (input, output) => execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', input, '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', output]);
