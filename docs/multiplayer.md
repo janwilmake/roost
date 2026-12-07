@@ -35,19 +35,9 @@ Your team sees the sessions you share with it, in your topics and your order, an
 
 ## A server: roost-host
 
-```sh
-git clone https://github.com/janwilmake/roost && cd roost   # Node 20 or later, and screen
-node bin/roost-host.js join '<invite link>' --name Cody     # a bot account; takes sessions handed to it
-node bin/roost-host.js trust Maya                           # also take sessions Maya hands over (the inviter is trusted)
-node bin/roost-host.js repo ~/code/hyre                     # a clone that handed sessions restore into
-node bin/roost-host.js share ~/code Hyre                    # new sessions under ~/code share with Hyre
-node bin/roost-host.js unit > ~/.config/systemd/user/roost-host.service
-systemctl --user daemon-reload && systemctl --user enable --now roost-host && loginctl enable-linger $USER
-```
+Install steps: the README, section "Linux server".
 
 A session handed to the host starts there at once only when a trusted member handed it: the one who sent the invite, and whoever `roost-host trust` adds. A handed session runs that member's code and prompt on the server. Even from a trusted member, the host refuses a session whose unpushed commits or uncommitted changes touch `.claude/`, `.mcp.json` or `CLAUDE.local.md`: someone takes that one over by hand.
-
-Add the roost skill and the picture hook, as in steps 5 and 6 of the README's install, so the sessions on the server set their own title, notes and picture. Open `claude` once in each clone, so Claude trusts the repo before a handed session starts there. Each session runs in a detached `screen` named `roost-<id>`; `screen -r roost-<id>` shows it.
 
 ## Parts
 
@@ -64,7 +54,7 @@ Add the roost skill and the picture hook, as in steps 5 and 6 of the README's in
 
 ## Price
 
-Free: watchers, bots, and one circle of up to 3 people. Team: $12 per member per month billed yearly, or $15 monthly, for members who share or take over. Solo: $49 once, the Mac app without multiplayer. Billing waits for the Stripe account of Wilmake B.V.; until then nothing is charged or enforced.
+See the README, section "Price".
 
 ## Later
 

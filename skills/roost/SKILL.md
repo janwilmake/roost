@@ -54,9 +54,9 @@ Leave out a section that is empty. Keep the notes under 300 words.
 
 An item with a deadline ends with it: `(due Wed 18 Nov 17:00)`, or `(due 20 Nov)` without a time. Give one whenever a date is known: a promise, a meeting, a reply the user owes. Roost puts the session in the This week folder when it falls before next Monday. Write "due" only for a real deadline, never for a date in passing.
 
-The badge is the number of items under `Waiting for you`. A customer session starts with a header line instead, and Roost counts its badge from that header (`Late`, else `Waiting for us`). The header format and the rules for `Late` are in the Roost README (`../../README.md` from the folder of this skill), section "For AI agents: write notes".
+The badge is the number of items under `Waiting for you`. A customer session starts with a header line instead, and Roost counts its badge from that header (`Late`, else `Waiting for us`). The header format and the rules for `Late` are in `../../docs/agent-api.md` from the folder of this skill, section "Write notes".
 
-Put an item under `Waiting for you` only when the user must act. When the user hands an item to a teammate, move it to `Waiting for team`: Roost shows a blue dot for it instead of counting it. When the teammate replies, or has not replied in 2 working days, decide again where it goes. A customer header has a `Waiting for team: N` count for this (see the README). When the user hands an item to this session ("send the mail for me"), move it to `In progress`, with when it should be done; take it out when the work is done. While nothing waits for the user, Roost shows the gray `wip` badge for it until the notes change. A customer header has an `In progress: N` count for this. An item that waits for a release, a date or another person goes under `Waiting for others`. When the work is done, `Waiting for you` is empty and the badge is 0.
+Put an item under `Waiting for you` only when the user must act. When the user hands an item to a teammate, move it to `Waiting for team`: Roost shows a blue dot for it instead of counting it. When the teammate replies, or has not replied in 2 working days, decide again where it goes. A customer header has a `Waiting for team: N` count for this (see `docs/agent-api.md`). When the user hands an item to this session ("send the mail for me"), move it to `In progress`, with when it should be done; take it out when the work is done. While nothing waits for the user, Roost shows the gray `wip` badge for it until the notes change. A customer header has an `In progress: N` count for this. An item that waits for a release, a date or another person goes under `Waiting for others`. When the work is done, `Waiting for you` is empty and the badge is 0.
 
 ### Send the notes
 
@@ -73,7 +73,7 @@ The API answers 200. `null` removes the notes.
 
 Work the user handed to this session belongs in the notes under `In progress` (above); that needs no mark. For other work: when the turn ends while work you started still runs and will wake you (a background shell, a Monitor, a loop wakeup, a reply you wait for from another session), send `{"wip": "<a few words on what you wait for>"}` to the same endpoint, as the last step of the turn. The tile then shows a gray `wip` badge, not a red dot, so the user doesn't open the session for nothing.
 
-Roost clears the mark itself when the next turn starts; send it again at the end of every turn that still waits. Don't send it when nothing runs, when the user must act, or from a standing watcher whose badge counts late items. Details are in the README, section "For AI agents: mark work in progress".
+Roost clears the mark itself when the next turn starts; send it again at the end of every turn that still waits. Don't send it when nothing runs, when the user must act, or from a standing watcher whose badge counts late items. Details are in `docs/agent-api.md`, section "Mark work in progress".
 
 ## The picture, the color and the title
 
@@ -90,7 +90,7 @@ Pick the picture in this order:
 2. It is about an organization: its logo.
 3. Neither: one emoji that fits the subject.
 
-Find it with the tools you have, and with the sources the rules above name. The commands to send a photo, an emoji or a title are in the Roost README (`../../README.md` from the folder of this skill), section "For AI agents: set a session's picture". Crop a photo to a square of 256 pixels first.
+Find it with the tools you have, and with the sources the rules above name. The commands to send a photo, an emoji or a title are in `../../docs/agent-api.md` from the folder of this skill, section "Set a session's picture". Crop a photo to a square of 256 pixels first.
 
 Set a color when the session has none, or when the picture changes. Pick one dark color in the main hue of the picture: the skin or background of a photo, the brand color of a logo, the main color of an emoji. Keep every channel at `50` (hex `32`) or below, so white text stays clear on it, for example `{"color": "#32140f"}` for 🐓. Roost fills the tile with it and paints the session's Terminal tab; in light mode it shows the same hue pale. Do not change a color the user chose, unless they ask.
 
@@ -98,4 +98,4 @@ Set a title of a few words when the automatic one does not say what the session 
 
 ## Snooze
 
-When the user asks to snooze this session, or another one, send `snoozeUntil` (milliseconds since 1970) for a one-time snooze, or `snoozeRules` (`week`, `workday`, `weekend`) for a repeating one, to the same endpoint. `POST .../wake` wakes it. The commands are in the Roost README, section "For AI agents: snooze a session". Do not snooze a session on your own.
+When the user asks to snooze this session, or another one, send `snoozeUntil` (milliseconds since 1970) for a one-time snooze, or `snoozeRules` (`week`, `workday`, `weekend`) for a repeating one, to the same endpoint. `POST .../wake` wakes it. The commands are in `docs/agent-api.md`, section "Snooze a session". Do not snooze a session on your own.
