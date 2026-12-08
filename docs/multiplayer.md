@@ -12,7 +12,7 @@ Your team sees the sessions you share with it, in your topics and your order, an
 
 ## Concepts
 
-- **Account**: a name and a token, made in Roost (Circles > Sign In). A server joins as its own account, a bot, with `roost-host join <invite link> --name Cody`.
+- **Account**: a name and a token, made in Roost (Circles > Sign In). A server joins as its own account, a bot, with `roost-host join <invite link> --name Cody`. A server named after a person in the circle, such as its owner, joins as "<name>'s server".
 - **Circle**: people with access. Each member can *watch* or *take over*. The one who makes a circle is its admin and sends the invite links.
 - **Share**: a session or topic lists the circles it is shared with. Folder rules give a new session its circles: everything under `~/work/hyre` goes to Hyre.
 - **Layout**: an admin's order of what the circle sees. A member follows it until they drag a tile; then their order is their own. *Reset to <name>'s Order* follows again.

@@ -35,6 +35,8 @@ You need Node 20 or later, `git`, `screen`, `jq`, `curl`, systemd, and Claude Co
    node bin/roost-host.js share ~/code Acme       # new sessions under ~/code share with the circle Acme
    ```
 
+   When a person in the circle already has the name you give, for example your own, the server joins as "<name>'s server". `node bin/roost-host.js name '<name>'` renames it later.
+
    Open `claude` once in each clone, so Claude trusts the repo before a handed session starts there.
 
 3. **Add the skill and the hook**, so sessions set their own title, notes and picture:

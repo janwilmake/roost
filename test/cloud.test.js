@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { effectiveOrder, readWatchEntries, waitingForPerson, watchEntries } from '../src/cloud.js';
+import { effectiveOrder, readWatchEntries, serverName, waitingForPerson, watchEntries } from '../src/cloud.js';
 
 test('a teammate\'s notes wait on you under "Waiting for <you>" and where they @mention you', () => {
   const notes = '## Waiting for Jan\n- review the PR\n- answer Marco\n## Waiting for Marco\n- deploy\n## Done\n- set up\nping @jan about prices';
@@ -48,4 +48,12 @@ test('Watch reads past huge request lines and stops at the last whole line', asy
   assert.deepEqual(first.entries.map(({ text: said }) => said), ['hello', 'hi']);
   assert.equal(first.end, size - '{"type":"user","mess'.length);
   assert.deepEqual((await readWatchEntries(path, first.end, size)).entries, []);
+});
+
+test('serverName: a server that takes the name of a person in the circle joins as their server', () => {
+  const members = [{ name: 'Wijnand', bot: false }, { name: 'Tamas', bot: false }, { name: 'Cody', bot: true }];
+  assert.equal(serverName('Tamas', members), "Tamas's server");
+  assert.equal(serverName('tamas ', members), "tamas's server");
+  assert.equal(serverName('Cody', members), 'Cody');
+  assert.equal(serverName('Night shift', members), 'Night shift');
 });

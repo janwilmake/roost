@@ -2,7 +2,9 @@
 // Roost without a strip, for a server such as the one that runs Cody: it shares the server's Claude sessions with your
 // circles, and takes over the sessions a teammate hands to it. The sessions run in detached `screen`s.
 //
-//   roost-host join <invite link> [--name Cody] [--no-auto-accept]   sign in as a bot account and join a circle
+//   roost-host join <invite link> [--name Cody] [--no-auto-accept]   sign in as a bot account and join a circle; a name that a
+//                                                                     person in the circle has becomes "<name>'s server"
+//   roost-host name <name>                                             this host's name in the circles
 //   roost-host share <folder> <circle name or id> [...]                new sessions under the folder share with the circles
 //   roost-host topic <folder> <topic> [circle ...]                    sessions under the folder go into the topic, shared with the circles
 //   roost-host photo <image file or emoji>                             this host's picture in the circles (a PNG, JPEG or WebP under 60 KB)
@@ -43,6 +45,8 @@ async function connect() {
     return {
       status: () => call('/api/cloud'),
       signUp: (name, { bot }) => call('/api/cloud/signup', { name, bot }),
+      previewInvite: (link) => call('/api/cloud/invite-preview', { link }),
+      setName: (name) => call('/api/cloud/name', { name }),
       join: async (link) => (await call('/api/cloud/join', { link })).circle,
       setSettings: (patch) => call('/api/cloud/settings', patch),
       setFolderRule: (prefix, circles) => call('/api/cloud/folder-rule', { prefix, circles }),
@@ -82,7 +86,10 @@ WantedBy=default.target`);
     const noAccept = args.includes('--no-auto-accept');
     const link = args.find((arg) => !arg.startsWith('--'));
     if (!link) return fail('Usage: roost-host join <invite link> [--name Cody]');
-    if (!(await cloud.status()).signedIn) await cloud.signUp(name, { bot: true });
+    if (!(await cloud.status()).signedIn) {
+      const { serverName } = await import('../src/cloud.js');
+      await cloud.signUp(serverName(name, (await cloud.previewInvite(link)).members), { bot: true });
+    }
     const circle = await cloud.join(link);
     const status = await cloud.setSettings({ autoAccept: !noAccept });
     const from = status.acceptFrom.map((member) => member.name).join(', ');
@@ -106,6 +113,12 @@ WantedBy=default.target`);
     if (!cloud.setFolderTopic) return fail('Start the server first: roost-host run, or systemctl --user start roost-host.');
     await cloud.setFolderTopic(resolve(folder), name, ids);
     return console.log(`Sessions under ${resolve(folder)} go into the topic ${name}${names.length ? `, shared with ${names.join(', ')}` : ''}.`);
+  }
+  if (command === 'name') {
+    const name = args.join(' ').trim();
+    if (!name) return fail('Usage: roost-host name <name>');
+    const status = await cloud.setName(name);
+    return console.log(`This host is now called ${status.user.name} in the circles.`);
   }
   if (command === 'photo') {
     const [value] = args;
@@ -140,7 +153,7 @@ WantedBy=default.target`);
     console.log(`  take sessions handed to it: ${status.autoAccept ? `yes, from ${status.acceptFrom.map((member) => member.name).join(', ') || 'nobody yet (roost-host trust <name>)'}` : 'no'}`);
     return;
   }
-  fail('Usage: roost-host join|trust|untrust|share|topic|photo|repo|status|run|unit');
+  fail('Usage: roost-host join|name|trust|untrust|share|topic|photo|repo|status|run|unit');
 }
 
 function fail(message) {

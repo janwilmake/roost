@@ -11,6 +11,13 @@ import { hideSecrets } from './redact.js';
 import { newKey, openBytes, seal, sealBytes, unseal } from './seal.js';
 
 export const DEFAULT_SERVER = 'https://roostmac.com';
+
+/** A server that joins under the name of a person in the circle, such as its owner, joins as "<name>'s server". */
+export function serverName(name, members) {
+  const taken = members.some((member) => !member.bot && member.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const named = `${name.trim()}'s server`;
+  return taken && named.length <= 60 ? named : name;
+}
 const FORCE_AFTER_MS = 125_000;
 // How often at most an idle shared session is saved for a take-over while this computer sleeps.
 const BACKUP_EVERY_MS = 10 * 60_000;
@@ -725,6 +732,20 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return api('PATCH', `circles/${circleId}/members/${userId}`, { body: fields });
   }
 
+  /** Who is in a circle already, from its invite link, before joining it. */
+  async function previewInvite(link) {
+    return api('POST', 'invite', { body: { invite: parseInvite(link).invite } });
+  }
+
+  /** Your name in the circles. */
+  async function setName(name) {
+    if (!signedIn()) throw Object.assign(new Error('Sign in first.'), { status: 409 });
+    config.user = (await api('PATCH', 'me', { body: { name } })).user;
+    await save();
+    await tick();
+    return status();
+  }
+
   /** Your picture in the circles: a small image data URL, or an emoji. */
   async function setPhoto(photo) {
     if (!signedIn()) throw Object.assign(new Error('Sign in first.'), { status: 409 });
@@ -853,5 +874,5 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   const remoteIds = () => [...remoteTiles().keys()];
 
-  return { tick, decorate, status, signUp, setPhoto, createCircle, shareStrip, setTranscripts, removeMember, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
+  return { tick, decorate, status, signUp, previewInvite, setName, setPhoto, createCircle, shareStrip, setTranscripts, removeMember, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
 }
