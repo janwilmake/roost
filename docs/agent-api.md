@@ -62,7 +62,7 @@ The value is plain text of at most 3,000 characters. Send `null` to remove the n
 
 ## Snooze a session
 
-A snoozed session shows greyed out until it wakes. Once it is idle, Roost stops it and closes its window, and resumes it when it wakes, with a prompt to start its background work again. Snooze only when the user asks for it.
+A snoozed session shows greyed out until it wakes. Roost stops it and closes its window at once, and resumes it when it wakes, with a prompt to start its work again. A repeating snooze waits until the session is idle. Snooze only when the user asks for it.
 
 - `{"snoozeUntil": <ms since 1970>}` snoozes once, until that moment. `null` ends it. `8640000000000000` snoozes until the user opens the session.
 - `{"snoozeRules": [...]}` sets the repeating snoozes, in the Mac's local time: `week` (Monday to Friday), `workday` (Monday to Friday, 9:00 to 18:00) and `weekend` (Saturday and Sunday). `[]` removes them. The list replaces the one before.

@@ -128,7 +128,9 @@ async function park({ file, tab }, processes) {
   parking.add(id);
   try {
     const shells = shellChildren(file.pid, processes);
-    const parked = { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? Date.now(), at: Date.now() };
+    // A session snoozed while Claude works stops mid-turn, so it resumes with the prompt to start that work again.
+    const rearm = hadWork(file, processes) || file.status !== 'idle';
+    const parked = { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now() };
     store.update(id, { parked });
     await store.save();
     if (!(await stopSession(file.pid, shells))) {
@@ -142,6 +144,20 @@ async function park({ file, tab }, processes) {
   } finally {
     parking.delete(id);
   }
+}
+
+/**
+ * A snooze that the user asks for closes the window now, as closing it would: also while Claude works. A repeating
+ * snooze that starts by itself waits until the session is idle (parkCandidates).
+ */
+async function parkNow(ids) {
+  const { live, processes } = await loadLive();
+  const now = Date.now();
+  await Promise.all(
+    live
+      .filter(({ file, tab, screenName, jobId }) => ids.includes(file.sessionId) && tab && !screenName && !jobId && !parking.has(file.sessionId) && isSnoozed(store.get(file.sessionId), now))
+      .map((candidate) => park(candidate, processes).catch((error) => console.error(`park: ${error.message}`))),
+  );
 }
 
 /** Opens a parked session again. It stays parked until it shows as live, so a resume that fails is tried again. */
@@ -225,9 +241,11 @@ async function snapshot() {
     store.update(id, { parked: { ...parked, at: now, closed: !wasSnoozed }, ...(wasSnoozed ? {} : { snoozeUntil: UNTIL_REOPENED }) });
     changed = true;
   }
+  // Every session outside a screen or a background job, also when its tab was not found: a closed window loses its tab
+  // a moment before Claude exits, and a session missing here when it ends would lose its tile.
   const inTabs = new Map(
     live
-      .filter(({ tab, screenName, jobId }) => tab && !screenName && !jobId)
+      .filter(({ screenName, jobId }) => !screenName && !jobId)
       .map(({ file }) => [file.sessionId, { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? now }]),
   );
   if (!sameOpenSessions(lastInTabs, inTabs)) {
@@ -638,8 +656,13 @@ async function handleApi(req, url) {
       const snooze = topicAction === 'snooze' ? validatePatch({ ...('snoozeUntil' in body ? { snoozeUntil: body.snoozeUntil } : {}), ...('snoozeRules' in body ? { snoozeRules: body.snoozeRules } : {}) }) : null;
       if (snooze && !Object.keys(snooze).length) return { status: 400, body: { error: 'Bad snooze' } };
       if (snooze?.snoozeRules) snooze.awakeUntil = null;
-      for (const [id, saved] of Object.entries(store.state.sessions).filter(([, saved]) => saved.topic === topicId)) {
+      const members = Object.entries(store.state.sessions).filter(([, saved]) => saved.topic === topicId);
+      for (const [id, saved] of members) {
         store.update(id, snooze ?? { snoozeUntil: null, awakeUntil: ruleSnoozeEnd(saved.snoozeRules, new Date(now)) });
+      }
+      if (snooze?.snoozeUntil > now) {
+        await store.save();
+        await parkNow(members.map(([id]) => id));
       }
     } else {
       const patch = validateTopicPatch(body);
@@ -714,6 +737,7 @@ async function handleApi(req, url) {
   }
   store.update(id, patch);
   await store.save();
+  if (patch.snoozeUntil > now) await parkNow([id]);
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
