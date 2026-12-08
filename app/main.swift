@@ -2220,7 +2220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !face.suggestions.isEmpty { menu.addItem(.separator()) }
         // Quit ends the session and removes its tile; closing its Terminal window only snoozes it.
-        menu.addItem(ActionItem("Quit") { [weak self] in self?.post("\(path)/quit") })
+        menu.addItem(ActionItem("Quit") { [weak self] in self?.call("\(path)/quit") })
         let untilReopened = ActionItem("Snooze") { [weak self] in self?.post(path, ["snoozeUntil": Face.untilReopened]) }
         untilReopened.state = (face.snoozeUntil ?? 0) >= Face.untilReopened ? .on : .off
         menu.addItem(untilReopened)

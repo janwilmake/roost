@@ -8,7 +8,7 @@ Roost is a strip of app-style tiles that stays on top in the top-left corner of 
 | Click a session           | Its Terminal window comes forward and flashes an orange border.               |
 | Click a background session | A Terminal window opens that runs `claude attach <job>`. Later clicks bring it forward. |
 | Drag a tile               | It moves to a new place in the priority order. New sessions start at the end. |
-| Right-click a session     | Quit, Snooze, Snooze For, then Open, Rename, Mark as Seen, Work in Progress, Wake, Deadline, Move to Topic. Quit ends the session and removes its tile. Snooze lasts until you open the session again. |
+| Right-click a session     | Quit, Snooze, Snooze For, then Open, Rename, Mark as Seen, Work in Progress, Wake, Deadline, Move to Topic. Quit ends the session and removes its tile. For a session in another tool's `screen`, such as a `cca` agent, Quit ends that screen too. Snooze lasts until you open the session again. |
 | Click a topic             | It expands or collapses.                                                      |
 | Right-click a topic       | Expand or Collapse, Rename, Delete Topic. Deleting keeps the sessions.        |
 | Click the rooster         | Fold every tile into the rooster, or bring them back.                         |

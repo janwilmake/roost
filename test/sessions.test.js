@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyNewOrder, parseBounds, cleanTitle, deriveStatus, isSameProcess, locate, mergeOrder, parseProcesses, parseTabs, summarizeHistory, lastAiTitle, waitingForUs, ruleSnoozes, ruleSnoozeEnd, moveIntoTopic, isShownSession, wipStart, wipChange, WIP_MAX_MS, waitingForTeam, inProgress, deadlines, restartArgs, workingTabCount, lightColor, topicForFolder } from '../src/sessions.js';
 import { validatePatch, validateTopicPatch } from '../src/store.js';
-import { otherTabs, shellChildren } from '../src/restart.js';
+import { otherTabs, screenWindow, shellChildren } from '../src/restart.js';
 
 const NOW = 1_000_000;
 const STARTED = 'Tue Nov 10 10:42:38 2026';
@@ -332,4 +332,18 @@ test('a new session joins the topic of the longest folder rule that holds its fo
   assert.equal(topicForFolder(rules, '/home/cody/work/private/x'), 'private');
   assert.equal(topicForFolder(rules, '/home/codyx'), null);
   assert.equal(topicForFolder(undefined, '/home/cody'), null);
+});
+
+test('screenWindow: the processes between Claude and its screen, such as a cca launcher; none outside a screen', () => {
+  const processes = new Map([
+    [1, { pid: 1, ppid: 0, command: '/sbin/launchd' }],
+    [10, { pid: 10, ppid: 1, command: '/usr/bin/SCREEN -T screen-256color -dmS agent-2 /bin/zsh -lic exec /bin/bash agent-2.command' }],
+    [11, { pid: 11, ppid: 10, command: 'login -pflq admin /bin/zsh -lic exec /bin/bash agent-2.command' }],
+    [12, { pid: 12, ppid: 11, command: '/bin/bash agent-2.command' }],
+    [13, { pid: 13, ppid: 12, command: 'claude --chrome do the work' }],
+    [20, { pid: 20, ppid: 1, command: '-zsh' }],
+    [21, { pid: 21, ppid: 20, command: 'claude' }],
+  ]);
+  assert.deepEqual(screenWindow(13, processes), [12, 11]);
+  assert.deepEqual(screenWindow(21, processes), []);
 });

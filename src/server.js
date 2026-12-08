@@ -29,7 +29,7 @@ import {
 } from './sessions.js';
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
-import { restartAll, restartPlan, restartScene, shellChildren, stopSession } from './restart.js';
+import { endWindow, restartAll, restartPlan, restartScene, screenWindow, shellChildren, stopSession } from './restart.js';
 import { attachBackground, closeTab, focusTab, isHeadless, listProcesses, listTabs, openViewer, paintTab, sendText, startClaude } from './platform.js';
 import { createCloud } from './cloud.js';
 import { execFile } from 'node:child_process';
@@ -181,13 +181,15 @@ async function startParked(id) {
 async function quitSession(id) {
   const { live, processes } = await loadLive();
   const running = live.find(({ file }) => file.sessionId === id);
-  // A screen that Roost started (roost-…) ends with its session; other screens, such as agents, belong to their own tools.
-  const ownScreen = running?.screenName?.startsWith('roost-') && !running.jobId;
-  if (running && !ownScreen && !(running.tab && !running.screenName && !running.jobId)) return { status: 409, body: { error: 'Only a session in a Terminal tab, or in a screen that Roost started, can be quit from Roost.' } };
+  if (running && (running.jobId || !(running.tab || running.screenName))) return { status: 409, body: { error: 'Only a session in a Terminal tab or in a screen can be quit from Roost.' } };
+  // A screen that Roost started (roost-…) ends with its session. Another tool's screen, such as a cca agent's, may run
+  // a launcher that keeps the window open after Claude, so that window ends too.
+  const window = running?.screenName && !running.screenName.startsWith('roost-') ? screenWindow(running.file.pid, processes) : [];
   quitting.add(id);
   try {
     if (running) {
       if (!(await stopSession(running.file.pid, shellChildren(running.file.pid, processes)))) return { status: 409, body: { error: 'The session did not stop.' } };
+      if (window.length && !(await endWindow(window))) return { status: 409, body: { error: `The session stopped, but its screen ${running.screenName} still runs.` } };
       if (running.tab) await closeTab(running.tab).catch(() => {});
     }
     lastInTabs.delete(id);

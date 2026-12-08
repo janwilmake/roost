@@ -175,6 +175,43 @@ async function until(check, ms) {
   }
 }
 
+/**
+ * The processes of the screen window that runs Claude: its ancestors below the screen itself. A launcher, such as a cca
+ * agent's, starts a shell there once Claude exits, which keeps the window, the screen and the launcher's slot alive.
+ */
+export function screenWindow(pid, processes) {
+  const chain = [];
+  for (let current = processes.get(processes.get(pid)?.ppid); current; current = processes.get(current.ppid)) {
+    if (/^(?:\S*\/)?screen\s/i.test(current.command)) return chain;
+    if (current.pid <= 1 || chain.includes(current.pid)) return [];
+    chain.push(current.pid);
+  }
+  return [];
+}
+
+/** Ends those processes and what they started since. Leaves go first, so a launcher still runs its own clean-up. */
+export async function endWindow(chain) {
+  const known = new Set(chain);
+  for (const signal of ['SIGHUP', 'SIGTERM', 'SIGKILL']) {
+    const processes = parseProcesses(await listProcesses().catch(() => ''));
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const proc of processes.values()) {
+        if (known.has(proc.ppid) && !known.has(proc.pid)) {
+          known.add(proc.pid);
+          grew = true;
+        }
+      }
+    }
+    const alive = [...known].filter((pid) => isAlive({ pid }));
+    if (!alive.length) return true;
+    const parents = new Set(alive.map((pid) => processes.get(pid)?.ppid));
+    for (const pid of signal === 'SIGKILL' ? alive : alive.filter((pid) => !parents.has(pid))) signalPid(pid, signal);
+    if (await until(async () => ![...known].some((pid) => isAlive({ pid })), 3000)) return true;
+  }
+  return false;
+}
+
 /** Stops one session the way a closed window does, then the background shells that outlive it. True when it stopped. */
 export async function stopSession(pid, shells) {
   await stopAll([pid], STOP_WAIT_MS);
