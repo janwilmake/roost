@@ -134,10 +134,13 @@ export function createTmux(bin = findTmux(), exec = run) {
       return null;
     },
 
-    /** Types a line into the pane, and sends it. */
+    /**
+     * Types a line into the pane, and sends it, in one question. A pane in copy mode would take the keys as copy-mode
+     * commands, so its modes end first.
+     */
     async sendText({ socket, paneId }, text) {
-      await tmux(socket, ['send-keys', '-t', paneId, '-l', '--', literal(text.replace(/\s*\n\s*/g, ' '))]);
-      await tmux(socket, ['send-keys', '-t', paneId, 'Enter']);
+      const line = literal(text.replace(/\s*\n\s*/g, ' '));
+      await tmux(socket, ['copy-mode', '-q', '-t', paneId, ';', 'send-keys', '-t', paneId, '-l', '--', line, ';', 'send-keys', '-t', paneId, 'Enter']);
     },
   };
 }

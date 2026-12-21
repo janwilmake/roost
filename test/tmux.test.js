@@ -179,14 +179,23 @@ test('terminal open: a client in another app brings that app forward; without a 
   assert.deepEqual(calls(), []);
 });
 
-test('terminal sendText: types into the pane, literally, and sends it', async () => {
+test('terminal sendText: ends copy mode, types into the pane literally, and sends it, in one call', async () => {
   const { tmux, calls } = fakeTmux();
   const terminal = createTerminal(fakeApp('false\n', []), tmux);
   await terminal.sendText({ handle: { tab: null, screenName: null, jobId: null, tmux: { socket: '/s/sock', paneId: '%2' } } }, '-v first;\nsecond;');
-  assert.deepEqual(calls(), [
-    ['-S', '/s/sock', 'send-keys', '-t', '%2', '-l', '--', '-v first; second\\;'],
-    ['-S', '/s/sock', 'send-keys', '-t', '%2', 'Enter'],
-  ]);
+  const [call] = calls();
+  assert.deepEqual(call, ['-S', '/s/sock', 'copy-mode', '-q', '-t', '%2', ';', 'send-keys', '-t', '%2', '-l', '--', '-v first; second\\;', ';', 'send-keys', '-t', '%2', 'Enter']);
+  // As tmux splits its arguments into commands (cmd_parse_from_arguments): one that ends in `;` ends a command, `\;` is a `;`.
+  const commands = [[]];
+  for (const arg of call.slice(2)) {
+    if (!arg.endsWith(';')) commands.at(-1).push(arg);
+    else if (arg.endsWith('\\;')) commands.at(-1).push(`${arg.slice(0, -2)};`);
+    else {
+      if (arg.length > 1) commands.at(-1).push(arg.slice(0, -1));
+      commands.push([]);
+    }
+  }
+  assert.deepEqual(commands, [['copy-mode', '-q', '-t', '%2'], ['send-keys', '-t', '%2', '-l', '--', '-v first; second;'], ['send-keys', '-t', '%2', 'Enter']]);
 });
 
 test('restart: the Terminal tab of a tmux client is a viewer, so what runs in tmux keeps running', () => {
