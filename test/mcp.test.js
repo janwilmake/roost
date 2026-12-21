@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { after, before, test } from 'node:test';
-import { applyTiles, approvePage, createMcp, readTile, tileUrl, TILE_MS } from '../src/mcp.js';
-import { fetchPhoto, isPublicAddress, photoDataUrl, resolvePublic, sniffImage } from '../src/photo.js';
+import { applyTiles, approvePage, createMcp, MAX_TILES, readTile, tileUrl, TILE_MS } from '../src/mcp.js';
+import { fetchPhoto, imageSize, isPublicAddress, photoDataUrl, resolvePublic, sniffImage } from '../src/photo.js';
 import { newKey } from '../src/seal.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,7 +81,7 @@ test('only public addresses pass', () => {
   for (const address of ['93.184.216.34', '1.1.1.1', '2606:4700:4700::1111', '2a00:1450:4001:80b::200e']) assert.equal(isPublicAddress(address), true, address);
   for (const address of [
     '127.0.0.1', '127.1.2.3', '10.0.0.1', '172.16.5.5', '172.31.255.255', '192.168.1.10', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255',
-    '::1', '::', 'fe80::1', 'fc00::1', 'fd12:3456::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::', '2001:db8::1', 'ff02::1', 'not an ip',
+    '::1', '::', 'fe80::1', 'fc00::1', 'fd12:3456::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:0:7f00:1', '::ffff:0:a00:1', '64:ff9b::7f00:1', '2002:7f00:1::', '2001:db8::1', 'ff02::1', 'not an ip',
   ]) assert.equal(isPublicAddress(address), false, address);
 });
 
@@ -155,6 +155,41 @@ test('a picture is refused: not an image, too large, too slow, or not the image 
   await assert.rejects(fetchPhoto('https://cdn.example/a.png', { lookup: () => new Promise(() => {}), get, timeoutMs: 200 }), /Too slow/);
   assert.equal(sniffImage(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), 'jpeg');
   assert.equal(sniffImage(Buffer.from('RIFF\0\0\0\0WEBPVP8 ', 'latin1')), 'webp');
+});
+
+test('a picture whose header claims more than 4096 pixels a side or 16 megapixels is refused before sips', async () => {
+  const bigPng = Buffer.from(PNG);
+  bigPng.writeUInt32BE(100_000, 16);
+  // A JPEG: start of image, an APP0 segment, then a start of frame of 5000 by 5000.
+  const jpeg = (height, width) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03, ...Buffer.alloc(16)]);
+  const vp8x = (width, height) => {
+    const bytes = Buffer.alloc(30);
+    bytes.write('RIFF', 0, 'latin1');
+    bytes.write('WEBPVP8X', 8, 'latin1');
+    bytes.writeUIntLE(width - 1, 24, 3);
+    bytes.writeUIntLE(height - 1, 27, 3);
+    return bytes;
+  };
+  assert.deepEqual(imageSize(PNG, 'png'), { width: 4, height: 2 });
+  assert.deepEqual(imageSize(bigPng, 'png'), { width: 100_000, height: 2 });
+  assert.deepEqual(imageSize(jpeg(5000, 4000), 'jpeg'), { width: 4000, height: 5000 });
+  assert.deepEqual(imageSize(vp8x(20_000, 10), 'webp'), { width: 20_000, height: 10 });
+  assert.equal(imageSize(Buffer.from([0xff, 0xd8, 0x00]), 'jpeg'), null);
+
+  const { lookup } = fakeLookup({ 'cdn.example': ['93.184.216.34'] });
+  const { get } = fakeGet({
+    'https://cdn.example/wide.png': { body: [bigPng] },
+    'https://cdn.example/tall.jpg': { headers: { 'content-type': 'image/jpeg' }, body: [jpeg(5000, 100)] },
+    'https://cdn.example/many.jpg': { headers: { 'content-type': 'image/jpeg' }, body: [jpeg(4096, 4096)] },
+    'https://cdn.example/ok.jpg': { headers: { 'content-type': 'image/jpeg' }, body: [jpeg(4000, 4000)] },
+    'https://cdn.example/huge.webp': { headers: { 'content-type': 'image/webp' }, body: [vp8x(20_000, 10)] },
+    'https://cdn.example/nosize.jpg': { headers: { 'content-type': 'image/jpeg' }, body: [Buffer.from([0xff, 0xd8, 0xff, 0x00])] },
+  });
+  for (const name of ['wide.png', 'tall.jpg', 'many.jpg', 'huge.webp']) {
+    await assert.rejects(photoDataUrl(`https://cdn.example/${name}`, { lookup, get, square: process.platform === 'darwin' }), /4096 pixels a side or 16 megapixels/, name);
+  }
+  await assert.rejects(fetchPhoto('https://cdn.example/nosize.jpg', { lookup, get }), /does not say its size/);
+  assert.equal((await fetchPhoto('https://cdn.example/ok.jpg', { lookup, get })).type, 'jpeg');
 });
 
 test('a picture is kept as a data URL; on a Mac, a square of 256 pixels', async () => {
@@ -250,6 +285,23 @@ test('a pick-up stores its tiles, never on a bridge of a local session, and drop
   assert.equal(fetched.filter((url) => url === 'https://x.example/p.png').length, 1);
   await applyTiles(store, [{ session: 'session_01Cloud', patch: { photo: null }, at: now }], options);
   assert.equal(store.state.sessions.session_01Cloud.photo, null);
+});
+
+test('at most 50 connector tiles: the ones updated longest ago go', async () => {
+  const now = Date.now();
+  const store = memoryStore();
+  const tiles = Array.from({ length: MAX_TILES + 5 }, (_, index) => ({ session: `session_01T${index}`, patch: { title: `T${index}` }, at: now - (MAX_TILES + 5 - index) * 1000 }));
+  // Out of order: the cap goes by the time of the update, not by the order of the pick-up.
+  await applyTiles(store, [...tiles.slice(30), ...tiles.slice(0, 30)], { isBridge: () => false, photo: async () => null, now });
+  assert.equal(Object.keys(store.state.mcp).length, MAX_TILES);
+  for (let index = 0; index < 5; index += 1) {
+    assert.equal(store.state.mcp[`session_01T${index}`], undefined);
+    assert.equal(store.state.sessions[`session_01T${index}`], undefined);
+  }
+  assert.ok(store.state.mcp.session_01T5);
+  // A new one pushes out the oldest left.
+  await applyTiles(store, [{ session: 'session_01New', patch: { title: 'new' }, at: now }], { isBridge: () => false, photo: async () => null, now });
+  assert.deepEqual([Boolean(store.state.mcp.session_01New), Boolean(store.state.mcp.session_01T5), Object.keys(store.state.mcp).length], [true, false, MAX_TILES]);
 });
 
 test('the connector adapter lists the tiles of the last day, without bridges, and opens their claude.ai page', async () => {
@@ -452,6 +504,9 @@ test('the approve page shows the request, approves nothing on load, and cannot b
   assert.match(html, /claude\.ai<\/strong>, Claude's own site/);
   assert.ok(nonce);
   assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  // The buttons take no click for the first second.
+  assert.match(html, /form button \{ animation: arm 1s step-end both; \}/);
+  assert.match(html, /@keyframes arm \{ from \{ pointer-events: none;/);
   assert.equal(response.headers.get('x-frame-options'), 'DENY');
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(approvals, []);
@@ -485,7 +540,18 @@ test('only a post from the page itself approves: its origin, its nonce, once', a
   assert.deepEqual(approvals, []);
 
   // The nonce went with the post that named another request: a new page gives a new one.
-  const fresh = await approvePageFor(REQUEST);
+  let fresh = await approvePageFor(REQUEST);
+  // An Approve within 1.5 s of the page is a click meant for something else: the page shows again, with a new nonce.
+  const early = await postForm({ request: REQUEST, nonce: fresh.nonce, action: 'approve' });
+  assert.equal(early.status, 200);
+  const earlyHtml = await early.text();
+  assert.match(earlyHtml, /Connect Claude to Roost\?/);
+  const reissued = /name="nonce" value="([0-9a-f]+)"/.exec(earlyHtml)[1];
+  assert.notEqual(reissued, fresh.nonce);
+  assert.deepEqual(approvals, []);
+  assert.equal((await postForm({ request: REQUEST, nonce: fresh.nonce, action: 'approve' })).status, 403);
+  fresh = { nonce: reissued };
+  await wait(1600);
   const approved = await postForm({ request: REQUEST, nonce: fresh.nonce, action: 'approve' }, { 'sec-fetch-site': 'same-origin' });
   assert.equal(approved.status, 303);
   assert.equal(approved.headers.get('location'), `http://127.0.0.1:${cloudPort}/mcp/authorize/continue?request=${REQUEST}&secret=${SECRET}`);
@@ -575,12 +641,16 @@ test('a cloud tile opens its tab or its page, is never quit, parked or shared, a
   assert.equal(JSON.parse(readFileSync(join(dir, 'home', 'state.json'), 'utf8')).sessions[CHAT], undefined);
 });
 
-test('Disconnect ends the sign-ins and stops the pick-up', async () => {
+test('Disconnect ends the sign-ins, drops the tiles and stops the pick-up', async () => {
   const picked = acks.length;
+  assert.ok(tile((await api('/api/sessions')).body, 'session_01Cloud'));
   const result = await api('/api/cloud/mcp/disconnect', {});
   assert.equal(result.status, 200);
   assert.equal(result.body.mcp, false);
   assert.deepEqual(disconnects, ['/api/cloud/mcp/tokens']);
+  await snapshotWhen((body) => !tile(body, 'session_01Cloud'));
+  const state = JSON.parse(readFileSync(join(dir, 'home', 'state.json'), 'utf8'));
+  assert.deepEqual([state.mcp, state.sessions.session_01Cloud], [{}, undefined]);
   await wait(600);
   const settled = acks.length;
   await wait(600);

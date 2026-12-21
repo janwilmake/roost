@@ -12,8 +12,10 @@ CREATE INDEX mcp_clients_created ON mcp_clients (created_at);
 
 -- A sign-in: user_id and secret_hash are set when someone approves it in Roost, code_hash when the browser comes
 -- back with the secret for the code, redeemed_at when the app uses the code (the row goes once its tokens exist).
+-- browser_hash: the cookie of the browser that started it, which continue requires.
 CREATE TABLE mcp_requests (
   id_hash TEXT PRIMARY KEY,
+  browser_hash TEXT NOT NULL,
   client_id TEXT NOT NULL,
   redirect_uri TEXT NOT NULL,
   state TEXT,

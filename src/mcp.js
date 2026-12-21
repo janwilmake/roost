@@ -14,6 +14,8 @@ const CHAT_URL = /^https:\/\/claude\.ai\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{
 // A chat's key says nothing about where the chat is: its click opens the list of chats.
 const CHATS_URL = 'https://claude.ai/recents';
 const PHOTOS_AT_ONCE = 4;
+// At most this many connector tiles: a leaked token could otherwise fill the strip.
+export const MAX_TILES = 50;
 
 /**
  * One tile of a pick-up, checked again on the Mac: { id, patch, photoUrl, url, at }, or null for one Roost does not take.
@@ -60,7 +62,7 @@ async function eachFew(items, work) {
 /**
  * Stores what a pick-up brought, then saves, so the next pick-up may ack it. `isBridge(id)`: whether the id is a local
  * session's Remote Control id (also a Desktop session's); such a tile is dropped. `photo(url)` downloads a picture as a
- * data URL. Also drops tiles that got no update for 24 hours.
+ * data URL. Also drops tiles that got no update for 24 hours, and the ones updated longest ago past MAX_TILES.
  */
 export async function applyTiles(store, tiles, { isBridge, photo, now = Date.now(), log = console.error }) {
   const mcp = (store.state.mcp ??= {});
@@ -93,6 +95,8 @@ export async function applyTiles(store, tiles, { isBridge, photo, now = Date.now
     }
   });
   for (const [id, tile] of Object.entries(mcp)) if (!(now - tile.at < TILE_MS)) changed = forgetTile(store, id) || changed;
+  const byAge = Object.entries(mcp).sort(([, a], [, b]) => a.at - b.at);
+  for (const [id] of byAge.slice(0, Math.max(0, byAge.length - MAX_TILES))) changed = forgetTile(store, id) || changed;
   if (changed) await store.save();
 }
 
@@ -162,6 +166,9 @@ h1 { font-size: 1.5rem; }
 .muted { color: #666; font-size: .9rem; }
 button { font: inherit; padding: .5rem 1.25rem; border-radius: 6px; border: 1px solid #999; background: #fff; margin-right: .5rem; cursor: pointer; }
 button.primary { background: #c2410c; border-color: #c2410c; color: #fff; }
+/* The buttons take no click for the first second, so a click meant for another page cannot land on them. */
+form button { animation: arm 1s step-end both; }
+@keyframes arm { from { pointer-events: none; opacity: .5; } }
 </style>
 </head>
 <body>

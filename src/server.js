@@ -916,7 +916,13 @@ async function cloudRoute(path, body) {
   if (path === '/api/cloud/photo') return done(await cloud.setPhoto(body.photo ?? null));
   if (path === '/api/cloud/name') return done(await cloud.setName(String(body.name ?? '')));
   if (path === '/api/cloud/invite-preview') return done(await cloud.previewInvite(body.link));
-  if (path === '/api/cloud/mcp/disconnect') return done(await cloud.mcpDisconnect());
+  if (path === '/api/cloud/mcp/disconnect') {
+    // The tiles on the strip go too.
+    const status = await cloud.mcpDisconnect();
+    for (const id of Object.keys(store.state.mcp ?? {})) forgetTile(store, id);
+    await store.save();
+    return done(status);
+  }
   if (path === '/api/cloud/folder-rule') {
     if (typeof body.prefix !== 'string' || !isAbsolute(body.prefix) || !Array.isArray(body.circles)) return { status: 400, body: { error: 'Bad rule' } };
     return done(await cloud.setFolderRule(body.prefix, body.circles.filter((id) => typeof id === 'string')));
@@ -942,9 +948,11 @@ async function cloudRoute(path, body) {
 // claude.ai's sign-in links here. Any site can send a browser to it, so loading it changes nothing: only Approve, posted
 // from the page itself with its one-time nonce and this origin, approves.
 
-// Each page shown: nonce -> { request, expires }.
+// Each page shown: nonce -> { request, client, redirectHost, issuedAt, expires }.
 const approveNonces = new Map();
 const NONCE_MS = 10 * 60_000;
+// An Approve this soon after the page showed is a click meant for another page (double-clickjacking): ask again.
+const APPROVE_AFTER_MS = 1500;
 const REQUEST_ID = /^[0-9a-f]{48}$/;
 
 function sendPage(res, status, title, html, headers = {}) {
@@ -969,6 +977,17 @@ async function readForm(req) {
   return new URLSearchParams(text);
 }
 
+/** The question, with a new one-time nonce. */
+function showApprovePage(res, { request, client, redirectHost }) {
+  const now = Date.now();
+  for (const [key, entry] of approveNonces) if (entry.expires < now || approveNonces.size > 100) approveNonces.delete(key);
+  const nonce = randomBytes(24).toString('hex');
+  approveNonces.set(nonce, { request, client, redirectHost, issuedAt: now, expires: now + NONCE_MS });
+  // same-origin, not no-referrer: with no-referrer the browser sends `Origin: null` with the form.
+  res.writeHead(200, { ...PAGE_HEADERS, 'referrer-policy': 'same-origin' });
+  return res.end(approvePage({ request, nonce, client, redirectHost }));
+}
+
 async function mcpApprove(req, res, url) {
   if (req.method === 'GET') {
     const request = url.searchParams.get('request') ?? '';
@@ -980,12 +999,7 @@ async function mcpApprove(req, res, url) {
       return sendApproveError(res, error);
     }
     if (info.approved) return sendApproveError(res, { status: 409 });
-    const now = Date.now();
-    for (const [key, entry] of approveNonces) if (entry.expires < now || approveNonces.size > 100) approveNonces.delete(key);
-    const nonce = randomBytes(24).toString('hex');
-    approveNonces.set(nonce, { request, expires: now + NONCE_MS });
-    res.writeHead(200, { ...PAGE_HEADERS, 'referrer-policy': 'same-origin' });
-    return res.end(approvePage({ request, nonce, client: String(info.client ?? 'An app'), redirectHost: String(info.redirectHost ?? '') }));
+    return showApprovePage(res, { request, client: String(info.client ?? 'An app'), redirectHost: String(info.redirectHost ?? '') });
   }
   if (req.method !== 'POST') return sendPage(res, 405, 'Not here', '<p>Start again from Claude.</p>');
   // Only this page may post: its origin, never another site's, and the nonce it carries, once.
@@ -1001,6 +1015,7 @@ async function mcpApprove(req, res, url) {
   if (!entry || entry.request !== request || entry.expires < Date.now()) return sendPage(res, 403, 'This page has expired', '<p>Open the link from Claude again.</p>');
   if (form.get('action') === 'deny') return sendPage(res, 200, 'Not connected', '<p>Nothing was approved. You can close this page.</p>');
   if (form.get('action') !== 'approve') return sendPage(res, 400, 'Not approved', '<p>Start again from Claude.</p>');
+  if (Date.now() - entry.issuedAt < APPROVE_AFTER_MS) return showApprovePage(res, entry);
   let next;
   try {
     next = await cloud.mcpApprove(request);

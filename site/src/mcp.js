@@ -129,7 +129,7 @@ async function route(request, env, url) {
   }
   if ((path === '/mcp/authorize' || path === '/mcp/authorize/continue') && method === 'GET') {
     if (!(await allowed(env.MCP_SIGNIN_LIMIT, request))) return page(429, 'Too many tries', '<p>Wait a minute, then start again from Claude.</p>');
-    return path === '/mcp/authorize' ? authorize(db, url) : resume(db, url);
+    return path === '/mcp/authorize' ? authorize(db, url) : resume(db, url, request);
   }
   if (path === '/mcp/token' && method === 'POST') {
     if (!(await allowed(env.MCP_TOKEN_LIMIT, request))) fail(429, 'Too many token requests. Try again in a minute.', 'too_many_requests');
@@ -210,7 +210,18 @@ function withParams(uri, params) {
 
 const escape = (text) => String(text).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
-function page(status, title, html) {
+/** The cookie that binds a sign-in to the browser that started it: one per sign-in, so two at once do not clash. */
+const browserCookie = (idHash) => `roost_signin_${idHash.slice(0, 16)}`;
+
+function cookieOf(request, name) {
+  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+    const [key, ...value] = part.trim().split('=');
+    if (key === name) return value.join('=');
+  }
+  return '';
+}
+
+function page(status, title, html, headers = {}) {
   const body = `<!doctype html>
 <html lang="en">
 <head>
@@ -235,6 +246,7 @@ ${html}
       'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
       'x-frame-options': 'DENY',
       'referrer-policy': 'no-referrer',
+      ...headers,
     },
   });
 }
@@ -258,11 +270,17 @@ async function authorize(db, url) {
   if (resource && resource !== `${url.origin}/mcp`) return refuse(`The resource must be ${url.origin}/mcp.`);
 
   const id = randomToken();
+  const idHash = await sha256(id);
+  // Only this browser gets the code: someone who sends the victim the approve link of their own sign-in has no cookie.
+  const browser = randomToken();
   const now = Date.now();
   await db.batch([
     db.prepare('DELETE FROM mcp_requests WHERE expires_at < ?').bind(now),
-    db.prepare('INSERT INTO mcp_requests (id_hash, client_id, redirect_uri, state, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?)').bind(await sha256(id), client.id, redirect, state, challenge, now + REQUEST_MS),
+    db
+      .prepare('INSERT INTO mcp_requests (id_hash, browser_hash, client_id, redirect_uri, state, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(idHash, await sha256(browser), client.id, redirect, state, challenge, now + REQUEST_MS),
   ]);
+  const cookie = `${browserCookie(idHash)}=${browser}; Path=/mcp/authorize; Max-Age=${REQUEST_MS / 1000}; Secure; HttpOnly; SameSite=Lax`;
   const host = new URL(redirect).host;
   return page(
     200,
@@ -270,6 +288,7 @@ async function authorize(db, url) {
     `<p><strong>${escape(client.name)}</strong> asks to set the tiles of your Claude sessions in Roost. Once you approve, you go back to <strong>${escape(host)}</strong>.</p>
 <p><a class="button primary" href="${LOCAL_ROOST}/mcp-approve?request=${id}">Approve in Roost</a></p>
 <p class="muted">Open this page on the Mac where Roost runs, signed in to Circles. The request expires in 10 minutes.</p>`,
+    { 'set-cookie': cookie },
   );
 }
 
@@ -303,8 +322,11 @@ async function approve(request, db, origin) {
   return json({ ok: true, continue: `${origin}/mcp/authorize/continue?${new URLSearchParams({ request: id, secret })}` });
 }
 
-/** Back from Roost with the secret: an approved request becomes a code, once, and the browser takes it to the app. */
-async function resume(db, url) {
+/**
+ * Back from Roost with the secret: an approved request becomes a code, once, and the browser takes it to the app. It
+ * needs the cookie of the browser that started the sign-in too.
+ */
+async function resume(db, url, request) {
   const id = url.searchParams.get('request') ?? '';
   const secret = url.searchParams.get('secret') ?? '';
   const refused = page(403, 'This link does not work', '<p>Open it from Roost on your Mac, after you approve there. Or start again from Claude.</p>');
@@ -312,16 +334,20 @@ async function resume(db, url) {
   if (!/^[0-9a-f]{48}$/.test(id) || !/^[0-9a-f]{48}$/.test(secret)) return refused;
   const hash = await sha256(id);
   const secretHash = await sha256(secret);
+  const browserHash = await sha256(cookieOf(request, browserCookie(hash)));
   const code = randomToken();
   const now = Date.now();
   const row = await db
-    .prepare('UPDATE mcp_requests SET code_hash = ?, expires_at = ? WHERE id_hash = ? AND secret_hash = ? AND code_hash IS NULL AND expires_at > ? RETURNING redirect_uri, state')
-    .bind(await sha256(code), now + CODE_MS, hash, secretHash, now)
+    .prepare('UPDATE mcp_requests SET code_hash = ?, expires_at = ? WHERE id_hash = ? AND secret_hash = ? AND browser_hash = ? AND code_hash IS NULL AND expires_at > ? RETURNING redirect_uri, state')
+    .bind(await sha256(code), now + CODE_MS, hash, secretHash, browserHash, now)
     .first();
   if (row) return Response.redirect(withParams(row.redirect_uri, { code, state: row.state }), 302);
   // Only a holder of the secret learns why it failed.
-  const known = await db.prepare('SELECT code_hash, expires_at FROM mcp_requests WHERE id_hash = ? AND secret_hash = ?').bind(hash, secretHash).first();
+  const known = await db.prepare('SELECT code_hash, expires_at, browser_hash FROM mcp_requests WHERE id_hash = ? AND secret_hash = ?').bind(hash, secretHash).first();
   if (!known) return refused;
+  if (known.browser_hash !== browserHash) {
+    return page(403, 'Finish in the browser where you started', '<p>This sign-in started in another browser. If you did not add Roost to Claude yourself just now, someone may have sent you their link: close this page. Otherwise start again from Claude, in this browser.</p>');
+  }
   if (known.code_hash) return page(409, 'This link was used already', '<p>It works once. If Claude does not show Roost as connected, start again from Claude.</p>');
   return page(400, 'This request has expired', '<p>Start again from Claude.</p>');
 }

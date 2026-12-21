@@ -573,7 +573,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
    */
   async function pickTiles() {
     const { tiles, cursor } = await api('GET', `tiles?ack=${config.mcpCursor}`);
-    if (!Array.isArray(tiles)) return;
+    // Disconnected while this pick-up ran: nothing more lands.
+    if (!Array.isArray(tiles) || !config.mcp) return;
     await actions.applyTiles(tiles);
     if (Number.isSafeInteger(cursor) && cursor !== config.mcpCursor) {
       config.mcpCursor = cursor;
@@ -603,7 +604,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return next;
   }
 
-  /** Ends every sign-in of the connector for this user. Tiles already on the strip stay until they expire. */
+  /** Ends every sign-in of the connector for this user. The server drops its tiles from the strip. */
   async function mcpDisconnect() {
     if (!signedIn()) throw Object.assign(new Error('Sign in first.'), { status: 409 });
     await api('DELETE', 'mcp/tokens');

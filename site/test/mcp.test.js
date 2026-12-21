@@ -44,19 +44,27 @@ async function withApp(extra) {
   const t = setup(extra);
   const jan = (await t.call('POST', '/api/cloud/users', { body: { name: 'Jan' } })).body;
   const app = (await t.call('POST', '/mcp/register', { body: { client_name: 'Claude', redirect_uris: [REDIRECT] } })).body;
-  const authorize = (params = {}) => {
+  // The cookies of the browser that starts the sign-ins.
+  const jar = new Map();
+  const authorize = async (params = {}) => {
     const query = new URLSearchParams({ response_type: 'code', client_id: app.client_id, redirect_uri: REDIRECT, state: 'xyz', code_challenge: CHALLENGE, code_challenge_method: 'S256', resource: `${ORIGIN}/mcp`, ...params });
-    return t.call('GET', `/mcp/authorize?${query}`);
+    const response = await t.call('GET', `/mcp/authorize?${query}`);
+    for (const cookie of response.headers.getSetCookie()) {
+      const [pair] = cookie.split(';');
+      jar.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
+    }
+    return response;
   };
+  const cookies = () => [...jar].map(([key, value]) => `${key}=${value}`).join('; ');
   const start = async () => {
     const page = await authorize();
     assert.equal(page.status, 200);
     return /http:\/\/127\.0\.0\.1:4777\/mcp-approve\?request=([0-9a-f]+)/.exec(page.body)[1];
   };
   const approve = (request, token = jan.token) => t.call('POST', '/api/cloud/mcp/approve', { token, body: { request } });
-  /** The browser goes to a continue URL: the one approve returned, or one an attacker makes up. */
-  const resume = async (target) => {
-    const response = await t.call('GET', target);
+  /** The browser goes to a continue URL: the one approve returned, or one an attacker makes up. `cookie`: another browser's. */
+  const resume = async (target, { cookie = cookies() } = {}) => {
+    const response = await t.call('GET', target, { headers: cookie ? { cookie } : {} });
     const location = response.headers.get('location');
     return { ...response, location: location && new URL(location) };
   };
@@ -74,7 +82,7 @@ async function withApp(extra) {
   const rpc = (token, method, params) => t.call('POST', '/mcp', { token, body: { jsonrpc: '2.0', id: next++, method, params } });
   const setTile = (token, args) => rpc(token, 'tools/call', { name: 'set_tile', arguments: args });
   const count = async (table) => (await t.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first()).n;
-  return { ...t, jan, app, authorize, start, approve, resume, exchange, refresh, codeOf, signIn, rpc, setTile, count };
+  return { ...t, jan, app, jar, authorize, start, approve, resume, exchange, refresh, codeOf, signIn, rpc, setTile, count };
 }
 
 test('the metadata points a client at the sign-in, and /mcp without a token says where to sign in', async () => {
@@ -193,6 +201,37 @@ test('continue gives the code only to the browser with the secret from approve, 
   assert.match(twice.body, /used already/);
   assert.doesNotMatch(twice.body, /Already connected/);
   assert.equal((await poll()).status, 403);
+});
+
+test('the authorize page sets a cookie for this sign-in only: Secure, HttpOnly, SameSite=Lax, scoped to /mcp/authorize', async () => {
+  const { authorize, jar } = await withApp();
+  const first = await authorize();
+  const [cookie] = first.headers.getSetCookie();
+  assert.match(cookie, /^roost_signin_[0-9a-f]{16}=[0-9a-f]{48}; Path=\/mcp\/authorize; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/);
+  // A second sign-in in the same browser gets a cookie of its own, so the first still works.
+  await authorize();
+  assert.equal(jar.size, 2);
+});
+
+test('continue gives the code only to the browser that started the sign-in: an approve link sent to someone else gets nothing', async () => {
+  const { start, approve, resume, count, call } = await withApp();
+  // The attacker starts a sign-in in their browser and sends the victim the approve link. The victim approves on their
+  // Mac, and their browser goes to continue with the secret, but without the attacker's cookie.
+  const request = await start();
+  const approved = await approve(request);
+  for (const cookie of ['', 'roost_signin_0000000000000000=x', `roost_signin_${'f'.repeat(16)}=${'a'.repeat(48)}`]) {
+    const victim = await resume(approved.body.continue, { cookie });
+    assert.equal(victim.status, 403, cookie);
+    assert.match(victim.body, /started in another browser/);
+    assert.equal(victim.location, null);
+  }
+  // Nothing changed: the browser that started it still gets the code, once.
+  assert.equal(await count('mcp_requests'), 1);
+  const back = await resume(approved.body.continue);
+  assert.equal(back.status, 302);
+  assert.ok(back.location.searchParams.get('code'));
+  assert.equal((await resume(approved.body.continue)).status, 409);
+  assert.equal((await call('GET', '/mcp/authorize/continue?request=x')).status, 403);
 });
 
 test('continue refuses a request nobody approved, and an expired one', async () => {

@@ -16,6 +16,9 @@ const REDIRECTS = 3;
 // What the store keeps as a picture (validatePatch in store.js).
 const STORED_MAX = 400_000;
 const SIDE = 256;
+// A small file can claim a huge picture, which sips would then decode in full.
+export const MAX_SIDE = 4096;
+export const MAX_PIXELS = 16_000_000;
 
 // Every range that is not the public internet. Two lists: BlockList also checks an IPv4 address against IPv6 rules,
 // so the rule for IPv4-mapped addresses would match every IPv4 address.
@@ -26,9 +29,9 @@ for (const [net, bits] of [
   ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
   ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) blocked4.addSubnet(net, bits, 'ipv4');
-// IPv6, also the forms that carry an IPv4 address (mapped, NAT64, 6to4, Teredo): those are refused whole.
+// IPv6, also the forms that carry an IPv4 address (mapped, translated, NAT64, 6to4, Teredo): those are refused whole.
 for (const [net, bits] of [
-  ['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32],
+  ['::', 96], ['::ffff:0:0', 96], ['::ffff:0:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32],
   ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ]) blocked6.addSubnet(net, bits, 'ipv6');
 
@@ -101,6 +104,39 @@ export function sniffImage(bytes) {
   return null;
 }
 
+/** Width and height from the header of a JPEG, PNG or WebP, or null when the header does not say. */
+export function imageSize(bytes, type) {
+  try {
+    if (type === 'png') return bytes.subarray(12, 16).toString('latin1') === 'IHDR' ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } : null;
+    if (type === 'webp') {
+      const chunk = bytes.subarray(12, 16).toString('latin1');
+      if (chunk === 'VP8 ') return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff };
+      if (chunk === 'VP8L') {
+        const [b0, b1, b2, b3] = bytes.subarray(21, 25);
+        return { width: 1 + (((b1 & 0x3f) << 8) | b0), height: 1 + (((b3 & 0xf) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6)) };
+      }
+      if (chunk === 'VP8X') return { width: 1 + bytes.readUIntLE(24, 3), height: 1 + bytes.readUIntLE(27, 3) };
+      return null;
+    }
+    // JPEG: walk the segments to the first start-of-frame.
+    let at = 2;
+    while (at + 9 < bytes.length) {
+      if (bytes[at] !== 0xff) return null;
+      const marker = bytes[at + 1];
+      if (marker === 0xff) {
+        at += 1;
+        continue;
+      }
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) at += 2;
+      else at += 2 + bytes.readUInt16BE(at + 2);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Downloads a picture: { type, bytes }, or throws. `lookup` and `get` are for the tests: a fake resolver, and a fake
  * server that answers { status, headers, body }.
@@ -124,6 +160,9 @@ export async function fetchPhoto(value, { lookup = dnsLookup, get = httpsGet, ti
       const bytes = await within(readAtMost(body, maxBytes), signal);
       const type = sniffImage(bytes);
       if (!type) throw refuse('Not a JPEG, PNG or WebP image.');
+      const size = imageSize(bytes, type);
+      if (!size || !(size.width > 0 && size.height > 0)) throw refuse('The picture does not say its size.');
+      if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_PIXELS) throw refuse('Larger than 4096 pixels a side or 16 megapixels.');
       return { type, bytes };
     } finally {
       body.destroy?.();
