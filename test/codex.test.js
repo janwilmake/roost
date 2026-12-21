@@ -265,11 +265,18 @@ test('readThreads reads the app\'s threads that are not archived, read-only; a f
       { id: thread('1'), cwd: '/work', title: 'App one', at: 1000 },
       { id: thread('2'), cwd: '/work', title: 'Archived', at: 1000, archived: 1 },
       { id: thread('3'), cwd: '/work', title: 'From the CLI', at: 1000, source: 'cli', originator: 'codex_cli_rs' },
+      { id: thread('4'), cwd: '/work', title: 'A subagent', at: 1000, source: '{"subagent":{"thread_spawn":{"depth":1}}}' },
     ]);
     assert.deepEqual(await readThreads(file), [{ id: thread('1'), cwd: '/work', name: null, title: 'App one', updatedAt: 1000 }]);
     writeFileSync(join(dir, 'other.sqlite'), 'not a database');
-    assert.deepEqual(await readThreads(join(dir, 'other.sqlite')), []);
-    assert.deepEqual(await readThreads(join(dir, 'missing.sqlite')), []);
+    assert.equal(await readThreads(join(dir, 'other.sqlite')), null);
+    assert.equal(await readThreads(join(dir, 'missing.sqlite')), null);
+    // In WAL mode with the app closed there is no -wal file, and read-only the database opens only as it is.
+    const closed = join(dir, 'state_6.sqlite');
+    stateDatabase(closed, [{ id: thread('1'), cwd: '/work', title: 'App one', at: 1000 }]);
+    execFileSync('/usr/bin/sqlite3', [closed, 'pragma journal_mode=wal;']);
+    for (const name of readdirSync(dir).filter((candidate) => /^state_6\.sqlite-(wal|shm)$/.test(candidate))) rmSync(join(dir, name));
+    assert.equal((await readThreads(closed, false))?.length, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -327,6 +334,14 @@ test('codex list: CLI threads where Terminal shows them, the app\'s recent threa
     // The newest state database, read once while it does not change.
     await codex.list(Promise.resolve({ claude: [], processes }));
     assert.deepEqual(reads, [join(home, 'state_5.sqlite')]);
+    // A read that fails while Codex writes keeps the last threads.
+    rows.length = 0;
+    writeFileSync(join(home, 'state_5.sqlite'), 'changed');
+    const failing = createCodex({ main, dir: sessions, codexHome: home, scratch: '/x', app: {}, read: async () => (reads.length > 1 ? null : (reads.push('x'), [{ id: thread('4'), cwd: '/w', title: 'Kept', updatedAt: now }])) });
+    await failing.list(Promise.resolve({ claude: [], processes }));
+    writeFileSync(join(home, 'state_5.sqlite'), 'changed again');
+    const kept = (await failing.list(Promise.resolve({ claude: [], processes }))).entries.find(({ id }) => id === thread('4'));
+    assert.equal(kept?.title, 'Kept');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

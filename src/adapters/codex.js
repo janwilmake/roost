@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isSameProcess, readSessionFiles } from '../sessions.js';
 import { quitClaude } from './shell.js';
+import { readModes } from './t3.js';
 import { entry as terminalEntry, locate } from './terminal.js';
 import * as codexApp from './codex-app.js';
 
@@ -21,8 +22,9 @@ export const RECENT_MS = 7 * 24 * 3600_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CODEX_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
+// A subagent's thread has a JSON source ({"subagent": …}): it is part of its parent's tile, not one of its own.
 const APP_THREADS = `select id, cwd, name, title, coalesce(updated_at_ms, updated_at * 1000) as updatedAt from threads
-  where originator = 'Codex Desktop' and archived = 0`;
+  where originator = 'Codex Desktop' and archived = 0 and source not like '{%'`;
 
 /** The link that opens a thread in the Codex app, or null for anything but a thread id. */
 export function threadUrl(id) {
@@ -36,17 +38,24 @@ async function stateFile(codexHome) {
   return newest ? join(codexHome, newest) : null;
 }
 
-/** The app's threads in Codex's state database, read-only, through macOS's sqlite3. An unknown schema reads as none. */
-export function readThreads(file) {
-  return new Promise((resolve) =>
-    execFile('/usr/bin/sqlite3', ['-readonly', '-json', `${pathToFileURL(file).href}?mode=ro`, APP_THREADS], { timeout: 5000 }, (error, stdout) => {
-      try {
-        resolve(error ? [] : JSON.parse(stdout || '[]'));
-      } catch {
-        resolve([]);
-      }
-    }),
-  );
+/**
+ * The app's threads in Codex's state database, read-only, through macOS's sqlite3, or null when it cannot be read now.
+ * `wal` says whether the database has a -wal file: see readModes.
+ */
+export function readThreads(file, wal = true) {
+  const read = (mode) =>
+    new Promise((resolve, reject) =>
+      execFile('/usr/bin/sqlite3', ['-readonly', '-json', `${pathToFileURL(file).href}?${mode}`, APP_THREADS], { timeout: 5000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+        try {
+          if (error) throw error;
+          const rows = JSON.parse(stdout || '[]');
+          resolve(Array.isArray(rows) ? rows : []);
+        } catch (failed) {
+          reject(failed);
+        }
+      }),
+    );
+  return readModes(wal).reduce((rows, mode) => rows.catch(() => read(mode)), Promise.reject(new Error('unread'))).catch(() => null);
 }
 
 /** What Roost reads from a row of the app's threads, or null for a row that is not one. A folder in `scratch` is the app's own. */
@@ -101,7 +110,11 @@ export function createCodex({ main, dir, codexHome, scratch, app = codexApp, hea
     if (!file) return [];
     const parts = await Promise.all([file, `${file}-wal`].map((path) => stat(path).then(({ mtimeMs, size }) => `${mtimeMs}:${size}`, () => '-')));
     const key = `${file}|${parts.join('|')}`;
-    if (threads.key !== key) threads = { key, rows: await read(file) };
+    if (threads.key !== key) {
+      // Codex can be in the middle of a write: keep the last rows, and try again at the next poll.
+      const rows = await read(file, parts[1] !== '-');
+      if (rows) threads = { key, rows };
+    }
     return threads.rows.map((row) => parseThread(row, scratch)).filter(Boolean);
   }
 
