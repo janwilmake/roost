@@ -33,7 +33,7 @@ import { adapterOf, adapters, browserOn, desktopOn, ICONS, isHeadless, main, mer
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
-import { applyTiles, approvePage, createMcp, forgetTile, page, PAGE_HEADERS } from './mcp.js';
+import { applyTiles, approvePage, createMcp, forgetTile, grokBotCommand, page, PAGE_HEADERS } from './mcp.js';
 import { photoDataUrl } from './photo.js';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -85,7 +85,7 @@ function isBridge(id) {
 
 // The tiles that chats and cloud sessions set through the Roost connector, after the browser: an open tab of the
 // session is its tile.
-adapters.push(createMcp({ store, isBridge, openUrl: (url) => openInBrowser(url) }));
+adapters.push(createMcp({ store, isBridge, openUrl: (url) => openInBrowser(url), openGrokBot }));
 
 async function loadLive({ fresh = false } = {}) {
   const shared = Promise.all([readSessionFiles(SESSIONS_DIR), listProcesses()]).then(([files, psOutput]) => {
@@ -488,6 +488,13 @@ async function openInBrowser(url, tab = null) {
   const browser = activeAdapters().find((adapter) => adapter.name === 'browser');
   if (browser) return browser.open(tab ?? { handle: { browser: null, url } });
   if (!isHeadless) execFile('/usr/bin/open', [url], () => {});
+  return null;
+}
+
+/** Opens a Grok Bot link: only Grok Bot itself or a conversation's link, as grokBotCommand allows. */
+async function openGrokBot(url) {
+  const command = grokBotCommand(url);
+  if (command && !isHeadless) execFile(...command, () => {});
   return null;
 }
 

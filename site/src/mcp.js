@@ -1,4 +1,4 @@
-// The Roost connector for claude.ai: an MCP server with one tool, set_tile, behind OAuth 2.1.
+// The Roost connector for claude.ai and Grok Bot: an MCP server with one tool, set_tile, behind OAuth 2.1.
 // A chat or a cloud Code session cannot reach Roost on 127.0.0.1, so it sets its tile here, and the Mac picks it up.
 // The user signs in by approving on their own Mac, in Roost, so there is no key to copy:
 //   /.well-known/oauth-protected-resource     where /mcp signs in
@@ -21,8 +21,14 @@ const REFRESH_MS = 90 * 24 * 3600_000;
 const REFRESH_GRACE_MS = 60_000;
 const TILE_MS = 24 * 3600_000;
 const UNUSED_CLIENT_MS = 24 * 3600_000;
-const LIMITS = { session: 200, title: 200, emoji: 32, notes: 3000, photo: 2048, clientName: 100, redirectUris: 10, redirectUri: 500, state: 1000, page: 200, tiles: 500, familyTokens: 20 };
-const FIELDS = ['session', 'title', 'emoji', 'photo', 'color', 'notes'];
+const LIMITS = { session: 200, title: 200, emoji: 32, notes: 3000, photo: 2048, clientName: 100, redirectUris: 10, redirectUri: 500, url: 300, state: 1000, page: 200, tiles: 500, familyTokens: 20 };
+const FIELDS = ['session', 'title', 'emoji', 'photo', 'color', 'notes', 'url'];
+// The links a tile opens, as strict as the Mac (src/mcp.js): a claude.ai chat's page, and a Grok Bot conversation.
+export const CHAT_URL = /^https:\/\/claude\.ai\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const GROK_THREAD = /^grokbot:\/\/app\/v1\/(?:thread|task)\?agent=[A-Za-z0-9_-]{1,128}&id=(?:[0-9a-f]{10}|[A-Z][A-Z0-9]{0,9}-[0-9]{1,10})$/;
+// Grok Bot's return addresses for the sign-in of an MCP server, from its app bundle, and its names.
+const GROK_REDIRECTS = ['https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/'];
+const GROK_NAME = /^grok(?: ?bot| build)?$/i;
 // The worker cannot know the port of the local Roost; 4777 is its default (ROOST_PORT in src/server.js).
 const LOCAL_ROOST = 'http://127.0.0.1:4777';
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -35,6 +41,8 @@ const CORS = {
 const INSTRUCTIONS = `Roost shows each of the user's Claude sessions as a tile on their Mac: a title, a picture, a color and notes, with a badge that counts what waits for the user. Keep this conversation's tile true with set_tile. Where Roost answers on ${LOCAL_ROOST} (Claude Code on the user's Mac), its local API does the same: use that instead.
 
 session: in a Claude Code session, the session_… id from its claude.ai/code/session_… link. In a chat, leave session out on the first call: the answer gives this chat's key (chat_…). Pass that key as session on every later call in this chat, or the chat gets a second tile.
+
+url: in Grok Bot, this conversation's grokbot://app/v1/thread link, if you know it. A click on the tile opens it.
 
 At the end of any turn in which something started or stopped waiting on the user or on someone else, or the subject moved, send the notes in full. When nothing changed, send nothing. Do not mention it to the user unless it fails.
 
@@ -66,6 +74,7 @@ const SET_TILE = {
       photo: { type: ['string', 'null'], maxLength: LIMITS.photo, description: 'An https URL of a photo or logo, as the picture. null removes it.' },
       color: { type: ['string', 'null'], pattern: '^#[0-9a-fA-F]{6}$', description: 'A dark #rrggbb, every channel at hex 32 or below. null removes it.' },
       notes: { type: ['string', 'null'], maxLength: LIMITS.notes, description: 'The notes in full, in the format of the server instructions. null removes them.' },
+      url: { type: 'string', maxLength: LIMITS.url, description: "What a click on the tile opens. In Grok Bot: this conversation's grokbot://app/v1/thread link, if you know it." },
     },
     additionalProperties: false,
   },
@@ -167,6 +176,20 @@ async function readJson(request, oauth) {
 }
 
 // --- OAuth ---
+
+/**
+ * Which app a sign-in comes from, by its OAuth client: claude when it goes back to claude.ai, grokbot when its return
+ * address is one of Grok Bot's or its name is Grok Bot's, else other. Never from what the model says.
+ */
+export function appOf(clientName, redirectUri) {
+  try {
+    const url = new URL(redirectUri);
+    if (url.protocol === 'https:' && url.host === 'claude.ai') return 'claude';
+  } catch {
+    return 'other';
+  }
+  return GROK_REDIRECTS.includes(redirectUri) || GROK_NAME.test(String(clientName ?? '').trim()) ? 'grokbot' : 'other';
+}
 
 function validRedirect(uri) {
   if (typeof uri !== 'string' || uri.length > LIMITS.redirectUri) return false;
@@ -397,7 +420,9 @@ async function token(request, db) {
     if (!matches) fail(400, 'The code is unknown, expired or used, or does not match this request.', 'invalid_grant');
     const parent = { sql: 'SELECT 1 FROM mcp_requests WHERE id_hash = ?', args: [row.id_hash] };
     const done = db.prepare('DELETE FROM mcp_requests WHERE id_hash = ?').bind(row.id_hash);
-    return issue(db, { userId: row.user_id, clientId, family: crypto.randomUUID(), familyEnds: now + REFRESH_MS, parent, done }, now);
+    const client = await db.prepare('SELECT name FROM mcp_clients WHERE id = ?').bind(clientId).first();
+    const app = appOf(client?.name, row.redirect_uri);
+    return issue(db, { userId: row.user_id, clientId, app, family: crypto.randomUUID(), familyEnds: now + REFRESH_MS, parent, done }, now);
   }
   if (input.grant_type === 'refresh_token') {
     // A refresh token works once: each use gives a new pair and marks it used.
@@ -407,13 +432,13 @@ async function token(request, db) {
       .prepare("UPDATE mcp_tokens SET used_at = ? WHERE hash = ? AND kind = 'refresh' AND used_at IS NULL AND client_id = ? AND expires_at > ? RETURNING *")
       .bind(now, hash, clientId, now)
       .first();
-    if (fresh) return issue(db, { userId: fresh.user_id, clientId, family: fresh.family, familyEnds: fresh.expires_at, parent }, now);
+    if (fresh) return issue(db, { userId: fresh.user_id, clientId, app: fresh.app, family: fresh.family, familyEnds: fresh.expires_at, parent }, now);
     // A lost answer, or two refreshes at once: within 60 seconds the token just used gives one more pair, once.
     const grace = await db
       .prepare("UPDATE mcp_tokens SET grace_used = 1 WHERE hash = ? AND kind = 'refresh' AND used_at >= ? AND grace_used = 0 AND client_id = ? AND expires_at > ? RETURNING *")
       .bind(hash, now - REFRESH_GRACE_MS, clientId, now)
       .first();
-    if (grace) return issue(db, { userId: grace.user_id, clientId, family: grace.family, familyEnds: grace.expires_at, parent }, now);
+    if (grace) return issue(db, { userId: grace.user_id, clientId, app: grace.app, family: grace.family, familyEnds: grace.expires_at, parent }, now);
     // Used again after that: someone else may hold it, so every token of that sign-in goes.
     const used = await db.prepare("SELECT family FROM mcp_tokens WHERE hash = ? AND kind = 'refresh' AND used_at IS NOT NULL AND client_id = ? AND expires_at > ?").bind(hash, clientId, now).first();
     if (used) await db.prepare('DELETE FROM mcp_tokens WHERE family = ?').bind(used.family).run();
@@ -423,21 +448,21 @@ async function token(request, db) {
 }
 
 /**
- * A new access and refresh token for a sign-in (a family). The family ends 90 days after the code exchange;
- * refreshing does not move that. The tokens are only made while `parent` (the request or the refresh token they
+ * A new access and refresh token for a sign-in (a family), with the app it comes from. The family ends 90 days after
+ * the code exchange; refreshing does not move that. The tokens are only made while `parent` (the request or the refresh token they
  * come from) still exists, in the same batch, so a Disconnect while this runs leaves no token behind.
  */
-async function issue(db, { userId, clientId, family, familyEnds, parent, done }, now) {
+async function issue(db, { userId, clientId, app, family, familyEnds, parent, done }, now) {
   const access = `rma_${randomToken()}`;
   const refresh = `rmr_${randomToken()}`;
   const accessHash = await sha256(access);
   const insert = (sql) =>
-    db.prepare(`INSERT INTO mcp_tokens (hash, kind, user_id, client_id, family, expires_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (${sql})`);
+    db.prepare(`INSERT INTO mcp_tokens (hash, kind, user_id, client_id, family, app, expires_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (${sql})`);
   await db.batch([
     db.prepare('DELETE FROM mcp_tokens WHERE expires_at < ?').bind(now),
     db.prepare('UPDATE mcp_clients SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(now, clientId),
-    insert(parent.sql).bind(accessHash, 'access', userId, clientId, family, Math.min(now + ACCESS_MS, familyEnds), ...parent.args),
-    insert(parent.sql).bind(await sha256(refresh), 'refresh', userId, clientId, family, familyEnds, ...parent.args),
+    insert(parent.sql).bind(accessHash, 'access', userId, clientId, family, app ?? null, Math.min(now + ACCESS_MS, familyEnds), ...parent.args),
+    insert(parent.sql).bind(await sha256(refresh), 'refresh', userId, clientId, family, app ?? null, familyEnds, ...parent.args),
     ...(done ? [done] : []),
     // At most 20 rows per family: the newest pair, a grace pair, and the used refresh tokens that catch a reuse.
     db.prepare('DELETE FROM mcp_tokens WHERE family = ? AND rowid NOT IN (SELECT rowid FROM mcp_tokens WHERE family = ? ORDER BY rowid DESC LIMIT ?)').bind(family, family, LIMITS.familyTokens),
@@ -460,7 +485,7 @@ async function tokenUser(request, db) {
   const match = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '');
   if (!match) return null;
   return db
-    .prepare("SELECT u.id FROM mcp_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ? AND t.kind = 'access' AND t.expires_at > ?")
+    .prepare("SELECT u.id, COALESCE(t.app, 'other') AS app FROM mcp_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ? AND t.kind = 'access' AND t.expires_at > ?")
     .bind(await sha256(match[1]), Date.now())
     .first();
 }
@@ -530,8 +555,11 @@ function httpsUrl(value) {
   }
 }
 
-/** The same fields and limits as validatePatch on the Mac (src/store.js), but the photo is an https URL. */
-function validTile(args) {
+/**
+ * The same fields and limits as validatePatch on the Mac (src/store.js), but the photo is an https URL. The url is a
+ * claude.ai chat's page, or from Grok Bot (`app`) a Grok Bot conversation's link, as readTile on the Mac takes it.
+ */
+function validTile(args, app) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Expected an object.');
   const unknown = Object.keys(args).filter((key) => !FIELDS.includes(key));
   if (unknown.length) throw new Error(`Unknown field: ${unknown.join(', ')}. set_tile takes ${FIELDS.join(', ')}.`);
@@ -553,14 +581,21 @@ function validTile(args) {
     if (args.photo !== null && !httpsUrl(args.photo)) throw new Error(`photo: an https URL of at most ${LIMITS.photo} characters, or null.`);
     tile.photo = args.photo;
   }
-  if (Object.keys(tile).length === 1) throw new Error('Give at least one of title, emoji, photo, color or notes.');
+  if ('url' in args) {
+    const grok = app === 'grokbot';
+    if (typeof args.url !== 'string' || !(grok ? GROK_THREAD : CHAT_URL).test(args.url)) {
+      throw new Error(grok ? "url: this conversation's grokbot://app/v1/thread?agent=…&id=… link." : "url: this chat's https://claude.ai/chat/… link.");
+    }
+    tile.url = args.url;
+  }
+  if (Object.keys(tile).length === 1) throw new Error('Give at least one of title, emoji, photo, color, notes or url.');
   return tile;
 }
 
 async function setTile(db, user, args) {
   let tile;
   try {
-    tile = validTile(args);
+    tile = validTile(args, user.app);
   } catch (error) {
     return { content: [{ type: 'text', text: error.message }], isError: true };
   }
@@ -573,11 +608,11 @@ async function setTile(db, user, args) {
     db.prepare('DELETE FROM mcp_tiles WHERE updated_at < ?').bind(now - TILE_MS),
     db.prepare("UPDATE counters SET value = value + 1 WHERE name = 'tiles'"),
     db.prepare(
-      `INSERT INTO mcp_tiles (user_id, session, title, emoji, photo, color, notes, seq, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT value FROM counters WHERE name = 'tiles'), ?)
+      `INSERT INTO mcp_tiles (user_id, session, title, emoji, photo, color, notes, url, app, seq, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT value FROM counters WHERE name = 'tiles'), ?)
        ON CONFLICT (user_id, session) DO UPDATE SET title = COALESCE(excluded.title, mcp_tiles.title), emoji = COALESCE(excluded.emoji, mcp_tiles.emoji),
        photo = COALESCE(excluded.photo, mcp_tiles.photo), color = COALESCE(excluded.color, mcp_tiles.color), notes = COALESCE(excluded.notes, mcp_tiles.notes),
-       seq = excluded.seq, updated_at = excluded.updated_at`,
-    ).bind(user.id, session, field('title'), field('emoji'), field('photo'), field('color'), field('notes'), now),
+       url = COALESCE(excluded.url, mcp_tiles.url), app = excluded.app, seq = excluded.seq, updated_at = excluded.updated_at`,
+    ).bind(user.id, session, field('title'), field('emoji'), field('photo'), field('color'), field('notes'), field('url'), user.app, now),
     // At most 500 tiles wait per user: the ones updated longest ago go first.
     db.prepare('DELETE FROM mcp_tiles WHERE user_id = ? AND seq <= (SELECT seq FROM mcp_tiles WHERE user_id = ? ORDER BY seq DESC LIMIT 1 OFFSET ?)').bind(user.id, user.id, LIMITS.tiles),
   ]);
@@ -589,8 +624,9 @@ async function setTile(db, user, args) {
 
 /**
  * GET /api/cloud/tiles?ack=<cursor>: first drops what the Mac applied (up to the cursor of its last pick-up), then
- * returns what waits, at most 200 at a time, with a new cursor. A pick-up whose answer got lost comes again, and an
- * update that arrives after a pick-up gets a newer number, so an ack never drops it.
+ * returns what waits, at most 200 at a time, with a new cursor, each tile with the app of the sign-in that set it. A
+ * pick-up whose answer got lost comes again, and an update that arrives after a pick-up gets a newer number, so an ack
+ * never drops it.
  */
 async function pickUp(request, db, url) {
   const me = await authenticate(request, db);
@@ -601,7 +637,7 @@ async function pickUp(request, db, url) {
   const tiles = results.map((row) => {
     const patch = {};
     for (const key of FIELDS.slice(1)) if (row[key] !== null) patch[key] = JSON.parse(row[key]);
-    return { session: row.session, patch, at: row.updated_at };
+    return { session: row.session, app: row.app ?? 'other', patch, at: row.updated_at };
   });
   return json({ tiles, cursor: results.length ? results[results.length - 1].seq : ack });
 }

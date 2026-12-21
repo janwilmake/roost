@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { after, before, test } from 'node:test';
-import { applyTiles, approvePage, createMcp, MAX_TILES, readTile, tileUrl, TILE_MS } from '../src/mcp.js';
+import { applyTiles, approvePage, CHAT_URL, createMcp, GROK_OPEN, GROK_THREAD, grokBotCommand, MAX_TILES, readTile, tileUrl, TILE_MS } from '../src/mcp.js';
+import { CHAT_URL as WORKER_CHAT_URL, GROK_THREAD as WORKER_GROK_THREAD } from '../site/src/mcp.js';
 import { fetchPhoto, imageSize, isPublicAddress, photoDataUrl, resolvePublic, sniffImage } from '../src/photo.js';
 import { newKey } from '../src/seal.js';
 
@@ -223,6 +224,7 @@ test('a tile is checked again on the Mac: its id, its fields as validatePatch ha
   const now = Date.now();
   assert.deepEqual(readTile({ session: 'session_01Abc', patch: { title: 'T', notes: '  n  ', color: '#101010', photo: 'https://x.example/p.png' }, at: now }), {
     id: 'session_01Abc',
+    app: 'other',
     patch: { title: 'T', notes: 'n', color: '#101010' },
     photoUrl: 'https://x.example/p.png',
     url: null,
@@ -320,6 +322,74 @@ test('the connector adapter lists the tiles of the last day, without bridges, an
   );
   for (const entry of entries) await adapter.open(entry);
   assert.deepEqual(opened, ['https://claude.ai/code/session_01Cloud', 'https://claude.ai/recents']);
+});
+
+const THREAD = 'grokbot://app/v1/thread?agent=bot_01-Ab&id=0123456789';
+
+test('a Grok Bot tile: its link only from Grok Bot and only a thread or task link, else Grok Bot itself; claude tiles as before', () => {
+  // The worker checks the same links.
+  assert.equal(GROK_THREAD.source, WORKER_GROK_THREAD.source);
+  assert.equal(CHAT_URL.source, WORKER_CHAT_URL.source);
+  const chat = 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
+  const grok = (url) => readTile({ session: 'chat_0123456789abcdef', app: 'grokbot', patch: { url } });
+  assert.deepEqual([grok(THREAD).app, grok(THREAD).url], ['grokbot', THREAD]);
+  assert.equal(grok('grokbot://app/v1/task?agent=b&id=ABC-123').url, 'grokbot://app/v1/task?agent=b&id=ABC-123');
+  for (const url of [`${THREAD}&x=1`, 'grokbot://app/v1/thread?id=0123456789', 'grokbot://app/v1/open', 'grokbot://app/v1/prompt?agent=b&id=0123456789', 'sand://app/v1/thread?agent=b&id=0123456789', 'javascript:alert(1)', chat]) {
+    assert.equal(grok(url).url, null, url);
+  }
+  // A claude.ai or other tile takes no Grok Bot link; an unknown app is other.
+  for (const app of ['claude', 'other', undefined, 'evil']) {
+    assert.equal(readTile({ session: 'chat_0123456789abcdef', app, patch: { url: THREAD } }).url, null);
+    assert.equal(readTile({ session: 'chat_0123456789abcdef', app, patch: { url: chat } }).url, chat);
+  }
+  assert.equal(readTile({ session: 'chat_0123456789abcdef', app: 'evil', patch: { title: 'x' } }).app, 'other');
+
+  assert.equal(tileUrl('chat_0123456789abcdef', THREAD, 'grokbot'), THREAD);
+  assert.equal(tileUrl('chat_0123456789abcdef', null, 'grokbot'), GROK_OPEN);
+  assert.equal(tileUrl('session_01Abc', null, 'grokbot'), GROK_OPEN);
+  assert.equal(tileUrl('chat_0123456789abcdef', `${THREAD}&x=1`, 'grokbot'), GROK_OPEN);
+  assert.equal(tileUrl('chat_0123456789abcdef', chat, 'grokbot'), GROK_OPEN);
+  for (const app of ['claude', 'other']) {
+    assert.equal(tileUrl('chat_0123456789abcdef', THREAD, app), 'https://claude.ai/recents');
+    assert.equal(tileUrl('chat_0123456789abcdef', chat, app), chat);
+    assert.equal(tileUrl('session_01Abc', null, app), 'https://claude.ai/code/session_01Abc');
+  }
+
+  // The only commands that open Grok Bot.
+  assert.deepEqual(grokBotCommand(THREAD), ['/usr/bin/open', [THREAD]]);
+  assert.deepEqual(grokBotCommand(GROK_OPEN), ['/usr/bin/open', [GROK_OPEN]]);
+  for (const url of [`${THREAD}&x=1`, 'grokbot://app/v1/prompt?agent=b&id=0123456789&text=rm', 'grokbot://app/v1/open?x=1', 'sand://app/v1/open', 'claude://x', 'javascript:alert(1)', chat, '-a Terminal', null]) {
+    assert.equal(grokBotCommand(url), null, String(url));
+  }
+});
+
+test('the connector adapter titles a Grok Bot tile Grok Bot with its own mark, and opens it in Grok Bot', async () => {
+  const now = Date.now();
+  const store = memoryStore();
+  await applyTiles(
+    store,
+    [
+      { session: 'chat_00000000000000aa', app: 'grokbot', patch: { notes: 'About: a trip' }, at: now },
+      { session: 'chat_00000000000000bb', app: 'grokbot', patch: { title: 'Taxes', url: THREAD }, at: now },
+      { session: 'chat_0123456789abcdef', app: 'claude', patch: { title: 'A chat' }, at: now },
+    ],
+    { isBridge: () => false, photo: async () => null, now },
+  );
+  // A later update without a url keeps the link.
+  await applyTiles(store, [{ session: 'chat_00000000000000bb', app: 'grokbot', patch: { emoji: '🧾' }, at: now }], { isBridge: () => false, photo: async () => null, now });
+  const opened = [];
+  const adapter = createMcp({ store, isBridge: () => false, openUrl: async (url) => opened.push(['browser', url]), openGrokBot: async (url) => opened.push(['grokbot', url]) });
+  const { entries } = await adapter.list();
+  assert.deepEqual(
+    entries.map(({ id, title, icon, handle }) => ({ id, title, icon, url: handle.url })),
+    [
+      { id: 'chat_00000000000000aa', title: 'Grok Bot', icon: 'grokbot', url: GROK_OPEN },
+      { id: 'chat_00000000000000bb', title: 'Grok Bot', icon: 'grokbot', url: THREAD },
+      { id: 'chat_0123456789abcdef', title: 'Claude chat', icon: 'claude', url: 'https://claude.ai/recents' },
+    ],
+  );
+  for (const entry of entries) await adapter.open(entry);
+  assert.deepEqual(opened, [['grokbot', GROK_OPEN], ['grokbot', THREAD], ['browser', 'https://claude.ai/recents']]);
 });
 
 test('the approve page escapes what it shows, and warns for a host that is not claude.ai', () => {
@@ -639,6 +709,18 @@ test('a cloud tile opens its tab or its page, is never quit, parked or shared, a
   snapshot = await snapshotWhen((body) => !tile(body, CHAT));
   assert.ok(tile(snapshot, 'session_01Cloud'));
   assert.equal(JSON.parse(readFileSync(join(dir, 'home', 'state.json'), 'utf8')).sessions[CHAT], undefined);
+});
+
+test('a Grok Bot tile shows as Grok Bot with its mark, and never opens through the browser', async () => {
+  const before = opens().length;
+  waiting = [{ seq: 6, session: 'chat_00000000000000aa', app: 'grokbot', patch: { notes: 'About: a trip', url: THREAD }, at: Date.now() }];
+  const snapshot = await snapshotWhen((body) => tile(body, 'chat_00000000000000aa'));
+  assert.deepEqual([tile(snapshot, 'chat_00000000000000aa').title, tile(snapshot, 'chat_00000000000000aa').icon], ['Grok Bot', 'grokbot']);
+  const icon = await fetch(`http://127.0.0.1:${port}/api/icons/grokbot`);
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get('content-type'), 'image/png');
+  assert.equal((await api('/api/sessions/chat_00000000000000aa/open', {})).status, 200);
+  assert.equal(opens().length, before);
 });
 
 test('Disconnect ends the sign-ins, drops the tiles and stops the pick-up', async () => {

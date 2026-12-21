@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { appOf, CHAT_URL, GROK_THREAD } from '../src/mcp.js';
 import worker from '../src/worker.js';
 import { testDb, testKv } from './d1.js';
 
@@ -39,15 +40,15 @@ function setup(extra = {}) {
   return { env, call };
 }
 
-/** Jan with a Roost account, and an app registered the way claude.ai does it. */
-async function withApp(extra) {
+/** Jan with a Roost account, and an app registered the way claude.ai does it, or with another name and return address. */
+async function withApp(extra, { name = 'Claude', redirect = REDIRECT } = {}) {
   const t = setup(extra);
   const jan = (await t.call('POST', '/api/cloud/users', { body: { name: 'Jan' } })).body;
-  const app = (await t.call('POST', '/mcp/register', { body: { client_name: 'Claude', redirect_uris: [REDIRECT] } })).body;
+  const app = (await t.call('POST', '/mcp/register', { body: { client_name: name, redirect_uris: [redirect] } })).body;
   // The cookies of the browser that starts the sign-ins.
   const jar = new Map();
   const authorize = async (params = {}) => {
-    const query = new URLSearchParams({ response_type: 'code', client_id: app.client_id, redirect_uri: REDIRECT, state: 'xyz', code_challenge: CHALLENGE, code_challenge_method: 'S256', resource: `${ORIGIN}/mcp`, ...params });
+    const query = new URLSearchParams({ response_type: 'code', client_id: app.client_id, redirect_uri: redirect, state: 'xyz', code_challenge: CHALLENGE, code_challenge_method: 'S256', resource: `${ORIGIN}/mcp`, ...params });
     const response = await t.call('GET', `/mcp/authorize?${query}`);
     for (const cookie of response.headers.getSetCookie()) {
       const [pair] = cookie.split(';');
@@ -68,7 +69,7 @@ async function withApp(extra) {
     const location = response.headers.get('location');
     return { ...response, location: location && new URL(location) };
   };
-  const exchange = (code, extra = {}) => t.call('POST', '/mcp/token', { form: { grant_type: 'authorization_code', code, client_id: app.client_id, redirect_uri: REDIRECT, code_verifier: VERIFIER, ...extra } });
+  const exchange = (code, extra = {}) => t.call('POST', '/mcp/token', { form: { grant_type: 'authorization_code', code, client_id: app.client_id, redirect_uri: redirect, code_verifier: VERIFIER, ...extra } });
   const refresh = (refresh_token, extra = {}) => t.call('POST', '/mcp/token', { form: { grant_type: 'refresh_token', refresh_token, client_id: app.client_id, ...extra } });
   /** Authorize, approve on the Mac, continue: the code. */
   const codeOf = async () => {
@@ -636,4 +637,100 @@ test('an access token stops at its expiry', async () => {
   assert.equal((await rpc(token, 'ping')).status, 200);
   await env.DB.prepare("UPDATE mcp_tokens SET expires_at = 1 WHERE kind = 'access'").run();
   assert.equal((await rpc(token, 'ping')).status, 401);
+});
+
+// --- Grok Bot ---
+
+const THREAD = 'grokbot://app/v1/thread?agent=bot_01-Ab&id=0123456789';
+
+test('the app of a sign-in comes from its client: claude.ai as the return address, or Grok Bot by its address or name', () => {
+  assert.equal(appOf('Claude', REDIRECT), 'claude');
+  // A name proves nothing next to a claude.ai return address, and a Grok name does not make another host claude.
+  assert.equal(appOf('Grok Bot', REDIRECT), 'claude');
+  for (const redirect of ['https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/']) {
+    assert.equal(appOf('An app', redirect), 'grokbot', redirect);
+  }
+  for (const name of ['Grok Bot', 'grok bot', 'GrokBot', 'Grok', 'Grok Build', '  Grok Bot  ']) assert.equal(appOf(name, 'http://localhost:8787/callback'), 'grokbot', name);
+  for (const [name, redirect] of [
+    ['Claude Code', 'http://localhost:51234/callback'],
+    ['Cursor', 'https://www.cursor.com/agents/mcp/oauth/callback'],
+    ['Not Grok Bot', 'http://localhost:8787/callback'],
+    ['Grok Bot 2', 'http://localhost:8787/callback'],
+    ['An app', 'https://cursor.com/grok-build/mcp/oauth/callback?x=1'],
+    ['An app', 'https://evil.grok.com/connectors-oauth-exchange-code/'],
+    ['An app', 'https://claude.ai.evil.example/cb'],
+    ['An app', 'http://claude.ai/cb'],
+    ['An app', 'https://claude.ai:8443/cb'],
+    ['Claude', 'not a url'],
+    [undefined, undefined],
+  ]) assert.equal(appOf(name, redirect), 'other', `${name} ${redirect}`);
+});
+
+test('a Grok Bot link is the thread or task route with both parameters and nothing else', () => {
+  for (const good of [THREAD, 'grokbot://app/v1/task?agent=b&id=abcdef0123', 'grokbot://app/v1/thread?agent=x&id=ABC-123', `grokbot://app/v1/thread?agent=${'a'.repeat(128)}&id=HYR2-3272`]) {
+    assert.ok(GROK_THREAD.test(good), good);
+  }
+  for (const bad of [
+    'grokbot://app/v1/thread?id=0123456789',
+    'grokbot://app/v1/thread?agent=bot',
+    'grokbot://app/v1/thread?id=0123456789&agent=bot',
+    `${THREAD}&text=hi`,
+    `${THREAD}#x`,
+    `${THREAD}\n`,
+    'grokbot://app/v1/thread?agent=bot&id=0123456789&agent=x',
+    'grokbot://app/v1/thread?agent=b%20t&id=0123456789',
+    `grokbot://app/v1/thread?agent=${'a'.repeat(129)}&id=0123456789`,
+    'grokbot://app/v1/thread?agent=bot&id=012345678',
+    'grokbot://app/v1/thread?agent=bot&id=0123456789a',
+    'grokbot://app/v1/thread?agent=bot&id=ABCDEF0123',
+    'grokbot://app/v1/thread?agent=bot&id=abc-123',
+    'grokbot://app/v1/open',
+    'grokbot://app/v1/prompt?agent=bot&id=0123456789',
+    'grokbot://app/v1/vault?agent=bot&id=0123456789',
+    'grokbot://evil/v1/thread?agent=bot&id=0123456789',
+    'GROKBOT://app/v1/thread?agent=bot&id=0123456789',
+    'sand://app/v1/thread?agent=bot&id=0123456789',
+    'javascript:alert(1)//grokbot://app/v1/thread?agent=bot&id=0123456789',
+    'https://grok.com/app/v1/thread?agent=bot&id=0123456789',
+  ]) assert.ok(!GROK_THREAD.test(bad), bad);
+  assert.ok(CHAT_URL.test('https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'));
+});
+
+test('a tile from Grok Bot says so in the pick-up, takes only a Grok Bot link as its url, and a refresh keeps the app', async () => {
+  const { env, call, jan, signIn, setTile, refresh } = await withApp(undefined, { name: 'Grok Bot', redirect: 'http://localhost:8787/callback' });
+  const { access_token: token, refresh_token } = await signIn();
+  const first = (await setTile(token, { title: 'Trip', url: THREAD })).body.result;
+  assert.equal(first.isError, undefined);
+  const key = /chat_[0-9a-f]{16}/.exec(first.content[0].text)[0];
+  for (const url of [`${THREAD}&x=1`, 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', 'grokbot://app/v1/open', 'javascript:alert(1)', 'sand://app/v1/thread?agent=b&id=0123456789', null, 42]) {
+    const result = (await setTile(token, { session: key, url })).body.result;
+    assert.equal(result.isError, true, String(url));
+    assert.match(result.content[0].text, /grokbot:\/\/app\/v1\/thread/);
+  }
+  const renewed = (await refresh(refresh_token)).body;
+  await setTile(renewed.access_token, { session: key, notes: 'About: a trip' });
+  assert.deepEqual((await env.DB.prepare('SELECT DISTINCT app FROM mcp_tokens').all()).results.map((row) => row.app), ['grokbot']);
+  const tiles = (await call('GET', '/api/cloud/tiles', { token: jan.token })).body.tiles;
+  assert.deepEqual(tiles.map(({ session, app, patch }) => ({ session, app, patch })), [{ session: key, app: 'grokbot', patch: { title: 'Trip', url: THREAD, notes: 'About: a trip' } }]);
+});
+
+test('a tile from claude.ai is a claude tile, takes only a chat page as its url, and a token from before the app column counts as other', async () => {
+  const { env, call, jan, signIn, setTile } = await withApp();
+  const { access_token: token } = await signIn();
+  for (const url of [THREAD, 'https://claude.ai/chat/x', 'https://evil.example/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0']) {
+    const result = (await setTile(token, { session: 'session_01abc', url })).body.result;
+    assert.equal(result.isError, true, url);
+    assert.match(result.content[0].text, /claude\.ai\/chat/);
+  }
+  await setTile(token, { session: 'session_01abc', title: 'Code' });
+  await setTile(token, { session: 'chat_0123456789abcdef', url: 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' });
+  let tiles = (await call('GET', '/api/cloud/tiles', { token: jan.token })).body.tiles;
+  assert.deepEqual(tiles.map(({ session, app, patch }) => ({ session, app, patch })), [
+    { session: 'session_01abc', app: 'claude', patch: { title: 'Code' } },
+    { session: 'chat_0123456789abcdef', app: 'claude', patch: { url: 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' } },
+  ]);
+  await env.DB.prepare('UPDATE mcp_tokens SET app = NULL').run();
+  await setTile(token, { session: 'session_01abc', emoji: '🐓' });
+  tiles = (await call('GET', '/api/cloud/tiles', { token: jan.token })).body.tiles;
+  assert.equal(tiles.find(({ session }) => session === 'session_01abc').app, 'other');
 });

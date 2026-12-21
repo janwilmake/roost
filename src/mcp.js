@@ -1,5 +1,6 @@
-// The Mac side of the Roost connector (site/src/mcp.js): a claude.ai chat or a cloud Code session sets its tile with the
-// connector's set_tile on roostmac.com, and this Roost picks those tiles up and shows them on the strip.
+// The Mac side of the Roost connector (site/src/mcp.js): a claude.ai chat, a cloud Code session or a Grok Bot
+// conversation sets its tile with the connector's set_tile on roostmac.com, and this Roost picks those tiles up and
+// shows them on the strip. Each tile names the app of the sign-in that set it: claude, grokbot or other.
 // - The approve page: http://127.0.0.1:4777/mcp-approve?request=<id> shows what asks to connect. Only a click on
 //   Approve, posted from that page, approves it (server.js).
 // - The tiles: each is a tile of the `mcp` adapter. Its title, picture, color and notes live in the store like any tile's.
@@ -10,16 +11,24 @@ import { validatePatch } from './store.js';
 // The worker keeps a tile for 24 hours; so does the Mac, from its last update.
 export const TILE_MS = 24 * 3600_000;
 const SESSION = /^(session_[A-Za-z0-9]{1,100}|chat_[0-9a-f]{16})$/;
-const CHAT_URL = /^https:\/\/claude\.ai\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const CHAT_URL = /^https:\/\/claude\.ai\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A Grok Bot conversation: both parameters, in this order, and nothing else. The worker checks the same.
+export const GROK_THREAD = /^grokbot:\/\/app\/v1\/(?:thread|task)\?agent=[A-Za-z0-9_-]{1,128}&id=(?:[0-9a-f]{10}|[A-Z][A-Z0-9]{0,9}-[0-9]{1,10})$/;
+// Brings Grok Bot to the front: the click of a Grok Bot tile without its conversation's link.
+export const GROK_OPEN = 'grokbot://app/v1/open';
 // A chat's key says nothing about where the chat is: its click opens the list of chats.
 const CHATS_URL = 'https://claude.ai/recents';
 const PHOTOS_AT_ONCE = 4;
 // At most this many connector tiles: a leaked token could otherwise fill the strip.
 export const MAX_TILES = 50;
 
+const appOf = (tile) => (tile.app === 'claude' || tile.app === 'grokbot' ? tile.app : 'other');
+const linkOf = (app) => (app === 'grokbot' ? GROK_THREAD : CHAT_URL);
+
 /**
- * One tile of a pick-up, checked again on the Mac: { id, patch, photoUrl, url, at }, or null for one Roost does not take.
- * The fields and limits are validatePatch's; the photo is an https URL to download, and `url` only a claude.ai chat page.
+ * One tile of a pick-up, checked again on the Mac: { id, app, patch, photoUrl, url, at }, or null for one Roost does not
+ * take. The fields and limits are validatePatch's; the photo is an https URL to download, and `url` only a Grok Bot
+ * conversation's link from Grok Bot, else only a claude.ai chat page.
  */
 export function readTile(tile) {
   if (!tile || typeof tile.session !== 'string' || !SESSION.test(tile.session) || !tile.patch || typeof tile.patch !== 'object') return null;
@@ -33,13 +42,23 @@ export function readTile(tile) {
   let photoUrl = null;
   if (photo === null) patch.photo = null;
   else if (typeof photo === 'string' && photo.length <= 2048 && photo.startsWith('https://')) photoUrl = photo;
-  return { id: tile.session, patch, photoUrl, url: typeof url === 'string' && CHAT_URL.test(url) ? url : null, at: Number.isFinite(tile.at) ? tile.at : Date.now() };
+  const app = appOf(tile);
+  return { id: tile.session, app, patch, photoUrl, url: typeof url === 'string' && linkOf(app).test(url) ? url : null, at: Number.isFinite(tile.at) ? tile.at : Date.now() };
 }
 
-/** Where a click on the tile goes: a Code session's page, a chat's page when the worker gave one, else the chats. */
-export function tileUrl(id, url = null) {
+/**
+ * Where a click on the tile goes. From Grok Bot: its conversation's link when it set one, else Grok Bot itself. Else a
+ * Code session's page, a chat's page when the worker gave one, else the chats.
+ */
+export function tileUrl(id, url = null, app = 'other') {
+  if (app === 'grokbot') return url && GROK_THREAD.test(url) ? url : GROK_OPEN;
   if (id.startsWith('session_')) return `https://claude.ai/code/${id}`;
   return url && CHAT_URL.test(url) ? url : CHATS_URL;
+}
+
+/** The command that opens a Grok Bot link: only GROK_OPEN or a conversation's link, else null. */
+export function grokBotCommand(url) {
+  return url === GROK_OPEN || (typeof url === 'string' && GROK_THREAD.test(url)) ? ['/usr/bin/open', [url]] : null;
 }
 
 /** Drops a tile of the connector and what it set: its title, picture, color and notes. */
@@ -78,7 +97,8 @@ export async function applyTiles(store, tiles, { isBridge, photo, now = Date.now
     if ('notes' in patch) patch.notesAt = now;
     store.update(tile.id, patch);
     const before = mcp[tile.id];
-    mcp[tile.id] = { at: Math.max(tile.at, before?.at ?? 0), url: tile.url ?? before?.url ?? null, photoUrl: 'photo' in patch ? null : (before?.photoUrl ?? null) };
+    // tileUrl checks the link again against the app, so a link of another app never opens.
+    mcp[tile.id] = { at: Math.max(tile.at, before?.at ?? 0), app: tile.app, url: tile.url ?? before?.url ?? null, photoUrl: 'photo' in patch ? null : (before?.photoUrl ?? null) };
     // The same picture again is not downloaded again.
     if (tile.photoUrl && !(tile.photoUrl === before?.photoUrl && store.get(tile.id).photo)) fetches.push(tile);
     changed = true;
@@ -103,9 +123,10 @@ export async function applyTiles(store, tiles, { isBridge, photo, now = Date.now
 /**
  * The adapter of the connector's tiles. Such a tile has no session file and no window: it is never parked, quit or
  * restarted, and without a folder it never goes to a circle. `isBridge` as in applyTiles; `openUrl(url)` opens a
- * claude.ai page. The browser adapter comes first, so the tile of a cloud session whose tab is open is that tab's.
+ * claude.ai page, `openGrokBot(url)` a Grok Bot link. The browser adapter comes first, so the tile of a cloud session
+ * whose tab is open is that tab's.
  */
-export function createMcp({ store, isBridge, openUrl }) {
+export function createMcp({ store, isBridge, openUrl, openGrokBot }) {
   return {
     name: 'mcp',
     failed: false,
@@ -118,10 +139,10 @@ export function createMcp({ store, isBridge, openUrl }) {
           adapter: 'mcp',
           // No session file: the tile shows as idle, and its badge comes from its notes.
           file: { sessionId: id, pid: null, status: 'idle', statusUpdatedAt: null, cwd: null, name: null },
-          handle: { url: tileUrl(id, tile.url) },
+          handle: { url: tileUrl(id, tile.url, tile.app) },
           // Until the chat or session sets a title.
-          title: id.startsWith('chat_') ? 'Claude chat' : 'Claude Code on the web',
-          icon: 'claude',
+          title: tile.app === 'grokbot' ? 'Grok Bot' : id.startsWith('chat_') ? 'Claude chat' : 'Claude Code on the web',
+          icon: tile.app === 'grokbot' ? 'grokbot' : 'claude',
           bridge: null,
           screenName: null,
           openable: true,
@@ -133,7 +154,7 @@ export function createMcp({ store, isBridge, openUrl }) {
       return { entries };
     },
     async open({ handle }) {
-      await openUrl(handle.url);
+      await (grokBotCommand(handle.url) ? openGrokBot(handle.url) : openUrl(handle.url));
       return null;
     },
   };

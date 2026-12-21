@@ -66,9 +66,14 @@ export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createBrowse
 
 /**
  * The pictures an entry's `icon` names, served at /api/icons/<key>. A Desktop tile shows the Claude mark (simple-icons
- * 16.41.0, in Claude's color), not the app's own icon.
+ * 16.41.0, in Claude's color), not the app's own icon. A Grok Bot tile of the connector shows a plain mark of Roost's
+ * own: a ring with a slash.
  */
-export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url), 'claude-desktop': new URL('./claude-mark.png', import.meta.url) };
+export const ICONS = {
+  claude: new URL('./claude-icon.png', import.meta.url),
+  'claude-desktop': new URL('./claude-mark.png', import.meta.url),
+  grokbot: new URL('./grokbot-mark.png', import.meta.url),
+};
 
 export function adapterOf(session) {
   return adapters.find((adapter) => adapter.name === session.adapter);
