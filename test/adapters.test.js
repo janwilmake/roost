@@ -141,6 +141,8 @@ test('terminal list: each session where locate found it, with its id, title and 
   // A session whose tab was not found still lives in a window of its own: a closing window loses its tab first.
   assert.deepEqual(live.map(({ ownWindow }) => ownWindow), [true, false, false, true]);
   assert.deepEqual(live.map(({ parkable }) => parkable), [true, false, false, false]);
+  // Quit takes a session in a tab or a screen; a background job and a session in neither are refused before anything stops.
+  assert.deepEqual(live.map(({ quittable }) => quittable), [true, true, false, false]);
   assert.equal(terminal.failed, false);
 });
 
@@ -215,10 +217,10 @@ test('screen list: a session in a roost screen, a background job, and one in nei
     ['job', 'screen', { screenName: null, jobId: 'e5469e7e' }],
     ['ssh', 'screen', { screenName: null, jobId: null }],
   ]);
-  assert.deepEqual(live.map(({ openable, ownWindow, parkable, front, title }) => [openable, ownWindow, parkable, front, title]), [
-    [true, false, false, null, ''],
-    [false, false, false, null, ''],
-    [false, true, false, null, ''],
+  assert.deepEqual(live.map(({ openable, ownWindow, parkable, quittable, front, title }) => [openable, ownWindow, parkable, quittable, front, title]), [
+    [true, false, false, true, null, ''],
+    [false, false, false, false, null, ''],
+    [false, true, false, false, null, ''],
   ]);
   assert.equal(screen.failed, false);
 });
@@ -234,16 +236,4 @@ test('screen open: refuses, since there is no screen to show a window on', async
 test('screen refresh: nothing to restart', () => {
   assert.deepEqual(screen.refreshPlan({ sessions: [] }), { running: false, sessions: 0, rearm: 0, busy: [], others: [], viewers: 0 });
   assert.deepEqual(screen.refresh({ sessions: [] }, {}), { status: 409, body: { error: 'No Claude session runs in a Terminal tab.' } });
-});
-
-test('quit refuses a background job and a session in neither a tab nor a screen, before it stops anything', async () => {
-  const processes = parseProcesses(ps([[1, 0, '??', 'launchd']]));
-  for (const adapter of [screen, createTerminal()]) {
-    for (const handle of [{ jobId: 'e5469e7e' }, {}]) {
-      await assert.rejects(adapter.quit({ id: 'a', file: file('a', 999_999), handle: { tab: null, screenName: null, jobId: null, ...handle } }, processes), {
-        status: 409,
-        message: 'Only a session in a Terminal tab or in a screen can be quit from Roost.',
-      });
-    }
-  }
 });

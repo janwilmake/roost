@@ -169,17 +169,11 @@ async function startParked(id) {
 async function quitSession(id) {
   const { live, processes } = await loadLive();
   const running = live.find((session) => session.id === id);
-  if (running && !adapterOf(running).quit) return { status: 409, body: { error: 'This session cannot be quit from Roost.' } };
+  if (running && !running.quittable) return { status: 409, body: { error: 'Only a session in a Terminal tab or in a screen can be quit from Roost.' } };
   quitting.add(id);
   try {
-    if (running) {
-      try {
-        await adapterOf(running).quit(running, processes);
-      } catch (error) {
-        if (error.status === 409) return { status: 409, body: { error: error.message } };
-        throw error;
-      }
-    }
+    // A refusal (409) reaches the client through the request handler.
+    if (running) await adapterOf(running).quit(running, processes);
     lastInTabs.delete(id);
     store.update(id, { parked: null, snoozeUntil: null });
     await store.save();

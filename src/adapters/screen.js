@@ -38,6 +38,7 @@ export const screen = {
         front: null,
         ownWindow: !screenName && !jobId,
         parkable: false,
+        quittable: Boolean(screenName),
       });
     }
     return [...bySession.values()];

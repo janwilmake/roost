@@ -36,12 +36,11 @@ export function findScreenName(pid, processes) {
 const refused = (message) => Object.assign(new Error(message), { status: 409 });
 
 /**
- * Quit, for a session in a tab or in a screen: stops Claude and its background shells, then closes its window. A screen
- * that Roost started (roost-…) ends with its session. Another tool's screen, such as a cca agent's, may run a launcher
- * that keeps the window open after Claude, so that window ends too.
+ * Quit, for a session in a tab or in a screen (an entry with `quittable`): stops Claude and its background shells, then
+ * closes its window. A screen that Roost started (roost-…) ends with its session. Another tool's screen, such as a cca
+ * agent's, may run a launcher that keeps the window open after Claude, so that window ends too.
  */
-export async function quitClaude({ file, handle: { tab = null, screenName, jobId } }, processes, closeWindow) {
-  if (jobId || !(tab || screenName)) throw refused('Only a session in a Terminal tab or in a screen can be quit from Roost.');
+export async function quitClaude({ file, handle: { screenName } }, processes, closeWindow) {
   const window = screenName && !screenName.startsWith('roost-') ? screenWindow(file.pid, processes) : [];
   if (!(await stopSession(file.pid, shellChildren(file.pid, processes)))) throw refused('The session did not stop.');
   if (window.length && !(await endWindow(window))) throw refused(`The session stopped, but its screen ${screenName} still runs.`);

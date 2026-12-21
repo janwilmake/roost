@@ -56,6 +56,8 @@ function entry(file, { tab, screenName, jobId }, terminalFront) {
     // background job outlives its window.
     ownWindow: !screenName && !jobId,
     parkable: Boolean(tab) && !screenName && !jobId,
+    // Quit stops the session and closes its tab or screen. A background job, or a session in neither, has nothing to close.
+    quittable: Boolean(tab || screenName) && !jobId,
   };
 }
 
