@@ -45,7 +45,7 @@ test('a working Claude tab starts its title with a half circle, an idle one with
 test('locate finds the tab of a plain terminal session', () => {
   const processes = parseProcesses(ps([[10, 1, 'ttys005', 'claude']]));
   const tab = { tty: 'ttys005', windowId: 1, index: 1 };
-  assert.deepEqual(locate(10, processes, [tab]), { tab, screenName: null, jobId: null });
+  assert.deepEqual(locate(10, processes, [tab]), { tab, screenName: null, jobId: null, tmux: null });
 });
 
 const SCREEN_TREE = [
@@ -57,20 +57,20 @@ const SCREEN_TREE = [
 test('locate finds the viewer tab of a cca agent', () => {
   const processes = parseProcesses(ps([...SCREEN_TREE, [60, 2, 'ttys007', '/usr/bin/screen -r agent-3']]));
   const tab = { tty: 'ttys007', windowId: 2, index: 1 };
-  assert.deepEqual(locate(52, processes, [tab]), { tab, screenName: 'agent-3', jobId: null });
+  assert.deepEqual(locate(52, processes, [tab]), { tab, screenName: 'agent-3', jobId: null, tmux: null });
 });
 
 test('locate reports a cca agent with no viewer', () => {
   const processes = parseProcesses(ps([...SCREEN_TREE, [60, 2, 'ttys007', '/usr/bin/screen -r agent-30']]));
-  assert.deepEqual(locate(52, processes, [{ tty: 'ttys007', windowId: 2, index: 1 }]), { tab: null, screenName: 'agent-3', jobId: null });
+  assert.deepEqual(locate(52, processes, [{ tty: 'ttys007', windowId: 2, index: 1 }]), { tab: null, screenName: 'agent-3', jobId: null, tmux: null });
 });
 
 test('locate finds the tab that attaches to a background session', () => {
   const job = [80, 79, 'ttys042', '/Users/x/.local/share/claude/versions/2.1.328 --session-id e5 --fork-session'];
   const processes = parseProcesses(ps([job, [90, 89, 'ttys009', 'claude attach e5469e7e']]));
   const tab = { tty: 'ttys009', windowId: 3, index: 1 };
-  assert.deepEqual(locate(80, processes, [tab], 'e5469e7e'), { tab, screenName: null, jobId: 'e5469e7e' });
-  assert.deepEqual(locate(80, processes, [], 'e5469e7e'), { tab: null, screenName: null, jobId: 'e5469e7e' });
+  assert.deepEqual(locate(80, processes, [tab], 'e5469e7e'), { tab, screenName: null, jobId: 'e5469e7e', tmux: null });
+  assert.deepEqual(locate(80, processes, [], 'e5469e7e'), { tab: null, screenName: null, jobId: 'e5469e7e', tmux: null });
 });
 
 test('locate finds a screen whose first flag names it, as roost-host starts them', () => {
@@ -78,7 +78,7 @@ test('locate finds a screen whose first flag names it, as roost-host starts them
     [40, 1, '??', 'SCREEN -dmS roost-ebaa55e4 bash -lc cd /x && exec claude'],
     [41, 40, 'ttys030', 'claude'],
   ]));
-  assert.deepEqual(locate(41, processes, []), { tab: null, screenName: 'roost-ebaa55e4', jobId: null });
+  assert.deepEqual(locate(41, processes, []), { tab: null, screenName: 'roost-ebaa55e4', jobId: null, tmux: null });
 });
 
 test('a shell that only mentions screen in its arguments is not a screen session', () => {
@@ -86,7 +86,7 @@ test('a shell that only mentions screen in its arguments is not a screen session
     [70, 1, '??', "/bin/zsh -c eval '/usr/bin/screen -dmS roost-test /bin/sleep 9'"],
     [71, 70, '??', 'claude'],
   ]));
-  assert.deepEqual(locate(71, processes, []), { tab: null, screenName: null, jobId: null });
+  assert.deepEqual(locate(71, processes, []), { tab: null, screenName: null, jobId: null, tmux: null });
 });
 
 // --- the Terminal adapter ---
@@ -133,10 +133,10 @@ test('terminal list: each session where locate found it, with its id, title and 
 
   assert.deepEqual(live.map(({ id, adapter }) => [id, adapter]), [['plain', 'terminal'], ['cca', 'terminal'], ['job', 'terminal'], ['loose', 'terminal']]);
   assert.deepEqual(live.map(({ handle }) => handle), [
-    { tab: tabs[0], screenName: null, jobId: null },
-    { tab: tabs[1], screenName: 'agent-3', jobId: null },
-    { tab: tabs[2], screenName: null, jobId: 'e5469e7e' },
-    { tab: null, screenName: null, jobId: null },
+    { tab: tabs[0], screenName: null, jobId: null, tmux: null },
+    { tab: tabs[1], screenName: 'agent-3', jobId: null, tmux: null },
+    { tab: tabs[2], screenName: null, jobId: 'e5469e7e', tmux: null },
+    { tab: null, screenName: null, jobId: null, tmux: null },
   ]);
   // A tab titled after its screen, or "Terminal", says nothing about the session.
   assert.deepEqual(live.map(({ title }) => title), ['Plain', '', '', '']);
@@ -158,7 +158,7 @@ test('terminal list: the front tab is last while another app is in front, and a 
   const terminal = createTerminal({ ...terminalApp, listTabs: async () => Promise.reject(new Error('no Terminal')) });
   const { entries: live } = await terminal.list(shared([[10, 1, 'ttys005', 'claude']], [file('a', 10)]));
   assert.equal(terminal.failed, true);
-  assert.deepEqual(live[0].handle, { tab: null, screenName: null, jobId: null });
+  assert.deepEqual(live[0].handle, { tab: null, screenName: null, jobId: null, tmux: null });
 });
 
 test('terminal list: two processes that resume one session make one entry, the one in a tab', async () => {

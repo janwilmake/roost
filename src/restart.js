@@ -60,7 +60,10 @@ export function restartScene(loaded, order, titleOf, hadWork) {
   return { targets, others: otherTabs(loaded, targets) };
 }
 
-/** The tabs that run something other than a restarted session, with the processes on them; a `screen -r` tab is a viewer. */
+/**
+ * The tabs that run something other than a restarted session, with the processes on them; a `screen -r` or tmux client
+ * tab is a viewer: what runs in it keeps running.
+ */
 export function otherTabs({ tabs, processes }, targets) {
   const sessionTtys = new Set(targets.map((target) => target.tty));
   return tabs
@@ -71,7 +74,7 @@ export function otherTabs({ tabs, processes }, targets) {
       // The tab is named after the job its shell started, not after a helper that runs on the tab for a moment.
       const jobs = running.filter((proc) => !shells.has(proc.pid));
       const shown = jobs.find((proc) => shells.has(proc.ppid)) ?? jobs[0];
-      return { tty: tab.tty, pids: running.map((proc) => proc.pid), command: (shown?.command ?? tab.title).slice(0, 60), viewer: /^(?:\S*\/)?screen\s/.test(shown?.command ?? '') };
+      return { tty: tab.tty, pids: running.map((proc) => proc.pid), command: (shown?.command ?? tab.title).slice(0, 60), viewer: /^(?:\S*\/)?(?:screen\s|tmux(?:\s|$))/.test(shown?.command ?? '') };
     })
     .filter((tab) => tab.pids.length);
 }
