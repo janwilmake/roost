@@ -78,6 +78,9 @@ test('socketOf: -S, else -L or default in tmux\'s folder; flags after the comman
   assert.equal(socketOf('tmux new -s work', where), '/private/tmp/tmux-501/default');
   assert.equal(socketOf('/opt/homebrew/bin/tmux -L work new -s x', where), '/private/tmp/tmux-501/work');
   assert.equal(socketOf('tmux -2uLwork', where), '/private/tmp/tmux-501/work');
+  // Every flag of tmux without a value (getopt "2c:CDdf:hlL:NqS:T:uUvV") can come before one with a value.
+  assert.equal(socketOf('tmux -qL work', where), '/private/tmp/tmux-501/work');
+  assert.equal(socketOf('tmux -dUS /s/sock', where), '/s/sock');
   assert.equal(socketOf('tmux -f /x/tmux.conf -S /s/sock attach', where), '/s/sock');
   assert.equal(socketOf('tmux new -s x -L notaflag', where), '/private/tmp/tmux-501/default');
 });

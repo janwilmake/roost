@@ -59,7 +59,7 @@ export function socketOf(command, { uid = process.getuid?.() ?? 0, tmpdir = proc
   let name = 'default';
   for (let i = 0; i < words.length && words[i].startsWith('-'); i += 1) {
     // Flags with a value: -c, -f, -L, -S and -T, also glued to their value or after other flags (-2uL name).
-    const flag = /^-[2CDlNuVv]*([cfLST])(.*)$/.exec(words[i]);
+    const flag = /^-[2CDdhlNqUuVv]*([cfLST])(.*)$/.exec(words[i]);
     if (!flag) continue;
     const value = flag[2] || words[++i];
     if (flag[1] === 'S') return value;
