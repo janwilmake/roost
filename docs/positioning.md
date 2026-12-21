@@ -1,69 +1,46 @@
 # Who Roost is for
 
+Roost is the Dock for your agents.
+
 ## The customer
 
-One person who runs five or more Claude Code sessions at the same time, in Terminal, on a Mac.
+Someone who runs five or more agents at once, across apps, subscriptions or machines: a founding engineer, a solo founder, a small team.
 
-The typical user is a founding engineer or a solo founder. They use Claude Code for more than code: a release, a customer thread, a support ticket, an ops check. Each of these lives in its own long-running session. Many of them spawn more sessions with an orchestrator, and work on two screens.
+They use agents for more than code: a release, a customer thread, a support ticket, an ops check. Each of these lives in its own long-running session.
 
-You can see this user from far away: ten black Terminal windows, Cmd+` to cycle through them, and a session that waited an hour for one "yes".
-
-Roost is not for:
-
-- People with one or two sessions. Terminal tabs are enough.
-- People who work in an IDE, the Claude desktop app or the web. They have a session list already.
-- Teams that want a shared view of each other's agents. Roost is one person, one Mac.
+You can see this user from far away: ten windows that look the same, Claude in the terminal and in the browser, two subscriptions, a server that works overnight, and a session that waited an hour for one "yes".
 
 ## The problem
 
-At five sessions, the bottleneck is no longer Claude. It is the person.
+At five agents, the bottleneck is no longer the model. It is the person.
 
-1. **A waiting agent does nothing.** A session that asks a question stops until you answer. With ten windows, you do not see which one asks. The cost is invisible, so nobody measures it.
-2. **The right window is hard to find.** The windows look the same, the titles are cut off, and half of them are on the other screen.
-3. **Everything has the same weight.** A customer thread and a test run are both one window. The window list has no priority.
-4. **You forget what a session was for.** After a day, "claude" in a tab title tells you nothing.
+1. **No overview, and the time it costs.** You hunt for the right window. You don't see which agent waits for you, and an agent that waits for you does nothing. The cost is invisible, so nobody measures it.
+2. **Too many apps and subscriptions.** Agents run in Terminal, Claude Desktop, T3 Code, browser tabs, cloud sessions and servers, under two or three subscriptions and several models: Opus, Astra, Neon. Each app keeps its own list. None shows them all.
+3. **Your teammates' agents are out of sight.** You have no idea what they are doing, or which one waits for you.
 
 ## The promise
 
 **Never leave an agent waiting.**
 
-Roost puts every Claude Code session on the edge of your screen as an app icon. A red dot means it needs you. One click brings its window to the front.
+Roost puts every agent you run, in any app, on any model, on any machine, and your team's too, in one strip at the edge of your screen. A red dot means one waits for you. One click brings it forward.
 
 ## Why it works
 
-1. **Triage at a glance.** Red dot: needs you. Orange spinner: working. Nothing: quiet. You see this without leaving the window you are in.
-2. **One click, the right window.** The window comes forward and flashes, also on the other screen.
-3. **Faces, not titles.** A session about a customer shows the person you talk to there, and a vendor shows its logo. People recognize a face faster than they read a title. The agents set the pictures themselves, so this costs you nothing.
-4. **Your order.** Drag the icons like the Dock. Group them in topics, for example "Customers".
-5. **Nothing to migrate.** Roost reads the session files that Claude Code already writes. You keep your terminal, your orchestrator and your habits. There is no wrapper, no tmux and no new way to start a session. The + tile is there if you want it.
-6. **Local only.** No account, no cloud, and nothing leaves the Mac.
+1. **Triage at a glance.** Red dot: waits for you. Orange spinner: working. Nothing: quiet. You see it without leaving the window you are in.
+2. **One click, the right window.** The session comes forward in its own app, also on the other screen.
+3. **Every app.** Claude Code in Terminal and `screen`, Claude Desktop, T3 Code, and claude.ai tabs in the browser. The + tile starts a new session in any of them.
+4. **Any model.** T3 Code brings Astra, Neon and other models next to Opus, on the same strip.
+5. **Cloud sessions.** The Roost connector, added once in claude.ai, gives cloud sessions and chats their own tile.
+6. **Every machine.** Your Linux servers run `roost-host` and show their sessions on your strip. A session on another machine opens through its Remote Control link, in the browser.
+7. **Every account.** Roost knows each Claude login on the Mac and labels it Team, with a DPA, or Personal. A folder rule keeps a customer's work on a Team account.
+8. **Continue On.** When a subscription hits its limit, the tile shows it. The session continues under another account or another model, from its handoff brief: goal, what is done, decisions, open items, next step.
+9. **Your team on the same strip.** Share sessions with a circle. Watch a teammate's session, suggest a prompt, take it over, or hand yours to them with its brief. Their tile turns red only when it waits on you.
+10. **Faces, not titles, in your order.** A customer session shows the person you talk to, and the agents set the pictures themselves. Drag the tiles like the Dock and group them in topics.
+11. **Nothing to migrate.** A session stays in its own app. Roost finds it there; you keep your habits.
+12. **Local first.** Nothing leaves the Mac until you share with a circle, and what you share is end-to-end encrypted.
 
-## Other ways to solve it
+## What Roost is not for
 
-| Alternative                                    | What it lacks                                                                         |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Terminal tabs and Cmd+`                        | No status and no priority.                                                            |
-| tmux with a status line                        | You must move every session into tmux. The status is text.                            |
-| A notification from a Claude Code hook         | It disappears. There is no overview and no order.                                     |
-| Tools that run the agents for you              | You start sessions inside the tool. Roost adopts the sessions you already have.       |
-| The session list in the Claude app or web      | It takes you out of the terminal.                                                     |
-
-## Risks
-
-- **Anthropic ships a session overview in Claude Code.** This is the biggest risk. Roost stays small and adds no lock-in, so a user loses nothing when that day comes.
-- **The session files are not documented.** An update of Claude Code can break the list. The fix is in one file, `src/sessions.js`.
-- **The audience is small today.** Few people run ten agents at once. That number grows with every better model.
-- **Only macOS and Terminal.app.** iTerm2, Ghostty and other agent CLIs, such as Codex, are the next steps if users ask for them.
-
-## How we know it works
-
-The measure is the time between "needs me" and the moment the user opens the session. Roost can log both events on the Mac. It does not measure this yet.
-
-## Model
-
-Open source, paid app. The code is MIT on GitHub; the ready-made app costs $49 once, for one person on all their Macs, with every 1.x update.
-
-- **Free for 14 days** with every session, then free for up to 3 sessions. A user with one to three sessions is not the customer and keeps Roost for free, which keeps word of mouth going. The day they run a fourth session they are the customer.
-- **One-time, not a subscription.** Roost depends on undocumented Claude Code files and on Anthropic not shipping its own overview. A buyer takes less risk with one payment.
-- **$49, not $99.** The buyer pays $100 to $200 a month for Claude. $49 is an impulse buy next to that; $99 asks for a second thought for a strip of icons. Raise the price once there are reviews, or add a team license.
-- **Builders can compile it themselves.** They are rarely the buyers, and they file the best issues.
+- **One or two sessions.** Terminal tabs are enough.
+- **Running agents for you.** A session stays in its own app. Roost shows it and brings it forward; it does not replace the app.
+- **A Windows or Linux desktop.** The strip runs on a Mac. A Linux server shares its sessions, without a strip.
