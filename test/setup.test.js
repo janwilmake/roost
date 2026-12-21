@@ -34,3 +34,16 @@ test('setup keeps a hook from a clone', async () => {
   assert.deepEqual([settings.hooks.UserPromptSubmit.length, settings.hooks.Stop.length, settings.hooks.StopFailure.length], [1, 1, 1]);
   assert.ok((await setup('/x', '/node', home)).includes('Kept the picture hook.'));
 });
+
+test('a run that adds StopFailure to an older install keeps the settings from before Roost', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'roost-setup-'));
+  await mkdir(join(home, '.claude'));
+  const original = JSON.stringify({ model: 'opus' });
+  await writeFile(join(home, '.claude', 'settings.json'), original);
+  await writeFile(join(home, '.claude', 'settings.json.before-roost'), original);
+  const hook = { hooks: [{ type: 'command', command: '"/x/bin/picture-hook.sh"', timeout: 5 }] };
+  await writeFile(join(home, '.claude', 'settings.json'), JSON.stringify({ model: 'opus', hooks: { UserPromptSubmit: [hook], Stop: [hook] } }));
+  await setup('/x', '/node', home);
+  assert.equal(JSON.parse(await readFile(join(home, '.claude', 'settings.json'), 'utf8')).hooks.StopFailure.length, 1);
+  assert.equal(await readFile(join(home, '.claude', 'settings.json.before-roost'), 'utf8'), original);
+});
