@@ -253,7 +253,9 @@ before(async () => {
   const saved = [
     desktopFile('1', { cwd: scratch, title: 'Running one' }),
     desktopFile('2', { cwd: project, title: 'Project work', bridgeSessionIds: ['session_01Desk'] }),
-    desktopFile('3', { cwd: scratch, interruptedAwaitingPerson: true, interruptedByQuitAt: now - 60_000 }),
+    // Its last turn edge comes before the interruption by a minute: desktopFile reads the clock again, so the same
+    // offset from `now` could land a millisecond after it.
+    desktopFile('3', { cwd: scratch, interruptedAwaitingPerson: true, interruptedByQuitAt: now - 60_000, lastTurnEdgeAt: now - 120_000 }),
     desktopFile('4', { cwd: scratch, lastFocusedAt: now - 1000 }),
     desktopFile('5', { cwd: scratch, lastActivityAt: now - RECENT_MS - 1000, lastTurnEdgeAt: now - RECENT_MS - 1000, lastFocusedAt: now - RECENT_MS - 1000, createdAt: now - RECENT_MS - 2000 }),
     desktopFile('6', { cwd: scratch, isArchived: true }),
