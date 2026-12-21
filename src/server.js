@@ -32,7 +32,7 @@ import { shellChildren, stopSession } from './restart.js';
 import { configDirOf, continuePrompt, copySession, findTranscript, limitHolds, limitMark } from './continue-on.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
-import { listProcesses } from './adapters/shell.js';
+import { listProcesses, oneLine } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
 import { applyTiles, approvePage, createMcp, forgetTile, grokBotCommand, page, PAGE_HEADERS } from './mcp.js';
 import { photoDataUrl } from './photo.js';
@@ -726,9 +726,20 @@ function canSend(session) {
   return session.file.pid !== null && Boolean(session.handle?.tab || session.handle?.screenName || session.handle?.tmux) && Boolean(adapterOf(session)?.sendText);
 }
 
-/** Claude works or asks a question: typed text would land in that turn or answer the question. */
+/**
+ * Claude is not waiting for a prompt: it works, asks a question, runs a shell command, or has a status Roost does not
+ * know. Typed text would land in that turn, answer the question or go to the shell.
+ */
 function isWorking(file) {
-  return ['busy', 'waiting'].includes(file.status) || Boolean(file.waitingFor);
+  return file.status !== 'idle' || Boolean(file.waitingFor);
+}
+
+/**
+ * Why Roost does not type this prompt, or null. Claude Code runs a prompt that starts with `!` as a shell command, with
+ * no permission asked, so Roost never sends one: it checks the line as the adapters type it.
+ */
+function promptRefusal(text) {
+  return oneLine(text).trim().startsWith('!') ? 'A prompt that starts with ! runs as a shell command in Claude Code, without asking, so Roost does not send it.' : null;
 }
 
 /** A running session in a Terminal tab, a screen or a tmux pane, which Roost may type /remote-control into now. */
@@ -741,7 +752,9 @@ function canTypeRemoteControl(session, now) {
  * circles or the Roost connector. Refused while Claude works or asks a question.
  */
 async function sendToSession(id, text) {
-  if (typeof text !== 'string' || !text.trim() || text.length > MAX_SEND) return { status: 400, body: { error: 'Bad text' } };
+  if (typeof text !== 'string' || !oneLine(text).trim() || text.length > MAX_SEND) return { status: 400, body: { error: 'Bad text' } };
+  const refused = promptRefusal(text);
+  if (refused) return { status: 400, body: { error: refused } };
   const session = await findLive(id);
   if (!session || !canSend(session)) return { status: 409, body: { error: 'Roost can only type into a running session in a Terminal tab, a screen or a tmux pane.' } };
   if (isWorking(session.file)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session, or asks a question. Send once it waits for you.' } };
@@ -872,6 +885,8 @@ const cloud = await createCloud({
       if (!session) throw Object.assign(new Error('This session is not running. Open it first.'), { status: 409 });
       const adapter = adapterOf(session);
       if (!adapter.sendText) throw Object.assign(new Error('This session cannot take a prompt from Roost.'), { status: 409 });
+      const refused = promptRefusal(text);
+      if (refused) throw Object.assign(new Error(refused), { status: 409 });
       await adapter.sendText(session, text);
     },
     /** Stores the tiles the connector picked up; the next poll shows them. */
@@ -1173,7 +1188,7 @@ async function handleApi(req, url) {
   if (action === 'quit') return quitSession(id);
   if (action === 'continue-on') return continueOn(id, body);
   if (action === 'limit') return markLimit(id, body);
-  if (action === 'send') return sendToSession(id, body.text);
+  if (action === 'send') return sendToSession(id, body?.text);
   if (action === 'ask-brief') return sendToSession(id, BRIEF_PROMPT);
   if (action === 'brief') return setBrief(id, body);
   if (action === 'remove') {

@@ -122,7 +122,7 @@ jq -n --arg brief "$BRIEF" '{brief: $brief}' |
 
 ## Send a prompt to a session
 
-`POST /api/sessions/<id>/send` with `{"text": "..."}` types the text into the session and sends it, as if the user typed it. A line break becomes a space; at most 4,000 characters. It works for a running session in a Terminal tab, a screen or a tmux pane (`canSend` in `GET /api/sessions`), and answers 409 for any other session and while Claude works or asks a question. Only the local API sends: never the circles or the Roost connector.
+`POST /api/sessions/<id>/send` with `{"text": "..."}` types the text into the session and sends it, as if the user typed it. A line break becomes a space, and other control characters are left out; at most 4,000 characters. A prompt that starts with `!`, which Claude Code runs as a shell command without asking, is refused. It works for a running session in a Terminal tab, a screen or a tmux pane (`canSend` in `GET /api/sessions`), and answers 409 for any other session and whenever Claude is not idle: while it works, asks a question or runs a shell command. Only the local API sends: never the circles or the Roost connector.
 
 ```bash
 jq -n --arg text 'Run the tests and post your notes.' '{text: $text}' |

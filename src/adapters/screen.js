@@ -3,7 +3,7 @@
 // through Watch or Take over.
 import { restartAll, restartPlan } from '../restart.js';
 import { claudeCommand } from '../accounts.js';
-import { findScreenName, quitClaude, quote, run, START_ARGS } from './shell.js';
+import { findScreenName, oneLine, quitClaude, quote, run, START_ARGS } from './shell.js';
 import { runsInT3 } from './t3.js';
 
 const refused = (message) => Object.assign(new Error(message), { status: 409 });
@@ -60,7 +60,7 @@ export const screen = {
   /** Types a line into the session's screen, and sends it. */
   async sendText({ handle: { screenName } }, text) {
     if (!screenName) throw new Error('This session is not in a screen.');
-    await run('screen', ['-S', screenName, '-p', '0', '-X', 'stuff', `${text.replace(/\s*\n\s*/g, ' ')}\r`]);
+    await run('screen', ['-S', screenName, '-p', '0', '-X', 'stuff', `${oneLine(text)}\r`]);
   },
 
   quit: (session, processes) => quitClaude(session, processes, async () => {}),

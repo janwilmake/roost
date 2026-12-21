@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { BRIEF_GRACE_MS, BRIEF_PROMPT, briefIsCurrent, continueInPrompt, MAX_BRIEF, validBrief } from '../src/brief.js';
 import { startCommand } from '../src/adapters/codex-app.js';
+import { oneLine } from '../src/adapters/shell.js';
 import { newSessionUrl } from '../src/adapters/desktop.js';
 import { readTile } from '../src/mcp.js';
 
@@ -138,6 +139,13 @@ test('Codex takes its first prompt from a file its shell reads, which runs nothi
   }
 });
 
+test('what Roost types is one line of plain characters: no Esc, carriage return or other control character', () => {
+  assert.equal(oneLine('a\nb\r\n\r\nc\rd\te'), 'a b c d e');
+  // The end of a bracketed paste, a CSI in its C1 form, Ctrl-C, Ctrl-D, Ctrl-U and DEL: all gone.
+  assert.equal(oneLine('x\u001b[201~y\u009b2J\u0003\u0004\u0015\u007fz'), 'x[201~y2Jz');
+  assert.equal(oneLine('héllo ✳ 日本'), 'héllo ✳ 日本');
+});
+
 test("Claude Desktop's link puts the first prompt in the new session's prompt box", () => {
   const url = new URL(newSessionUrl('/Users/me/my work&x', 'Hi & bye?\n#2'));
   assert.equal(url.searchParams.get('folder'), '/Users/me/my work&x');
@@ -262,7 +270,12 @@ test('Send types into a running session in a screen, only through the local API,
   // No screen, Terminal tab or tmux pane: nothing to type into.
   assert.match((await api(`/api/sessions/${PLAIN}/send`, { text: 'hi' })).body.error, /can only type into/);
   assert.equal((await api('/api/sessions/59999999-2222-4333-8444-555555555555/send', { text: 'hi' })).status, 409);
-  for (const extra of [{ status: 'busy' }, { status: 'waiting' }, { waitingFor: 'approve Bash' }]) {
+  // Claude Code runs a prompt that starts with ! as a shell command, without asking.
+  for (const text of ['!touch pwned', '  !touch pwned', '\u001b!touch pwned', '\n!touch pwned']) {
+    assert.match((await api(`/api/sessions/${SCREENED}/send`, { text })).body.error, /runs as a shell command/, JSON.stringify(text));
+  }
+  // A status Roost does not know, or none, counts as not waiting for a prompt: a `shell` would take the text as a command.
+  for (const extra of [{ status: 'busy' }, { status: 'waiting' }, { waitingFor: 'approve Bash' }, { status: 'shell' }, { status: undefined }]) {
     setScreened(extra);
     assert.match((await api(`/api/sessions/${SCREENED}/send`, { text: 'hi' })).body.error, /middle of a turn/, JSON.stringify(extra));
   }
@@ -270,6 +283,10 @@ test('Send types into a running session in a screen, only through the local API,
   assert.equal((await api(`/api/sessions/${SCREENED}/send`, { text: 'Say hello\nto Roost' })).status, 200);
   await screenShows('Say hello to Roost');
   assert.equal(screenText().includes('evil'), false);
+  assert.equal(screenText().includes('pwned'), false);
+  // A carriage return would send early, and Esc would start a key sequence: neither reaches the session.
+  assert.equal((await api(`/api/sessions/${SCREENED}/send`, { text: 'one\rtwo\u001b[201~three' })).status, 200);
+  await screenShows('one two[201~three');
   const snapshot = await snapshotWhen((body) => tile(body, SCREENED) && tile(body, PLAIN));
   assert.deepEqual([tile(snapshot, SCREENED).canSend, tile(snapshot, PLAIN).canSend], [true, false]);
   // Write Handoff Brief sends Roost's request.

@@ -12,6 +12,13 @@ export const run = (file, args, options = {}) => execFileAsync(file, args, { env
 
 export const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
+/**
+ * Text that Roost types into a terminal, as one line of plain characters: a line break or a tab becomes a space, and
+ * every other control character (Esc, a carriage return, the C1 codes) goes. So the text can neither send early nor
+ * make a key sequence, such as the end of a bracketed paste.
+ */
+export const oneLine = (text) => text.replace(/\s*[\r\n]\s*/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, (char) => (char === '\t' ? ' ' : ''));
+
 // The flags a session from the + tile starts with. None by default; the app passes its claudeArgs setting.
 export const START_ARGS = (process.env.ROOST_CLAUDE_ARGS ?? '').split(/\s+/).filter(Boolean);
 
