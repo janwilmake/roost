@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
+import { loginCommand } from '../src/adapters/terminal-app.js';
 import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, refusal, uninstallHooks } from '../src/accounts.js';
 
 const MINE = '11111111-aaaa-4333-8444-555555555555';
@@ -224,6 +225,18 @@ test('Add account takes only a name claude-team-proxy takes, and needs Terminal'
   const headless = await api('/api/accounts/login', { name: 'hyre' });
   assert.equal(headless.status, 409);
   assert.match(headless.body.error, /claude login hyre/);
+});
+
+test('Add Account runs claude login only through claude-team-proxy; plain Claude Code would take it as a prompt', () => {
+  const shells = join(dir, 'login-shells');
+  for (const [kind, body] of [['proxy', '#!/bin/bash\ncase "$1" in __statusline) ;; esac\necho "proxy: $*"\n'], ['plain', '#!/bin/sh\necho "a session with the prompt: $*"\n']]) {
+    mkdirSync(join(shells, kind), { recursive: true });
+    writeFileSync(join(shells, kind, 'claude'), body);
+    chmodSync(join(shells, kind, 'claude'), 0o755);
+  }
+  const runIn = (kind) => execFileSync('/bin/zsh', ['-fc', loginCommand('hyre')], { env: { PATH: `${join(shells, kind)}:/usr/bin:/bin` } }).toString();
+  assert.equal(runIn('proxy'), 'proxy: login hyre\n');
+  assert.equal(runIn('plain'), 'Add Account needs claude-team-proxy: https://github.com/janwilmake/claude-team-proxy\n');
 });
 
 test('a DPA mark covers its folder and the folders in it, however the path is written, also after a rename', async () => {

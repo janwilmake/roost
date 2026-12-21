@@ -152,9 +152,20 @@ export async function closeTab(tab) {
   return stdout.trim();
 }
 
+const PROXY = 'https://github.com/janwilmake/claude-team-proxy';
+
+/**
+ * `claude login <name>` for the shell, once the `claude` there is claude-team-proxy's (the script with its `__statusline`
+ * command). Plain Claude Code would take `login <name>` as the first prompt of a new session.
+ */
+export function loginCommand(name) {
+  const proxy = 'p=$(command -v claude); [ -f "$p" ] && [ "$(head -c 2 "$p")" = "#!" ] && grep -q __statusline "$p"';
+  return `if ${proxy}; then claude login ${quote(name)}; else echo ${quote(`Add Account needs claude-team-proxy: ${PROXY}`)}; fi`;
+}
+
 /** Opens a new Terminal window that runs `claude login <name>`: claude-team-proxy adds the login, and Roost sees no token. */
 export async function loginClaude(name) {
-  const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, ['claude', 'login', quote(name)].join(' ')], { timeout: 5000 });
+  const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, loginCommand(name)], { timeout: 5000 });
   return parseBounds(stdout);
 }
 
