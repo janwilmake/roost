@@ -729,9 +729,10 @@ test('a Grok Bot tile shows as Grok Bot with its mark, and never opens through t
 });
 
 test('Disconnect ends the sign-ins, drops the tiles and stops the pick-up', async () => {
-  const picked = acks.length;
   assert.ok(tile((await api('/api/sessions')).body, 'session_01Cloud'));
   const result = await api('/api/cloud/mcp/disconnect', {});
+  // A pick-up that started before the Disconnect may still land, one at most: they run one after another.
+  const picked = acks.length;
   assert.equal(result.status, 200);
   assert.equal(result.body.mcp, false);
   assert.deepEqual(disconnects, ['/api/cloud/mcp/tokens']);
