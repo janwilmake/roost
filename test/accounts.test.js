@@ -279,6 +279,10 @@ test('a start through another spelling of a marked folder is refused; the mark i
   writeFileSync(join(home, '.claude-team', 'login-pin'), '');
   assert.equal((await api('/api/start', { cwd: join(dpa, 'repo'), account: 'team' })).status, 409);
   writeFileSync(join(home, '.claude-team', 'login-pin'), `${TEAM_ORG} team\n`);
+  // Another app's session (Claude Desktop, T3 Code, Codex) runs on an account Roost cannot see: no start there.
+  const other = await api('/api/start', { via: 'desktop', id: 'new', cwd: join(dir, 'customer-link', 'repo') });
+  assert.equal(other.status, 409);
+  assert.match(other.body.error, /Roost cannot tell which account another app uses/);
   // Only a folder that exists can be marked.
   assert.equal((await api('/api/dpa-folder', { path: join(dir, 'gone'), on: true })).status, 400);
 });

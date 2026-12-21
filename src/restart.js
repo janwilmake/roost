@@ -41,6 +41,7 @@ export function restartTargets({ live, processes }, order, titleOf, hadWork) {
       pid: file.pid,
       cwd: file.cwd,
       // The account's profile it ran on: it comes back on the same one.
+      account: file.roostAccount ?? null,
       configDir: file.roostConfigDir ?? null,
       args: restartArgs(processes.get(file.pid)?.command ?? ''),
       tty: tab.tty,
@@ -86,21 +87,27 @@ export function restartPlan({ targets, others }) {
   };
 }
 
-/** Starts the restart and answers at once: the work goes on after Terminal, and the client that asked, have quit. */
-export function restartAll(scene, { wait = false, force = false, collect, liveIds, logFile }) {
+/**
+ * Starts the restart and answers at once: the work goes on after Terminal, and the client that asked, have quit.
+ * `refusals` holds, by session id, why a session may not come back (a folder that requires a DPA on an account without
+ * one): then nothing restarts. `refuse(target)` asks it again for each session just before it comes back.
+ */
+export function restartAll(scene, { wait = false, force = false, collect, liveIds, logFile, refusals = new Map(), refuse = async () => null }) {
   if (running) return { status: 409, body: { error: 'A restart is already running.' } };
   if (!scene.targets.length) return { status: 409, body: { error: 'No Claude session runs in a Terminal tab.' } };
+  const refused = scene.targets.find((target) => refusals.has(target.id));
+  if (refused) return { status: 409, body: { error: `${refused.title} would not come back: ${refusals.get(refused.id)} Quit it first, then restart.` } };
   const plan = restartPlan(scene);
   if (plan.busy.length && !wait && !force) return { status: 409, body: { error: 'Some sessions are working. Ask again with wait or force.', ...plan } };
   running = true;
   const log = (line) => appendFile(logFile, `${new Date().toISOString()} ${line}\n`).catch(() => {});
-  run({ wait, collect, liveIds, log })
+  run({ wait, collect, liveIds, log, refuse })
     .catch((error) => log(`failed: ${error.message}`))
     .finally(() => (running = false));
   return { status: 202, body: { ...plan, running: true } };
 }
 
-async function run({ wait, collect, liveIds, log }) {
+async function run({ wait, collect, liveIds, log, refuse }) {
   let { targets } = await collect();
   const waitUntil = Date.now() + WAIT_MAX_MS;
   while (wait && targets.some((target) => target.busy)) {
@@ -139,19 +146,24 @@ async function run({ wait, collect, liveIds, log }) {
   await until(terminalRunning, LAUNCH_WAIT_MS);
   await delay(2000);
 
-  await openAll(targets, log);
+  await openAll(targets, log, refuse);
   log(`resumed ${targets.length} sessions, ${targets.filter((target) => target.rearm).length} with the prompt to start their work again`);
 
   for (const round of ['missing', 'still missing']) {
     const missing = await missingSessions(targets, liveIds);
     if (!missing.length) return log('every session is back');
     log(`${round}: ${missing.map((target) => target.id).join(' ')}`);
-    if (round === 'missing') await openAll(missing, log);
+    if (round === 'missing') await openAll(missing, log, refuse);
   }
 }
 
-async function openAll(targets, log) {
+async function openAll(targets, log, refuse) {
   for (const target of targets) {
+    const why = await refuse(target).catch((error) => error.message);
+    if (why) {
+      log(`did not resume ${target.id}: ${why}`);
+      continue;
+    }
     if (target.rearm) await waitForSlot();
     await startClaude(target.cwd, target.id, target.args, target.rearm ? REARM_PROMPT : '', START_TIMEOUT_MS, target.configDir).catch((error) => log(`could not resume ${target.id}: ${error.message}`));
     await delay(START_GAP_MS);

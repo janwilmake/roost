@@ -6,6 +6,7 @@ import * as terminalApp from '../src/adapters/terminal-app.js';
 import { cleanTitle, parseBounds, parseTabs, workingTabCount } from '../src/adapters/terminal-app.js';
 import { screen } from '../src/adapters/screen.js';
 import { mergeLists } from '../src/adapters/index.js';
+import { restartTargets } from '../src/restart.js';
 import * as browserApp from '../src/adapters/browser-app.js';
 import { createBrowser, cleanTitle as cleanPageTitle, parseTabs as parseBrowserTabs, remoteControlUrl, sessionOfTab } from '../src/adapters/browser.js';
 
@@ -287,6 +288,24 @@ test('terminal refresh: plans from the tabs in `held`, and lists again through `
   }
   assert.equal(asked, 1);
   assert.deepEqual(screen.refresh({ sessions: [] }, {}).body, { error: 'No Claude session runs in a Terminal tab.' });
+});
+
+test('terminal refresh: a session that may not come back where it runs stops the whole restart, before anything stops', async () => {
+  const rows = [[10, 1, 'ttys005', 'claude']];
+  const output = tabOutput(true, [[1, 1, '/dev/ttys005', 'true', 'true', '✳ Roost']]);
+  const terminal = terminalWith(output);
+  const loaded = shared(rows, [file('a', 10, { roostAccount: 'max', roostConfigDir: '/h/.claude-max' })]);
+  const { entries, windows } = await terminal.list(loaded, { fresh: true });
+  const held = { sessions: entries, windows, processes: (await loaded).processes, order: ['a'], titleOf: () => 'Customer work', hadWork: () => false };
+  let asked = 0;
+  const again = async () => {
+    asked += 1;
+    throw new Error('test: must not run');
+  };
+  const refused = terminal.refresh(held, { again, refusals: new Map([['a', '/x requires an account with a DPA.']]), logFile: '/nonexistent-roost-test/restart.log' });
+  assert.deepEqual(refused, { status: 409, body: { error: 'Customer work would not come back: /x requires an account with a DPA. Quit it first, then restart.' } });
+  assert.equal(asked, 0);
+  assert.deepEqual(restartTargets({ live: entries, processes: (await loaded).processes }, ['a'], () => '', () => false).map(({ account, configDir }) => [account, configDir]), [['max', '/h/.claude-max']]);
 });
 
 // --- every adapter ---

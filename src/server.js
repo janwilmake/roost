@@ -687,6 +687,11 @@ async function resumeSession(id) {
  */
 async function startSession({ cwd, via, id, account }) {
   const goodFolder = async () => typeof cwd === 'string' && cwd.length <= 1024 && isAbsolute(cwd) && (await isFolder(cwd));
+  if (via && cwd != null) {
+    // Roost cannot tell which account another app runs on, so it counts as one without a DPA.
+    const covered = (await goodFolder()) && (await dpaMarkOf(store.state.dpaFolders, cwd));
+    if (covered) return { status: 409, body: { error: `${covered.at} requires a Claude account with a DPA (Team or Enterprise). Roost cannot tell which account another app uses, so it did not start it. Start Claude there on a Team or Enterprise account.` } };
+  }
   if (via) {
     const start = activeAdapters().find((adapter) => adapter.name === via)?.starts?.find((candidate) => candidate.id === id);
     if (!start) return { status: 404, body: { error: 'Unknown start' } };
@@ -860,8 +865,16 @@ async function handleApi(req, url) {
   }
   if (url.pathname === '/api/resume') return resumeSession(body.id);
   if (url.pathname === '/api/restart-all') {
-    const options = { wait: body.wait === true, force: body.force === true, again: heldSessions, liveIds: liveSessionIds, logFile: join(HOME, 'restart.log') };
-    return main.refresh(await heldSessions(), options);
+    const held = await heldSessions();
+    // A session runs in a folder that requires a DPA on an account without one: a restart would resume it there.
+    const refusals = new Map();
+    for (const { id, file } of held.sessions) {
+      const { error } = await profileFor(file.roostAccount, file.cwd);
+      if (error) refusals.set(id, error);
+    }
+    const refuse = async ({ account, cwd }) => (await profileFor(account, cwd)).error ?? null;
+    const options = { wait: body.wait === true, force: body.force === true, again: heldSessions, liveIds: liveSessionIds, logFile: join(HOME, 'restart.log'), refusals, refuse };
+    return main.refresh(held, options);
   }
 
   const topicRoute = /^\/api\/topics\/([\w-]+)(?:\/(delete|snooze|wake))?$/.exec(url.pathname);
