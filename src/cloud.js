@@ -196,8 +196,10 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return [...new Set([...(rule ? rule.circles.filter((id) => config.circles[id]) : []), ...strips])];
   }
 
-  // Claude Desktop keeps its sessions: Roost never stops or hands one over.
-  const isDesktop = (id) => local.sessions.some((tile) => tile.id === id && !tile.remote && tile.via === 'desktop');
+  // Claude Desktop and Codex keep their sessions: Roost never stops or hands one over, and a Codex thread has no Claude
+  // transcript to back up.
+  const ownApp = (tile) => tile.via === 'desktop' || tile.via === 'codex';
+  const isDesktop = (id) => local.sessions.some((tile) => tile.id === id && !tile.remote && ownApp(tile));
 
   // A session without a folder, such as a claude.ai tab in the browser or a Claude Desktop session in Desktop's own
   // scratch folder, never goes to a circle, not even a strip circle.
@@ -308,7 +310,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     for (const tile of mine) {
       if (tile.cwd && !repoNames.has(tile.cwd)) repoNames.set(tile.cwd, (await repoOf(tile.cwd).catch(() => null))?.name ?? null);
       // Without a repo a teammate gets no Take Over and Roost saves no backup: a Desktop session is never handed over.
-      tile.repo = tile.via === 'desktop' ? null : (repoNames.get(tile.cwd) ?? null);
+      tile.repo = ownApp(tile) ? null : (repoNames.get(tile.cwd) ?? null);
     }
     for (const circleId of Object.keys(config.circles)) {
       if (!circles.has(circleId)) continue;
@@ -319,7 +321,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         // The picture travels on its own, so a status change does not send it again.
         if (ours) await put(circleId, 'photo', tile.id, shared && tile.photo ? { v: 1, photo: tile.photo } : null);
         // Only a session the circle holds as this user's counts as published: handoffs() may stop it once it is not.
-        if (shared && ours && tile.via !== 'desktop') store.update(tile.id, { publishedPid: tile.pid ?? store.get(tile.id).publishedPid ?? null });
+        if (shared && ours && !ownApp(tile)) store.update(tile.id, { publishedPid: tile.pid ?? store.get(tile.id).publishedPid ?? null });
       }
       for (const topic of local.topics.filter((candidate) => !candidate.remote)) {
         await put(circleId, 'topic', topic.id, (topic.share ?? []).includes(circleId) ? { v: 1, id: topic.id, name: topic.name } : null);
@@ -357,7 +359,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     // Claude Desktop keeps its sessions, and Roost cannot stop one there: it would run on in two places.
     if (isDesktop(sessionId)) {
       await api('POST', `circles/${circleId}/handoffs/${sessionId}`, { body: { action: 'cancel' } }).catch(() => {});
-      throw Object.assign(new Error('A Claude Desktop session cannot be handed over.'), { status: 409 });
+      const codex = local.sessions.some((tile) => tile.id === sessionId && tile.via === 'codex');
+      throw Object.assign(new Error(`A ${codex ? 'Codex' : 'Claude Desktop'} session cannot be handed over.`), { status: 409 });
     }
     const { live } = await actions.liveSessions();
     const running = live.find(({ id }) => id === sessionId);
@@ -517,7 +520,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
    */
   async function backups() {
     for (const tile of local.sessions) {
-      if (tile.remote || tile.via === 'desktop' || !tile.cwd || !tile.repo || tile.awakeStatus === 'working' || tile.status === 'working') continue;
+      if (tile.remote || ownApp(tile) || !tile.cwd || !tile.repo || tile.awakeStatus === 'working' || tile.status === 'working') continue;
       const saved = store.get(tile.id);
       if (saved.handedOff || preparing.has(tile.id) || Date.now() - (saved.backup?.at ?? 0) < BACKUP_EVERY_MS) continue;
       const circleIds = shareOf(tile.id, tile.cwd).filter((id) => circles.get(id)?.members?.some((member) => member.id !== me() && member.permission === 'takeover'));

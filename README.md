@@ -4,7 +4,7 @@
 
 ![Roost demo: hover, a click that brings a window forward, a topic, and a new session](docs/demo.gif)
 
-- **Every app:** Claude Code in Terminal and `screen`, Claude Desktop, T3 Code, and claude.ai tabs in the browser. The + tile starts a session in any of them.
+- **Every app:** Claude Code in Terminal and `screen`, Claude Desktop, Codex, T3 Code, and claude.ai tabs in the browser. The + tile starts a session in any of them.
 - **Any model:** T3 Code brings Astra, Neon and other models next to Opus.
 - **Cloud sessions:** add the Roost connector once in claude.ai, and cloud sessions and chats get their own tile.
 - **Every machine:** your Linux servers run `roost-host`; a session on another machine opens through its Remote Control link.

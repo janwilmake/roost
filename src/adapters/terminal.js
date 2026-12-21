@@ -40,8 +40,8 @@ function findViewerTab(screenName, processes, tabs) {
   return null;
 }
 
-/** A live entry for a Claude session that Terminal shows where `locate` found it. */
-function entry(file, { tab, screenName, jobId }, terminalFront) {
+/** A live entry for a Claude session that Terminal shows where `locate` found it. The Codex adapter makes its own from it. */
+export function entry(file, { tab, screenName, jobId }, terminalFront) {
   return {
     id: file.sessionId,
     adapter: 'terminal',
@@ -118,6 +118,11 @@ export function createTerminal(app = terminalApp) {
         if (!kept || (!kept.handle.tab && found.handle.tab)) bySession.set(found.id, found);
       }
       return { entries: [...bySession.values()], windows: tabs };
+    },
+
+    /** Every tab, as `list` reads it, for another adapter whose sessions run in Terminal, such as Codex. */
+    async tabs({ fresh = false } = {}) {
+      return terminalApp.parseTabs((await (fresh ? refreshTabs() : currentTabs())).stdout);
     },
 
     /**

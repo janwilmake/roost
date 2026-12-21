@@ -7,10 +7,11 @@ const CLOCK_MARGIN_MS = 5000;
 
 const AVATARS = ['🐱', '🦊', '🐙', '🦉', '🐢', '🦔', '🐝', '🦜', '🐳', '🦦', '🐸', '🦥', '🐼', '🦩', '🐌', '🦀'];
 
-export async function readSessionFiles(dir) {
-  const names = (await readdir(dir)).filter((name) => SESSION_FILE.test(name));
+/** The session files in `dir`: Claude's <pid>.json, or the files whose names match `names`, such as Codex's <uuid>.json. */
+export async function readSessionFiles(dir, names = SESSION_FILE) {
+  const found = (await readdir(dir)).filter((name) => names.test(name));
   const files = await Promise.all(
-    names.map(async (name) => {
+    found.map(async (name) => {
       try {
         return JSON.parse(await readFile(join(dir, name), 'utf8'));
       } catch {

@@ -16,7 +16,7 @@ Roost becomes one overview of all your AI work, whatever the model, the app, the
 
 ## The building blocks
 
-**Adapters.** Each app that holds sessions is an adapter: Terminal, `screen`, the browser, Claude Desktop, T3 Code. An adapter lists its sessions, opens one (to the front, or opens it when it is not open yet), refreshes all of them, and can start a new one from the + menu. It can also paint, close, snooze or type into a session, when the app allows it.
+**Adapters.** Each app that holds sessions is an adapter: Terminal, `screen`, the browser, Claude Desktop, Codex, T3 Code. An adapter lists its sessions, opens one (to the front, or opens it when it is not open yet), refreshes all of them, and can start a new one from the + menu. It can also paint, close, snooze or type into a session, when the app allows it.
 
 **The Roost MCP.** A connector at `roostmac.com/mcp`, added once in claude.ai, lets sessions that cannot reach the Mac set their own tile: cloud sessions and chats. Sign-in is approved in the Roost on your Mac; there is no key to copy.
 

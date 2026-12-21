@@ -29,7 +29,7 @@ import {
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { shellChildren, stopSession } from './restart.js';
-import { adapterOf, adapters, browserOn, desktopOn, ICONS, isHeadless, main, mergeLists } from './adapters/index.js';
+import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
@@ -70,7 +70,7 @@ function activeAdapters() {
   return adapters.filter(
     (adapter) =>
       (adapter.name !== 'browser' || browserOn(store.state.browser)) && (adapter.name !== 'desktop' || desktopOn()) && (adapter.name !== 'mcp' || Object.keys(store.state.mcp ?? {}).length > 0),
-  );
+  ).filter((adapter) => adapter.name !== 'codex' || codexOn());
 }
 
 /**

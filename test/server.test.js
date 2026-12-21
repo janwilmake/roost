@@ -141,6 +141,8 @@ before(async () => {
       ROOST_TEST_BROWSER: browserFile,
       // No Claude Desktop here: test/desktop.test.js has its own.
       ROOST_DESKTOP_DIR: join(dir, 'no-desktop'),
+      // No Codex here: test/codex.test.js has its own.
+      ROOST_CODEX: '0',
     },
     stdio: 'ignore',
   });

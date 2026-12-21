@@ -37,6 +37,8 @@ import { screen } from './screen.js';
 import { createTerminal } from './terminal.js';
 import { createBrowser } from './browser.js';
 import { createDesktop } from './desktop.js';
+import { createCodex } from './codex.js';
+import { codexDir, codexHome } from '../codex.js';
 
 // Terminal.app on a Mac; a detached `screen` on a server or with ROOST_HEADLESS=1.
 export const isHeadless = process.env.ROOST_HEADLESS === '1' || process.platform !== 'darwin';
@@ -61,14 +63,25 @@ export function desktopOn() {
   return process.env.ROOST_DESKTOP !== '0' && existsSync(DESKTOP_DIR);
 }
 
+// Codex threads are tiles once Codex is on the Mac: the app's threads from Codex's own files, which needs no permission,
+// and the CLI's from Roost's hooks (`roost codex install-hooks`), which write to CODEX_DIR.
+const CODEX_DIR = codexDir();
+const CODEX_HOME = codexHome();
+
+/** Whether the Codex adapter lists threads: when Codex's folder or Roost's hook folder exists, unless ROOST_CODEX=0. */
+export function codexOn() {
+  return process.env.ROOST_CODEX !== '0' && (existsSync(CODEX_HOME) || existsSync(CODEX_DIR));
+}
+
 /** Every adapter, most specific first: a session shows through the first adapter that lists it. */
-export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createBrowser()];
+export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createCodex({ main, dir: CODEX_DIR, codexHome: CODEX_HOME, scratch: join(homedir(), 'Documents', 'Codex'), headless: isHeadless }), createBrowser()];
 
 /**
  * The pictures an entry's `icon` names, served at /api/icons/<key>. A Desktop tile shows the Claude mark (simple-icons
- * 16.41.0, in Claude's color), not the app's own icon.
+ * 16.41.0, in Claude's color), not the app's own icon. A Codex tile shows the OpenAI mark (site/public/logos/openai.svg),
+ * white on black.
  */
-export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url), 'claude-desktop': new URL('./claude-mark.png', import.meta.url) };
+export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url), 'claude-desktop': new URL('./claude-mark.png', import.meta.url), openai: new URL('./openai-icon.png', import.meta.url) };
 
 export function adapterOf(session) {
   return adapters.find((adapter) => adapter.name === session.adapter);

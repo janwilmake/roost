@@ -4,7 +4,9 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { installCodexHooks } from '../src/codex.js';
 
 const HOME = process.env.ROOST_HOME ?? join(homedir(), '.roost');
 const APP = join(homedir(), 'Applications', 'Roost.app');
@@ -22,7 +24,7 @@ function stop() {
   rmSync(pidFile);
 }
 
-const USAGE = 'Usage: roost [open|stop|restart-all [--wait|--now] [--yes]]';
+const USAGE = 'Usage: roost [open|stop|restart-all [--wait|--now] [--yes]|codex install-hooks]';
 const SERVER = `http://127.0.0.1:${process.env.ROOST_PORT ?? 4777}/api/restart-all`;
 
 /** Quits Terminal and opens every Claude session in it again. Roost's server does the work, so it survives the quit. */
@@ -61,6 +63,10 @@ function fail(message) {
 const command = process.argv[2] ?? 'open';
 if (command === 'stop') stop();
 else if (command === 'restart-all') await restartAll(process.argv.slice(3));
+else if (command === 'codex' && process.argv[3] === 'install-hooks' && process.argv.length === 4) {
+  // Roost's Codex hooks in ~/.codex/hooks.json, so each Codex thread is a tile.
+  console.log((await installCodexHooks(fileURLToPath(new URL('..', import.meta.url)), process.execPath)).join('\n'));
+}
 else if (command === 'open' && existsSync(APP)) await run('/usr/bin/open', [APP]);
 else if (command === 'open') {
   console.log('Roost.app is not built. Run scripts/build-app.sh first.');
