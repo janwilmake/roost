@@ -167,7 +167,7 @@ h1 { font-size: 1.5rem; }
 button { font: inherit; padding: .5rem 1.25rem; border-radius: 6px; border: 1px solid #999; background: #fff; margin-right: .5rem; cursor: pointer; }
 button.primary { background: #c2410c; border-color: #c2410c; color: #fff; }
 /* The buttons take no click for the first second, so a click meant for another page cannot land on them. */
-form button { animation: arm 1s step-end both; }
+form button { animation: arm 1.5s step-end both; }
 @keyframes arm { from { pointer-events: none; opacity: .5; } }
 </style>
 </head>
