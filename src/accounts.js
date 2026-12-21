@@ -7,7 +7,7 @@
 // fall under Anthropic's Commercial Terms, so a DPA applies; Pro and Max fall under the Consumer Terms. The personal
 // profile has no pin, so it shows without a DPA: Roost cannot tell its plan without its token.
 import { constants as fsConstants } from 'node:fs';
-import { copyFile, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,7 +160,11 @@ const isRoostHook = (hook) => /picture-hook\.sh/.test(hook?.command ?? '');
  */
 async function readSettings(dir) {
   const path = join(dir, 'settings.json');
-  const file = await realpath(path).catch(() => path);
+  const file = await realpath(path).catch(async () => {
+    // A symlink to nothing: a write would put a file in its place.
+    if ((await lstat(path).catch(() => null))?.isSymbolicLink()) throw new Error(`${path} is a symlink to a file that is not there. Roost left it as it is.`);
+    return path;
+  });
   const text = await readFile(file, 'utf8').catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
   if (text === null) return { path, file, text, settings: {} };
   let settings;

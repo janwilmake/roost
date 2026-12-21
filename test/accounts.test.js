@@ -392,6 +392,17 @@ test('install-hooks adds Roost’s hook to every profile but personal, once, kee
   assert.equal(read(team).hooks.Stop[1].hooks[0].command, `'/Elsewhere/bin/picture-hook.sh'`);
   assert.deepEqual(JSON.parse(readFileSync(join(team, 'settings.json.before-roost'), 'utf8')), teamSettings);
 
+  // A settings.json that links to nothing stays a link: Roost writes nothing there.
+  const dangling = join(hooksHome, '.claude-dangling');
+  mkdirSync(dangling);
+  writeFileSync(join(dangling, 'login-pin'), `${MAX_ORG} pro\n`);
+  symlinkSync(join(dir, 'no-such-settings.json'), join(dangling, 'settings.json'));
+  const withDangling = await installHooks(root, await listProfiles({ home: hooksHome }));
+  assert.match(withDangling.find(({ text }) => text.startsWith('dangling:')).text, /is a symlink to a file that is not there/);
+  assert.ok(lstatSync(join(dangling, 'settings.json')).isSymbolicLink());
+  assert.ok(!existsSync(join(dir, 'no-such-settings.json')));
+  rmSync(dangling, { recursive: true });
+
   const removed = await uninstallHooks(profiles);
   assert.ok(removed[0].failed);
   assert.deepEqual(read(team), teamSettings);
