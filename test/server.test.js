@@ -142,6 +142,8 @@ before(async () => {
       // No Claude Desktop or T3 Code here: test/desktop.test.js and test/t3.test.js have their own.
       ROOST_DESKTOP_DIR: join(dir, 'no-desktop'),
       ROOST_T3_DIR: join(dir, 'no-t3'),
+      // No Codex here: test/codex.test.js has its own.
+      ROOST_CODEX: '0',
     },
     stdio: 'ignore',
   });

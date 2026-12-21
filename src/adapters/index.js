@@ -38,6 +38,8 @@ import { createTerminal } from './terminal.js';
 import { createBrowser } from './browser.js';
 import { createDesktop } from './desktop.js';
 import { createT3 } from './t3.js';
+import { createCodex } from './codex.js';
+import { codexDir, codexHome } from '../codex.js';
 
 // Terminal.app on a Mac; a detached `screen` on a server or with ROOST_HEADLESS=1.
 export const isHeadless = process.env.ROOST_HEADLESS === '1' || process.platform !== 'darwin';
@@ -70,20 +72,37 @@ export function t3On() {
   return process.env.ROOST_T3 !== '0' && existsSync(join(T3_DIR, 'userdata', 'statev2.sqlite'));
 }
 
+// Codex threads are tiles once Codex is on the Mac: the app's threads from Codex's own files, which needs no permission,
+// and the CLI's from Roost's hooks (`roost codex install-hooks`), which write to CODEX_DIR.
+const CODEX_DIR = codexDir();
+const CODEX_HOME = codexHome();
+
+/** Whether the Codex adapter lists threads: when Codex's folder or Roost's hook folder exists, unless ROOST_CODEX=0. */
+export function codexOn() {
+  return process.env.ROOST_CODEX !== '0' && (existsSync(CODEX_HOME) || existsSync(CODEX_DIR));
+}
+
 /** Every adapter, most specific first: a session shows through the first adapter that lists it. */
-export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createT3({ dir: T3_DIR }), createBrowser()];
+export const adapters = [
+  main,
+  createDesktop({ dir: DESKTOP_DIR }),
+  createT3({ dir: T3_DIR }),
+  createCodex({ main, dir: CODEX_DIR, codexHome: CODEX_HOME, scratch: join(homedir(), 'Documents', 'Codex'), headless: isHeadless }),
+  createBrowser(),
+];
 
 /**
  * The pictures an entry's `icon` names, served at /api/icons/<key>. A Desktop tile, and a T3 thread that Claude runs, show
  * the Claude mark (simple-icons 16.41.0, in Claude's color), not the app's own icon. A T3 thread of another model shows
- * T3 Code's icon (pingdotgg/t3code, MIT). A Grok Bot tile of the connector shows a plain mark of Roost's own: a ring with
- * a slash.
+ * T3 Code's icon (pingdotgg/t3code, MIT). A Codex tile shows the OpenAI mark (site/public/logos/openai.svg), white on black.
+ * A Grok Bot tile of the connector shows a plain mark of Roost's own: a ring with a slash.
  */
 export const ICONS = {
   claude: new URL('./claude-icon.png', import.meta.url),
   'claude-desktop': new URL('./claude-mark.png', import.meta.url),
   'claude-mark': new URL('./claude-mark.png', import.meta.url),
   t3: new URL('./t3-icon.png', import.meta.url),
+  openai: new URL('./openai-icon.png', import.meta.url),
   grokbot: new URL('./grokbot-mark.png', import.meta.url),
 };
 

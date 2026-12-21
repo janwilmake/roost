@@ -123,6 +123,12 @@ export async function startClaude(cwd, resumeId = '', args = START_ARGS, prompt 
   return parseBounds(stdout);
 }
 
+/** Opens a new Terminal window that runs the command, and returns its bounds. */
+export async function runCommand(command) {
+  const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, command], { timeout: 5000 });
+  return parseBounds(stdout);
+}
+
 /** Sets a tab's title, and paints its background and text in two "#rrggbb" colors when given. Terminal takes 16-bit channels. */
 export async function paintTab(tab, title, background, text) {
   const channels = (background ? [background, text] : []).flatMap((hex) => [1, 3, 5].map((start) => String(parseInt(hex.slice(start, start + 2), 16) * 257)));
