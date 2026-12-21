@@ -13,7 +13,7 @@ import { after, before, test } from 'node:test';
 import { mergeLists } from '../src/adapters/index.js';
 import { screen } from '../src/adapters/screen.js';
 import { createT3, parseThread, readModes, runsInT3, t3Entry, t3Status, threadUrl } from '../src/adapters/t3.js';
-import { newThreadCommand, openUrlCommand } from '../src/adapters/t3-app.js';
+import { newThread, newThreadCommand, openUrlCommand } from '../src/adapters/t3-app.js';
 import { RECENT_MS } from '../src/adapters/desktop.js';
 import { parseProcesses } from '../src/sessions.js';
 import { newKey } from '../src/seal.js';
@@ -130,6 +130,28 @@ test('only safe ids make a link to open a thread', () => {
 test('the commands that open a thread and start one', () => {
   assert.deepEqual(openUrlCommand(`t3code://threads/${ENVIRONMENT}/${threadId('a')}`), ['/usr/bin/open', [`t3code://threads/${ENVIRONMENT}/${threadId('a')}`]]);
   assert.deepEqual(newThreadCommand('/Users/me/.t3/bin/t3', '/Users/me/my project'), ['/Users/me/.t3/bin/t3', ['app', '/Users/me/my project']]);
+});
+
+test('newThread: runs `t3 app`; when T3 does not run, starts T3 and tries again, 10 times at most', async () => {
+  const runner = (fails) => {
+    const calls = [];
+    const run = async (file, args) => {
+      calls.push([file, ...args]);
+      if (file !== '/usr/bin/open' && fails-- > 0) throw new Error('T3 does not run');
+    };
+    return { calls, run, pause: async () => {} };
+  };
+  const t3 = '/u/.t3/bin/t3';
+  const app = [t3, 'app', '/u/project'];
+  const first = runner(0);
+  await newThread(t3, '/u/project', first);
+  assert.deepEqual(first.calls, [app]);
+  const late = runner(3);
+  await newThread(t3, '/u/project', late);
+  assert.deepEqual(late.calls, [app, ['/usr/bin/open', '-b', 'com.t3tools.t3code'], app, app, app]);
+  const never = runner(Infinity);
+  await assert.rejects(newThread(t3, '/u/project', never), /T3 does not run/);
+  assert.equal(never.calls.length, 12);
 });
 
 test('status: a waiting run needs you; else the running session file says; else a run that has not ended works; else idle', () => {
