@@ -1,7 +1,8 @@
 // The server with the browser adapter, end to end: headless, on a spare port, with a temporary ROOST_HOME, a fake sessions
 // folder, a fake browser (test/fixtures) and a fake roostmac.com with one strip circle. The local sessions are `sleep`
 // processes that fake session files name: one plain, one in a detached `screen`, one a background job. Each has Remote
-// Control on, so each has a claude.ai/code tab.
+// Control on, so each has a claude.ai/code tab. A fourth has Remote Control off. The strip circle holds your server
+// ("Me's server") and a teammate, each with sessions of their own; a second circle holds only the teammate.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,11 +11,18 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { newKey } from '../src/seal.js';
+import { newKey, seal, unseal } from '../src/seal.js';
 
 const LOCAL = '11111111-2222-4333-8444-555555555555';
 const SCREENED = '22222222-2222-4333-8444-555555555555';
 const JOB = '33333333-2222-4333-8444-555555555555';
+const PLAIN = '44444444-2222-4333-8444-555555555555';
+// Sessions of others in the strip circle: on your server with Remote Control, on it without, with a bad id, a teammate's.
+const REMOTE = 'aaaaaaaa-2222-4333-8444-555555555555';
+const REMOTE_OFF = 'bbbbbbbb-2222-4333-8444-555555555555';
+const REMOTE_BAD = 'cccccccc-2222-4333-8444-555555555555';
+const MATE = 'dddddddd-2222-4333-8444-555555555555';
+const REMOTE_URL = 'https://claude.ai/code/session_01Remote';
 const CHAT = 'chat_0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
 const CHAT_URL = 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
 const bridgeOf = { [LOCAL]: 'session_01Local', [SCREENED]: 'session_01Screen', [JOB]: 'session_01Job' };
@@ -29,9 +37,14 @@ let server;
 let cloud;
 let sleeper;
 let job;
+let plain;
+let screened;
 let browserFile;
-// The URL of every PUT to the fake roostmac.com.
+let cloudPort;
+const keys = { c1: newKey(), c2: newKey() };
+// The URL of every PUT to the fake roostmac.com, and what each carried.
 const puts = [];
+const sent = [];
 
 const setBrowser = (fake) => writeFileSync(browserFile, JSON.stringify(fake));
 const calls = () => (existsSync(`${browserFile}.calls`) ? readFileSync(`${browserFile}.calls`, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
@@ -74,10 +87,11 @@ before(async () => {
 
   sleeper = spawn('sleep', ['300'], { stdio: 'ignore' });
   sessionFile(sleeper.pid, LOCAL);
+  plain = spawn('sleep', ['302'], { stdio: 'ignore' });
+  sessionFile(plain.pid, PLAIN);
   job = spawn('sleep', ['301'], { stdio: 'ignore' });
   sessionFile(job.pid, JOB, { kind: 'bg', jobId: 'job1' });
   execFileSync('/usr/bin/screen', ['-dmS', SCREEN_NAME, '/bin/sleep', SCREEN_SECONDS]);
-  let screened;
   for (let tries = 0; !screened && tries < 50; tries += 1) {
     await wait(100);
     // The sleep itself, not the screen or the login that runs it.
@@ -86,16 +100,29 @@ before(async () => {
   }
   sessionFile(screened, SCREENED);
 
-  // roostmac.com with one strip circle, which shows every session of the strip.
-  const cloudPort = await freePort();
+  // roostmac.com with a strip circle, which shows every session of the strip, and a circle that the folder rule picks.
+  const remoteItem = async (id, owner, bridge) => ({ kind: 'session', id, owner, seq: 1, data: await seal(keys.c1, { v: 1, id, title: id.slice(0, 4), folder: 'work', status: 'idle', notes: null, waiting: 0, team: 0, live: true, bridge }) });
+  const items = [await remoteItem(REMOTE, 'u2', 'session_01Remote'), await remoteItem(REMOTE_OFF, 'u2', null), await remoteItem(REMOTE_BAD, 'u2', 'session_01/../../evil'), await remoteItem(MATE, 'u3', 'session_01Mate')];
+  const me = { id: 'u1', name: 'Me' };
+  const server2 = { id: 'u2', name: "Me's server", bot: true };
+  const mate = { id: 'u3', name: 'Mate' };
+  cloudPort = await freePort();
   cloud = createHttpServer(async (req, res) => {
-    for await (const chunk of req) void chunk;
-    if (req.method === 'PUT') puts.push(req.url);
-    const circle = { id: 'c1', name: 'strip', role: 'admin', permission: 'watch', members: [{ id: 'u1', name: 'Me' }], items: [], handoffs: [], snapshots: [], cursor: 1 };
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.method === 'PUT') {
+      puts.push(req.url);
+      sent.push({ url: req.url, data: JSON.parse(body || '{}').data ?? null });
+    }
+    const circle = (id, members, rest = {}) => ({ id, name: id, role: 'admin', permission: 'takeover', members, items: [], handoffs: [], snapshots: [], cursor: 1, ...rest });
+    const circles = [circle('c1', [me, server2, mate], { items }), circle('c2', [me, mate])];
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(req.url.startsWith('/api/cloud/sync') ? { circles: [circle], suggestions: [], user: { id: 'u1', name: 'Me' } } : { ok: true }));
+    res.end(JSON.stringify(req.url.startsWith('/api/cloud/sync') ? { circles, suggestions: [], user: me } : { ok: true }));
   }).listen(cloudPort, '127.0.0.1');
-  writeFileSync(join(dir, 'home', 'cloud.json'), JSON.stringify({ user: { id: 'u1', name: 'Me' }, token: 't', circles: { c1: { key: newKey(), name: 'strip', strip: true, transcripts: false } } }));
+  writeFileSync(
+    join(dir, 'home', 'cloud.json'),
+    JSON.stringify({ user: me, token: 't', circles: { c1: { key: keys.c1, name: 'c1', strip: true, transcripts: false }, c2: { key: keys.c2, name: 'c2', transcripts: false } }, rules: [{ prefix: dir, circles: ['c2'] }] }),
+  );
 
   port = await freePort();
   server = spawn(process.execPath, ['--import', new URL('./fixtures/fake-browser.js', import.meta.url).href, new URL('../src/server.js', import.meta.url).pathname], {
@@ -123,6 +150,7 @@ before(async () => {
 after(async () => {
   sleeper?.kill();
   job?.kill();
+  plain?.kill();
   try {
     execFileSync('/usr/bin/screen', ['-S', SCREEN_NAME, '-X', 'quit'], { stdio: 'ignore' });
   } catch {
@@ -222,6 +250,82 @@ test('a closed tab drops its tile, and a click on it then opens its URL', async 
   assert.equal(tile(snapshot, LOCAL).parked, false);
   assert.equal((await api(`/api/sessions/${CHAT}/open`, {})).status, 200);
   assert.deepEqual(calls().at(-1), ['openUrl', CHAT_URL]);
+});
+
+/** What this Roost last sent for a session to a circle, opened with the circle's key. */
+async function lastSent(circleId, id) {
+  const last = sent.filter(({ url }) => url === `/api/cloud/circles/${circleId}/items/session/${id}`).at(-1);
+  return last?.data ? unseal(keys[circleId], last.data) : null;
+}
+
+test('the Remote Control id goes only to a circle where you are on another machine too', async () => {
+  for (let tries = 0; !((await lastSent('c1', LOCAL)) && (await lastSent('c2', LOCAL)) && (await lastSent('c1', PLAIN))) && tries < 100; tries += 1) await wait(100);
+  assert.equal((await lastSent('c1', LOCAL)).bridge, 'session_01Local');
+  assert.equal((await lastSent('c2', LOCAL)).bridge, null);
+  assert.equal((await lastSent('c1', PLAIN)).bridge, null);
+});
+
+test('your session on another machine opens its Remote Control page; without Remote Control, or a teammate\'s, opens Watch', async () => {
+  setBrowser({ tabs: [...TABS, { browser: 'Safari', windowId: 9, index: 1, url: REMOTE_URL, title: 'Remote - Claude' }], failed: [] });
+  const snapshot = await snapshotWhen((body) => tile(body, REMOTE) && tile(body, CHAT));
+  assert.deepEqual([tile(snapshot, REMOTE).rcUrl, tile(snapshot, REMOTE).rcOff], [REMOTE_URL, null]);
+  assert.deepEqual([tile(snapshot, REMOTE_OFF).rcUrl, tile(snapshot, REMOTE_OFF).rcOff], [null, "Remote Control is off on Me's server."]);
+  assert.deepEqual([tile(snapshot, REMOTE_BAD).rcUrl, tile(snapshot, REMOTE_BAD).rcOff], [null, "Remote Control is off on Me's server."]);
+  assert.deepEqual([tile(snapshot, MATE).rcUrl, tile(snapshot, MATE).rcOff], [null, null]);
+  // Its tab is a place of the remote tile, never a local tile.
+  assert.equal(tile(snapshot, 'session_01Remote'), undefined);
+  assert.equal(tile(snapshot, REMOTE).remote, true);
+
+  assert.deepEqual((await api(`/api/sessions/${REMOTE}/open`, {})).body, { url: REMOTE_URL });
+  assert.deepEqual(calls().at(-1), ['focusTab', { browser: 'Safari', url: REMOTE_URL }]);
+  setBrowser({ tabs: TABS, failed: [] });
+  assert.deepEqual((await api(`/api/sessions/${REMOTE}/open`, {})).body, { url: REMOTE_URL });
+  assert.deepEqual(calls().at(-1), ['openUrl', REMOTE_URL]);
+
+  const opened = calls().filter(([name]) => name !== 'listTabs').length;
+  for (const id of [REMOTE_OFF, REMOTE_BAD, MATE]) {
+    const { status, body } = await api(`/api/sessions/${id}/open`, {});
+    assert.equal(status, 200, id);
+    assert.ok(body.url.startsWith(`http://127.0.0.1:${cloudPort}/watch#`), id);
+  }
+  assert.equal(calls().filter(([name]) => name !== 'listTabs').length, opened);
+  // A remote session never takes a note or a title from the cloud onto a local tile.
+  assert.equal(tile(snapshot, LOCAL).notes, null);
+});
+
+test('Open in Browser without a tab opens the Remote Control page; a session without Remote Control has none', async () => {
+  setBrowser({ tabs: TABS.filter(({ url }) => !url.endsWith('session_01Local')), failed: [] });
+  const snapshot = await snapshotWhen((body) => tile(body, LOCAL)?.alsoOpenIn.length === 0);
+  assert.deepEqual([tile(snapshot, LOCAL).rcUrl, tile(snapshot, LOCAL).rcCanStart], ['https://claude.ai/code/session_01Local', false]);
+  assert.equal((await api(`/api/sessions/${LOCAL}/open`, { via: 'browser' })).status, 200);
+  assert.deepEqual(calls().at(-1), ['openUrl', 'https://claude.ai/code/session_01Local']);
+
+  assert.deepEqual([tile(snapshot, PLAIN).rcUrl, tile(snapshot, PLAIN).rcCanStart], [null, true]);
+  const opened = calls().filter(([name]) => name !== 'listTabs').length;
+  assert.equal((await api(`/api/sessions/${PLAIN}/open`, { via: 'browser' })).status, 404);
+  assert.equal(calls().filter(([name]) => name !== 'listTabs').length, opened);
+});
+
+test('Turn On Remote Control types /remote-control only into a waiting session without it', async () => {
+  assert.match((await api(`/api/sessions/${LOCAL}/remote-control`, {})).body.error, /already on/);
+  // Not in a screen or a Terminal tab: nothing to type into.
+  assert.equal((await api(`/api/sessions/${PLAIN}/remote-control`, {})).status, 409);
+  assert.equal((await api(`/api/sessions/${REMOTE}/remote-control`, {})).status, 409);
+
+  sessionFile(screened, SCREENED, { bridgeSessionId: undefined, status: 'busy' });
+  assert.match((await api(`/api/sessions/${SCREENED}/remote-control`, {})).body.error, /busy/);
+  // A permission question: the text would answer it.
+  sessionFile(screened, SCREENED, { bridgeSessionId: undefined, waitingFor: 'permission' });
+  assert.match((await api(`/api/sessions/${SCREENED}/remote-control`, {})).body.error, /busy/);
+  sessionFile(screened, SCREENED, { bridgeSessionId: undefined });
+  assert.equal((await api(`/api/sessions/${SCREENED}/remote-control`, {})).status, 200);
+  const copy = join(dir, 'screen.txt');
+  for (let tries = 0; !(existsSync(copy) && readFileSync(copy, 'utf8').includes('/remote-control')) && tries < 50; tries += 1) {
+    execFileSync('/usr/bin/screen', ['-S', SCREEN_NAME, '-p', '0', '-X', 'hardcopy', copy]);
+    await wait(100);
+  }
+  assert.match(readFileSync(copy, 'utf8'), /\/remote-control/);
+  sessionFile(screened, SCREENED);
 });
 
 test('a Remote Control tab never becomes a tile: not after a quit, the end of a job, or a parked session', async () => {

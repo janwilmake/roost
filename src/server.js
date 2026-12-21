@@ -30,6 +30,7 @@ import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, 
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { shellChildren, stopSession } from './restart.js';
 import { adapterOf, adapters, browserOn, ICONS, isHeadless, main, mergeLists } from './adapters/index.js';
+import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
 import { execFile } from 'node:child_process';
@@ -210,12 +211,16 @@ async function snapshot() {
   // Every Remote Control session Roost sees, with its local session: its tab never becomes a tile of its own, also after
   // that session ended, was quit, or came back without Remote Control.
   const bridges = (store.state.bridges ??= {});
+  const remember = (bridgeId, owner) => {
+    const bridge = bridges[bridgeId];
+    if (bridge?.owner === owner && now - bridge.seenAt < SEEN_EVERY_MS) return;
+    bridges[bridgeId] = { owner, seenAt: now };
+    changed = true;
+  };
+  // The tab of your session on another machine is a place of its remote tile, not a tile of its own.
+  for (const [id, bridgeId] of cloud.remoteBridges()) remember(bridgeId, id);
   for (const { id, file } of live) {
-    const bridge = file.bridgeSessionId && bridges[file.bridgeSessionId];
-    if (file.bridgeSessionId && (bridge?.owner !== id || !(now - bridge.seenAt < SEEN_EVERY_MS))) {
-      bridges[file.bridgeSessionId] = { owner: id, seenAt: now };
-      changed = true;
-    }
+    if (file.bridgeSessionId) remember(file.bridgeSessionId, id);
     // A session without a session file, such as a browser tab, is forgotten 30 days after it was last listed.
     if (file.pid === null && !(now - (store.get(id).listedAt ?? 0) < SEEN_EVERY_MS)) {
       store.update(id, { listedAt: now });
@@ -319,6 +324,8 @@ async function snapshot() {
         changed = true;
       }
       if (!parked) toPaint.push({ session, color: saved.color, title: saved.photo || !saved.emoji ? title : `${saved.emoji} ${title}` });
+      // The session's page on claude.ai while Remote Control is on: "Open in Browser" opens it, also without a tab.
+      const rcUrl = parked ? null : remoteControlUrl(file.bridgeSessionId);
       return {
         id,
         pid: file.pid,
@@ -360,6 +367,9 @@ async function snapshot() {
         via: adapter,
         // Other adapters that show it too, such as the browser for a session that Remote Control shows on claude.ai.
         alsoOpenIn: (session.alsoOpenIn ?? []).map((place) => place.adapter),
+        rcUrl,
+        // Roost can type /remote-control into it: POST /api/sessions/<id>/remote-control.
+        rcCanStart: !parked && !rcUrl && file.pid !== null && Boolean(adapterOf(session)?.sendText),
         screenName,
         parked,
         openable: openable || parked,
@@ -431,6 +441,9 @@ async function openSession(id, via = null) {
   // A session without a session file that left the list, such as a closed tab, opens again as it was last listed: the
   // browser opens its URL.
   const session = via ? found?.alsoOpenIn?.find((place) => place.adapter === via) : (found ?? lastListed.get(id));
+  // No tab yet: the browser opens the session's Remote Control page by its URL.
+  const rcUrl = via === 'browser' && found && !session ? remoteControlUrl(found.file.bridgeSessionId) : null;
+  if (rcUrl) return markOpened(id, await openInBrowser(rcUrl));
   if (!session) return { status: 404, body: { error: via && found ? `This session is not open in the ${via}.` : 'This session has ended.' } };
   try {
     return markOpened(id, await adapterOf(session).open(session));
@@ -438,6 +451,44 @@ async function openSession(id, via = null) {
     if (error.status === 409) return { status: 409, body: { error: error.message } };
     throw error;
   }
+}
+
+/**
+ * Opens a claude.ai page: through the browser adapter while it is on, which brings `tab` to the front when there is
+ * one, else with `open`.
+ */
+async function openInBrowser(url, tab = null) {
+  const browser = activeAdapters().find((adapter) => adapter.name === 'browser');
+  if (browser) return browser.open(tab ?? { handle: { browser: null, url } });
+  if (!isHeadless) execFile('/usr/bin/open', [url], () => {});
+  return null;
+}
+
+/** Your session on another machine: its Remote Control page, in its tab when the browser lists one. */
+async function openRemoteControl(id) {
+  const bridgeId = cloud.remoteBridges().get(id);
+  const url = remoteControlUrl(bridgeId);
+  if (!url) return null;
+  const { live } = await loadLive({ fresh: true });
+  await openInBrowser(url, live.find((session) => session.adapter === 'browser' && session.id === bridgeId));
+  return { status: 200, body: { url } };
+}
+
+/** Types /remote-control into an idle session, which turns Remote Control on. The first time, Claude asks to confirm. */
+async function turnOnRemoteControl(id) {
+  const session = await findLive(id);
+  const adapter = session && adapterOf(session);
+  if (!session || session.file.pid === null || !adapter.sendText) return { status: 409, body: { error: 'Roost can only turn on Remote Control in a running session in Terminal or a screen.' } };
+  // Typed again, the command opens a panel to disconnect.
+  if (remoteControlUrl(session.file.bridgeSessionId)) return { status: 409, body: { error: 'Remote Control is already on.' } };
+  // While Claude works or asks a question, the text would land in that turn or answer the question.
+  if (session.file.status !== 'idle' || session.file.waitingFor) return { status: 409, body: { error: 'Claude is busy in this session. Turn on Remote Control once it waits for you.' } };
+  try {
+    await adapter.sendText(session, '/remote-control');
+  } catch (error) {
+    return { status: 409, body: { error: error.message } };
+  }
+  return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
 async function markOpened(id, bounds) {
@@ -723,12 +774,13 @@ async function handleApi(req, url) {
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
 
-  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide))?$/.exec(url.pathname);
+  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide|remote-control))?$/.exec(url.pathname);
   if (!route) return { status: 404, body: { error: 'Not found' } };
   const [, id, action] = route;
   const now = Date.now();
   const wake = () => ({ snoozeUntil: null, awakeUntil: ruleSnoozeEnd(store.get(id).snoozeRules, new Date(now)) });
   if (action === 'quit') return quitSession(id);
+  if (action === 'remote-control') return turnOnRemoteControl(id);
   const remote = cloud.remoteIds().includes(id);
   if (action === 'takeover') return { status: 202, body: await cloud.takeOver(id) };
   if (action === 'takeover-cancel') return { status: 200, body: await cloud.cancelTakeOver(id).then(() => ({ ok: true })) };
@@ -739,6 +791,9 @@ async function handleApi(req, url) {
     await store.save();
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
+  // Your own session on another machine opens in the browser while Remote Control is on there; else Watch.
+  const rcOpened = action === 'open' && remote ? await openRemoteControl(id) : null;
+  if (rcOpened) return rcOpened;
   if (action === 'watch' || (action === 'open' && remote)) {
     const link = cloud.watchLink(id);
     if (!isHeadless) execFile('/usr/bin/open', [link], () => {});

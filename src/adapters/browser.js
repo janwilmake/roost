@@ -17,6 +17,13 @@ export function sessionOfTab(url) {
   return null;
 }
 
+const BRIDGE_ID = /^session_[A-Za-z0-9]{1,100}$/;
+
+/** The claude.ai page of a Remote Control session, from its bridgeSessionId; null for anything else. */
+export function remoteControlUrl(bridgeId) {
+  return typeof bridgeId === 'string' && BRIDGE_ID.test(bridgeId) ? `https://claude.ai/code/${bridgeId}` : null;
+}
+
 /** The page title without the " - Claude" that claude.ai adds. */
 export function cleanTitle(title) {
   return String(title ?? '').replace(/\s*[-–—|]\s*Claude(?: Code)?\s*$/, '').replace(/^Claude(?: Code)?$/, '').trim();
@@ -114,7 +121,8 @@ export function createBrowser(app = browserApp) {
      * the default browser. `quick` only focuses the tab, and answers null when it is gone.
      */
     async open({ handle }, { quick = false } = {}) {
-      const bounds = await app.focusTab(handle).catch(() => null);
+      // A handle without a browser is only a URL: no tab to look for.
+      const bounds = handle.browser ? await app.focusTab(handle).catch(() => null) : null;
       if (bounds || quick) return bounds;
       await app.openUrl(handle.url);
       return null;

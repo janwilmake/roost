@@ -7,7 +7,7 @@ import { cleanTitle, parseBounds, parseTabs, workingTabCount } from '../src/adap
 import { screen } from '../src/adapters/screen.js';
 import { mergeLists } from '../src/adapters/index.js';
 import * as browserApp from '../src/adapters/browser-app.js';
-import { createBrowser, cleanTitle as cleanPageTitle, parseTabs as parseBrowserTabs, sessionOfTab } from '../src/adapters/browser.js';
+import { createBrowser, cleanTitle as cleanPageTitle, parseTabs as parseBrowserTabs, remoteControlUrl, sessionOfTab } from '../src/adapters/browser.js';
 
 const STARTED = 'Tue Nov 10 10:42:38 2026';
 
@@ -413,4 +413,11 @@ test('browser starts: a new chat, and a new Claude Code on the web session', asy
   assert.deepEqual(browser.starts.map(({ id, label }) => [id, label]), [['chat', 'New chat'], ['code', 'New Claude Code on the web session']]);
   for (const start of browser.starts) await start.run();
   assert.deepEqual(calls, [['openUrl', 'https://claude.ai/new'], ['openUrl', 'https://claude.ai/code']]);
+});
+
+test('a Remote Control id becomes only a claude.ai/code URL', () => {
+  assert.equal(remoteControlUrl('session_01HpJnkC924twAVMnKy5LUwm'), 'https://claude.ai/code/session_01HpJnkC924twAVMnKy5LUwm');
+  for (const bad of [null, undefined, 42, '', 'session_', 'session_01/../x', 'session_01?x=1', 'https://evil.example/session_01', 'session_01\n', 'chat_01', `session_${'a'.repeat(101)}`]) {
+    assert.equal(remoteControlUrl(bad), null, String(bad));
+  }
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { effectiveOrder, readWatchEntries, serverName, waitingForPerson, watchEntries } from '../src/cloud.js';
+import { effectiveOrder, readWatchEntries, samePerson, serverName, waitingForPerson, watchEntries } from '../src/cloud.js';
 
 test('a teammate\'s notes wait on you under "Waiting for <you>" and where they @mention you', () => {
   const notes = '## Waiting for Jan\n- review the PR\n- answer Marco\n## Waiting for Marco\n- deploy\n## Done\n- set up\nping @jan about prices';
@@ -56,4 +56,13 @@ test('serverName: a server that takes the name of a person in the circle joins a
   assert.equal(serverName('tamas ', members), "tamas's server");
   assert.equal(serverName('Cody', members), 'Cody');
   assert.equal(serverName('Night shift', members), 'Night shift');
+});
+
+test('your other Mac under your name, and your server, are you; a teammate is not', () => {
+  assert.equal(samePerson('Jan Wilmake', 'jan wilmake '), true);
+  assert.equal(samePerson("Jan Wilmake's server", 'Jan Wilmake'), true);
+  assert.equal(samePerson('Jan Wilmake', 'Jan Wilmake’s server'), true);
+  assert.equal(samePerson('Cody', 'Jan Wilmake'), false);
+  assert.equal(samePerson('Jan', 'Jan Wilmake'), false);
+  assert.equal(samePerson('', ''), false);
 });

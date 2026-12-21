@@ -185,6 +185,12 @@ struct Face {
     /// Your own take-over of a teammate's session: "waiting", "restoring", "need-repo" or "failed".
     let takeoverState: String?
     let takeoverError: String?
+    /// The session's page on claude.ai while Remote Control is on; for a remote tile, only on your own machines.
+    let rcUrl: String?
+    /// Your session on another machine without Remote Control, such as "Remote Control is off on Jan's server."
+    let rcOff: String?
+    /// Roost can type /remote-control into it.
+    let rcCanStart: Bool
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
@@ -229,11 +235,14 @@ struct Face {
         let takeover = json["takeover"] as? [String: Any]
         takeoverState = takeover?["state"] as? String
         takeoverError = takeover?["error"] as? String
+        rcUrl = json["rcUrl"] as? String
+        rcOff = json["rcOff"] as? String
+        rcCanStart = json["rcCanStart"] as? Bool ?? false
     }
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -250,7 +259,7 @@ struct Face {
         let ownerText = owner.map { "\($0.name)'s session" + (waitingOthers > 0 ? ", waiting on \($0.name): \(waitingOthers)" : "") } ?? ""
         let suggested = suggestions.isEmpty ? "" : "suggestions: \(suggestions.count)"
         let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
-        return [ownerText, status, handoff, suggested, teamText, repeats, folder, screenName ?? "", opened, noted]
+        return [ownerText, status, handoff, suggested, teamText, repeats, folder, screenName ?? "", opened, noted, rcOff ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -2227,6 +2236,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(snoozeForMenu(face, path: path))
         menu.addItem(.separator())
         menu.addItem(ActionItem("Open") { [weak self] in self?.post("\(path)/open") })
+        if face.rcUrl != nil {
+            menu.addItem(ActionItem("Open in Browser") { [weak self] in self?.call("\(path)/open", ["via": "browser"]) })
+        } else if face.rcCanStart {
+            // Types /remote-control into the session; the first time, Claude asks to confirm in its window.
+            menu.addItem(ActionItem("Turn On Remote Control") { [weak self] in self?.call("\(path)/remote-control") })
+        }
         menu.addItem(ActionItem("Rename…") { [weak self, weak view] in
             guard let self, let view else { return }
             self.askForText(face.title, placeholder: "Title", beside: view) { title in
@@ -2302,6 +2317,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let path = "api/sessions/\(face.id)"
         let owner = face.owner?.name ?? "the owner"
+        // Your own session on another machine: a click opens it in the browser while Remote Control is on there.
+        if face.rcUrl != nil {
+            menu.addItem(ActionItem("Open in Browser") { [weak self] in self?.call("\(path)/open") })
+        } else if let off = face.rcOff {
+            let item = NSMenuItem(title: off, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
         menu.addItem(ActionItem("Watch") { [weak self] in self?.post("\(path)/watch") })
         switch face.takeoverState {
         case "need-repo":
