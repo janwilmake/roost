@@ -146,12 +146,13 @@ test('terminal list: a Claude pane in tmux, and what attaches to a background jo
   ]);
   // The client's tab is the front tab of `a` only, the pane it shows; it never takes the title of the tmux window.
   assert.deepEqual(entries.map(({ front, title }) => [front, title]), [['active', ''], [null, ''], [null, ''], [null, '']]);
-  // A pane outlives its window, so Roost does not keep or park it; Quit stops Claude and leaves the pane's shell.
+  // A pane outlives its window, so Roost does not keep or park it, also when its server does not answer; Quit stops
+  // Claude and leaves the pane's shell.
   assert.deepEqual(entries.map(({ openable, ownWindow, parkable, quittable }) => [openable, ownWindow, parkable, quittable]), [
     [true, false, false, true],
     [true, false, false, true],
     [true, false, false, false],
-    [false, true, false, false],
+    [false, false, false, false],
   ]);
   const asked = calls();
   assert.equal(asked.length, 2);

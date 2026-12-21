@@ -4,7 +4,7 @@ import { restartAll, restartPlan, restartScene } from '../restart.js';
 import { findScreenName, quitClaude } from './shell.js';
 import { runsInT3 } from './t3.js';
 import * as terminalApp from './terminal-app.js';
-import { createTmux, placePane } from './tmux.js';
+import { createTmux, placePane, tmuxServer } from './tmux.js';
 
 const TABS_MAX_AGE_MS = 1000;
 // A poll waits this long for a fresh tab list, then serves the last one, so a slow Terminal never stalls the strip.
@@ -132,6 +132,8 @@ export function createTerminal(app = terminalApp, tmux = createTmux()) {
       const bySession = new Map();
       for (const file of shown) {
         const found = entry(file, locate(file.pid, processes, tabs, jobOf(file), panes), terminalFront);
+        // A pane outlives its window also when its server did not answer, or the pane just closed: no tile to keep.
+        if (tmux && !found.handle.tab && !found.handle.tmux && tmuxServer(file.pid, processes)) found.ownWindow = false;
         const kept = bySession.get(found.id);
         if (!kept || (!kept.handle.tab && found.handle.tab)) bySession.set(found.id, found);
       }
