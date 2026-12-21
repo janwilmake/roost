@@ -26,8 +26,10 @@ const FIELDS = ['session', 'title', 'emoji', 'photo', 'color', 'notes', 'url'];
 // The links a tile opens, as strict as the Mac (src/mcp.js): a claude.ai chat's page, and a Grok Bot conversation.
 export const CHAT_URL = /^https:\/\/claude\.ai\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const GROK_THREAD = /^grokbot:\/\/app\/v1\/(?:thread|task)\?agent=[A-Za-z0-9_-]{1,128}&id=(?:[0-9a-f]{10}|[A-Z][A-Z0-9]{0,9}-[0-9]{1,10})$/;
+// Grok Bot's return address as a native app (RFC 8252 §7.1): the one custom scheme /mcp/register takes, by exact match.
+export const GROK_APP_REDIRECT = 'grokbot://mcp/oauth/callback';
 // Grok Bot's return addresses for the sign-in of an MCP server, from its app bundle, and its names.
-const GROK_REDIRECTS = ['https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/'];
+const GROK_REDIRECTS = [GROK_APP_REDIRECT, 'https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/'];
 const GROK_NAME = /^grok(?: ?bot| build)?$/i;
 // The worker cannot know the port of the local Roost; 4777 is its default (ROOST_PORT in src/server.js).
 const LOCAL_ROOST = 'http://127.0.0.1:4777';
@@ -151,7 +153,7 @@ async function route(request, env, url) {
   if (path === '/api/cloud/mcp/request' && method === 'POST') {
     await authenticate(request, db);
     const row = await openRequest(db, (await readJson(request)).request);
-    return json({ client: row.client_name, redirectHost: new URL(row.redirect_uri).host, approved: Boolean(row.user_id), expiresAt: row.expires_at });
+    return json({ client: row.client_name, redirectHost: returnTo(row.redirect_uri), approved: Boolean(row.user_id), expiresAt: row.expires_at });
   }
   if (path === '/api/cloud/mcp/approve' && method === 'POST') return approve(request, db, origin);
   if (path === '/api/cloud/mcp/tokens' && method === 'DELETE') return revoke(request, db);
@@ -177,36 +179,48 @@ async function readJson(request, oauth) {
 
 // --- OAuth ---
 
+const isLoopback = (url) => url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+
 /**
  * Which app a sign-in comes from, by its OAuth client: claude when it goes back to claude.ai, grokbot when its return
- * address is one of Grok Bot's or its name is Grok Bot's, else other. Never from what the model says.
+ * address is one of Grok Bot's, else other. Anyone can register any name, so a Grok Bot name counts only when the code
+ * goes back to the user's own computer (a loopback address). Never from what the model says.
  */
 export function appOf(clientName, redirectUri) {
+  if (GROK_REDIRECTS.includes(redirectUri)) return 'grokbot';
+  let url;
   try {
-    const url = new URL(redirectUri);
-    if (url.protocol === 'https:' && url.host === 'claude.ai') return 'claude';
+    url = new URL(redirectUri);
   } catch {
     return 'other';
   }
-  return GROK_REDIRECTS.includes(redirectUri) || GROK_NAME.test(String(clientName ?? '').trim()) ? 'grokbot' : 'other';
+  if (url.protocol === 'https:' && url.host === 'claude.ai') return 'claude';
+  return isLoopback(url) && GROK_NAME.test(String(clientName ?? '').trim()) ? 'grokbot' : 'other';
 }
 
 function validRedirect(uri) {
   if (typeof uri !== 'string' || uri.length > LIMITS.redirectUri) return false;
+  if (uri === GROK_APP_REDIRECT) return true;
   try {
     const parsed = new URL(uri);
     if (parsed.hash || parsed.username || parsed.password) return false;
-    return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname));
+    return parsed.protocol === 'https:' || isLoopback(parsed);
   } catch {
     return false;
   }
+}
+
+/** Where a sign-in goes back to, as the approve pages show it: a web address's host, else the whole address. */
+function returnTo(uri) {
+  const url = new URL(uri);
+  return url.protocol === 'https:' || url.protocol === 'http:' ? url.host : uri;
 }
 
 async function register(request, db) {
   const input = await readJson(request, 'invalid_request');
   const uris = input.redirect_uris;
   if (!Array.isArray(uris) || !uris.length || uris.length > LIMITS.redirectUris || !uris.every(validRedirect)) {
-    fail(400, 'redirect_uris: 1 to 10 https URLs, or http URLs on localhost.', 'invalid_redirect_uri');
+    fail(400, `redirect_uris: 1 to 10 https URLs, http URLs on localhost, or ${GROK_APP_REDIRECT}.`, 'invalid_redirect_uri');
   }
   const name = typeof input.client_name === 'string' && input.client_name.trim() ? input.client_name.trim().slice(0, LIMITS.clientName) : 'An app';
   const id = crypto.randomUUID();
@@ -304,7 +318,7 @@ async function authorize(db, url) {
       .bind(idHash, await sha256(browser), client.id, redirect, state, challenge, now + REQUEST_MS),
   ]);
   const cookie = `${browserCookie(idHash)}=${browser}; Path=/mcp/authorize; Max-Age=${REQUEST_MS / 1000}; Secure; HttpOnly; SameSite=Lax`;
-  const host = new URL(redirect).host;
+  const host = returnTo(redirect);
   return page(
     200,
     `Connect ${client.name} to Roost`,

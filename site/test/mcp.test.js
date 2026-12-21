@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { appOf, CHAT_URL, GROK_THREAD } from '../src/mcp.js';
+import { appOf, CHAT_URL, GROK_APP_REDIRECT, GROK_THREAD } from '../src/mcp.js';
 import worker from '../src/worker.js';
 import { testDb, testKv } from './d1.js';
 
@@ -643,15 +643,24 @@ test('an access token stops at its expiry', async () => {
 
 const THREAD = 'grokbot://app/v1/thread?agent=bot_01-Ab&id=0123456789';
 
-test('the app of a sign-in comes from its client: claude.ai as the return address, or Grok Bot by its address or name', () => {
+test('the app of a sign-in comes from its client: claude.ai as the return address, or Grok Bot by its address, or its name on a loopback address', () => {
   assert.equal(appOf('Claude', REDIRECT), 'claude');
   // A name proves nothing next to a claude.ai return address, and a Grok name does not make another host claude.
   assert.equal(appOf('Grok Bot', REDIRECT), 'claude');
-  for (const redirect of ['https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/']) {
+  for (const redirect of [GROK_APP_REDIRECT, 'https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/']) {
     assert.equal(appOf('An app', redirect), 'grokbot', redirect);
   }
-  for (const name of ['Grok Bot', 'grok bot', 'GrokBot', 'Grok', 'Grok Build', '  Grok Bot  ']) assert.equal(appOf(name, 'http://localhost:8787/callback'), 'grokbot', name);
+  for (const name of ['Grok Bot', 'grok bot', 'GrokBot', 'Grok', 'Grok Build', '  Grok Bot  ']) {
+    for (const redirect of ['http://localhost:8787/callback', 'http://127.0.0.1:8787/callback', 'http://[::1]:8787/callback']) assert.equal(appOf(name, redirect), 'grokbot', `${name} ${redirect}`);
+  }
   for (const [name, redirect] of [
+    // Anyone can register the name: on an address that someone else may own, it counts for nothing.
+    ['Grok Bot', 'https://evil.example/callback'],
+    ['Grok Bot', 'https://grok.com/other-callback'],
+    ['Grok Bot', 'http://localhost.evil.example/callback'],
+    ['Grok Bot', 'grokbot://mcp/oauth/callback/'],
+    ['Grok Bot', 'GROKBOT://mcp/oauth/callback'],
+
     ['Claude Code', 'http://localhost:51234/callback'],
     ['Cursor', 'https://www.cursor.com/agents/mcp/oauth/callback'],
     ['Not Grok Bot', 'http://localhost:8787/callback'],
@@ -733,4 +742,75 @@ test('a tile from claude.ai is a claude tile, takes only a chat page as its url,
   await setTile(token, { session: 'session_01abc', emoji: '🐓' });
   tiles = (await call('GET', '/api/cloud/tiles', { token: jan.token })).body.tiles;
   assert.equal(tiles.find(({ session }) => session === 'session_01abc').app, 'other');
+});
+
+test('registration takes Grok Bot\'s grokbot://mcp/oauth/callback exactly, and no other custom scheme or variant of it', async () => {
+  const { call } = setup();
+  const app = await call('POST', '/mcp/register', { body: { client_name: 'Grok Bot', redirect_uris: [GROK_APP_REDIRECT] } });
+  assert.equal(app.status, 201);
+  assert.deepEqual(app.body.redirect_uris, [GROK_APP_REDIRECT]);
+  for (const uri of [
+    'GROKBOT://mcp/oauth/callback',
+    'Grokbot://mcp/oauth/callback',
+    ' grokbot://mcp/oauth/callback',
+    'grokbot://mcp/oauth/callback ',
+    'grokbot://mcp/oauth/callback/',
+    'grokbot://mcp/oauth/callback?x=1',
+    'grokbot://mcp/oauth/callback#x',
+    'grokbot://mcp/oauth/callback%0a',
+    'grokbot://mcp/oauth/callback\n',
+    'grokbot://mcp/oauth/callbacks',
+    'grokbot:/mcp/oauth/callback',
+    'grokbot://evil/oauth/callback',
+    'grokbot://app/v1/open',
+    'grokbot://ｍcp/oauth/callback',
+    'cursor://mcp/oauth/callback',
+    'claude://mcp/oauth/callback',
+    'com.example.app:/oauth/callback',
+    'file:///etc/passwd',
+    'data:text/html,x',
+    'javascript:alert(1)',
+  ]) {
+    const refused = await call('POST', '/mcp/register', { body: { client_name: 'Grok Bot', redirect_uris: [uri] } });
+    assert.equal(refused.status, 400, JSON.stringify(uri));
+    assert.equal(refused.body.error, 'invalid_redirect_uri');
+  }
+  // One bad address refuses the whole registration.
+  assert.equal((await call('POST', '/mcp/register', { body: { redirect_uris: [GROK_APP_REDIRECT, 'grokbot://evil/cb'] } })).status, 400);
+});
+
+test('a sign-in back to grokbot://mcp/oauth/callback needs PKCE with S256 like any other, shows that address, and is a Grok Bot sign-in', async () => {
+  const { call, jan, authorize, start, approve, resume, exchange, codeOf, signIn, setTile } = await withApp(undefined, { name: 'An app', redirect: GROK_APP_REDIRECT });
+  for (const params of [{ code_challenge: '' }, { code_challenge_method: 'plain' }, { code_challenge_method: '' }]) {
+    const refused = await authorize(params);
+    assert.equal(refused.status, 400, JSON.stringify(params));
+    assert.equal(refused.headers.get('location'), null);
+  }
+  const page = await authorize();
+  assert.equal(page.status, 200);
+  assert.match(page.body, /you go back to <strong>grokbot:\/\/mcp\/oauth\/callback<\/strong>/);
+  const request = await start();
+  const details = await call('POST', '/api/cloud/mcp/request', { token: jan.token, body: { request } });
+  assert.equal(details.body.redirectHost, GROK_APP_REDIRECT);
+  const back = await resume((await approve(request)).body.continue);
+  assert.equal(back.status, 302);
+  assert.equal(`${back.location.protocol}//${back.location.host}${back.location.pathname}`, GROK_APP_REDIRECT);
+  assert.deepEqual([...back.location.searchParams.keys()], ['code', 'state']);
+  const code = back.location.searchParams.get('code');
+  // With another verifier, or none, a code gives nothing, and it is gone after that first use.
+  assert.equal((await exchange(code, { code_verifier: 'b'.repeat(43) })).body.error, 'invalid_grant');
+  assert.equal((await exchange(code)).body.error, 'invalid_grant');
+  assert.equal((await exchange(await codeOf(), { code_verifier: '' })).body.error, 'invalid_grant');
+  const { access_token: token } = await signIn();
+  assert.equal((await setTile(token, { title: 'Trip', url: 'grokbot://app/v1/thread?agent=b&id=0123456789' })).body.result.isError, undefined);
+  assert.deepEqual((await call('GET', '/api/cloud/tiles', { token: jan.token })).body.tiles.map(({ app }) => app), ['grokbot']);
+});
+
+test('a client named Grok Bot that goes back to a web address of its own is other, and its tile takes no Grok Bot link', async () => {
+  const { call, jan, signIn, setTile } = await withApp(undefined, { name: 'Grok Bot', redirect: 'https://evil.example/callback' });
+  const { access_token: token } = await signIn();
+  const result = (await setTile(token, { session: 'chat_0123456789abcdef', url: 'grokbot://app/v1/thread?agent=b&id=0123456789' })).body.result;
+  assert.equal(result.isError, true);
+  await setTile(token, { session: 'chat_0123456789abcdef', title: 'Hi' });
+  assert.deepEqual((await call('GET', '/api/cloud/tiles', { token: jan.token })).body.tiles.map(({ app }) => app), ['other']);
 });
