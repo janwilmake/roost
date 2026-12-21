@@ -40,7 +40,7 @@ const CORS = {
   'access-control-expose-headers': 'www-authenticate',
 };
 
-const INSTRUCTIONS = `Roost shows each of the user's Claude sessions as a tile on their Mac: a title, a picture, a color and notes, with a badge that counts what waits for the user. Keep this conversation's tile true with set_tile. Where Roost answers on ${LOCAL_ROOST} (Claude Code on the user's Mac), its local API does the same: use that instead.
+export const INSTRUCTIONS = `Roost shows each of the user's Claude sessions as a tile on their Mac: a title, a picture, a color and notes, with a badge that counts what waits for the user. Keep this conversation's tile true with set_tile. Where Roost answers on ${LOCAL_ROOST} (Claude Code on the user's Mac), its local API does the same: use that instead.
 
 session: in a Claude Code session, the session_… id from its claude.ai/code/session_… link. In a chat, leave session out on the first call: the answer gives this chat's key (chat_…). Pass that key as session on every later call in this chat, or the chat gets a second tile.
 
@@ -59,11 +59,11 @@ Waiting for team:
 In progress:
 - each thing the user handed to this session, with when it should be done
 
-The badge counts the items under "Waiting for you": put one there only when the user must act, and remove it once it is done or the user decided it. When the user hands an item to a teammate, move it to "Waiting for team": Roost shows a blue dot for it instead of counting it. When the teammate replies, or has not replied in 2 working days, decide again where it goes. An item with a deadline ends with it: (due Wed 18 Nov 17:00), or (due 20 Nov).
+The badge counts the items under "Waiting for you": put one there only when the user must act, and remove it once it is done or the user decided it. When the user hands an item to a teammate, move it to "Waiting for team": Roost shows a blue dot for it instead of counting it. When the teammate replies, or has not replied in 2 working days, decide again where it goes. When the user hands an item to this conversation, move it to "In progress", and take it out once it is done: while nothing waits for the user, Roost shows the gray wip badge for it. An item with a deadline ends with it: (due Wed 18 Nov 17:00), or (due 20 Nov).
 
 Once the subject is clear, set a picture: a photo URL of the one person the session is about, else the logo URL of the organization, else one emoji. Change it only when the subject moves to another person or organization. With a picture, set a dark color in its main hue, every channel at hex 32 or below, such as #32140f for 🐓. Set a title of a few words when the automatic one does not say what the session is for. Do not change a picture, color or title the user chose.`;
 
-const SET_TILE = {
+export const SET_TILE = {
   name: 'set_tile',
   title: "Set this session's Roost tile",
   description: "Sets this conversation's tile in Roost, on the user's Mac. Give only the fields that change. Send the notes at the end of a turn in which something started or stopped waiting on the user or on others.",

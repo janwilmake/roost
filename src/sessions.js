@@ -113,6 +113,18 @@ export function summarizeHistory(historyText) {
 }
 
 /**
+ * The sections of a session's notes, in order. Roost counts the items of three: `you` is the badge, `team` the blue
+ * dot and `progress` the gray wip badge. The skill (skills/roost/SKILL.md) and the connector's instructions
+ * (site/src/mcp.js) name the same sections; test/note-format.test.js keeps them in step.
+ */
+export const NOTE_SECTIONS = { about: 'About', you: 'Waiting for you', others: 'Waiting for others', team: 'Waiting for team', progress: 'In progress' };
+const YOU_LIST = new RegExp(`^\\s*${NOTE_SECTIONS.you}:`, 'i');
+const TEAM_HEADER = new RegExp(`${NOTE_SECTIONS.team}:[ \\t]*(\\d+)`, 'gi');
+const TEAM_LIST = new RegExp(`^\\s*${NOTE_SECTIONS.team}:\\s*$`, 'i');
+const PROGRESS_HEADER = new RegExp(`(?:^|·[ \\t]*|—[ \\t]*)${NOTE_SECTIONS.progress}:[ \\t]*(\\d+)`, 'gm');
+const PROGRESS_LIST = new RegExp(`^\\s*${NOTE_SECTIONS.progress}:\\s*$`, 'i');
+
+/**
  * The number in the badge: the sum of the "Late: N" counts of the customer headers, or else of their
  * "Waiting for us: N" counts, or else the items in the "Waiting for you" list of the notes.
  */
@@ -125,7 +137,7 @@ export function waitingForUs(notes) {
   let inList = false;
   let count = 0;
   for (const line of notes.split('\n')) {
-    if (/^\s*Waiting for you:/i.test(line)) inList = true;
+    if (YOU_LIST.test(line)) inList = true;
     else if (/^\s*[-*•]\s+\S/.test(line)) count += inList ? 1 : 0;
     else if (line.trim()) inList = false;
   }
@@ -139,12 +151,12 @@ export function waitingForUs(notes) {
  */
 export function waitingForTeam(notes) {
   if (!notes) return 0;
-  const headers = [...notes.matchAll(/Waiting for team:[ \t]*(\d+)/gi)];
+  const headers = [...notes.matchAll(TEAM_HEADER)];
   if (headers.length) return headers.reduce((sum, match) => sum + Number(match[1]), 0);
   let inList = false;
   let count = 0;
   for (const line of notes.split('\n')) {
-    if (/^\s*Waiting for team:\s*$/i.test(line)) inList = true;
+    if (TEAM_LIST.test(line)) inList = true;
     else if (/^\s*[-*•]\s+\S/.test(line)) count += inList ? 1 : 0;
     else if (line.trim()) inList = false;
   }
@@ -158,12 +170,12 @@ export function waitingForTeam(notes) {
  */
 export function inProgress(notes) {
   if (!notes) return 0;
-  const headers = [...notes.matchAll(/(?:^|·[ \t]*|—[ \t]*)In progress:[ \t]*(\d+)/gm)];
+  const headers = [...notes.matchAll(PROGRESS_HEADER)];
   if (headers.length) return headers.reduce((sum, match) => sum + Number(match[1]), 0);
   let inList = false;
   let count = 0;
   for (const line of notes.split('\n')) {
-    if (/^\s*In progress:\s*$/i.test(line)) inList = true;
+    if (PROGRESS_LIST.test(line)) inList = true;
     else if (/^\s*[-*•]\s+\S/.test(line)) count += inList ? 1 : 0;
     else if (line.trim()) inList = false;
   }
