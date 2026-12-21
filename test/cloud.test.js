@@ -66,3 +66,29 @@ test('your other Mac under your name, and your server, are you; a teammate is no
   assert.equal(samePerson('Jan', 'Jan Wilmake'), false);
   assert.equal(samePerson('', ''), false);
 });
+
+test('joining with mine marks the one who sent the invite as you; joining without does not', async () => {
+  const { createServer } = await import('node:http');
+  const { createCloud } = await import('../src/cloud.js');
+  const { openStore } = await import('../src/store.js');
+  const roostmac = createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    const sync = { circles: [], suggestions: [], user: { id: 'u1', name: 'Host' } };
+    res.end(JSON.stringify(req.url.startsWith('/api/cloud/sync') ? sync : { circle: { id: 'c9', name: 'Team' }, by: 'u7' }));
+  }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => roostmac.once('listening', resolve));
+  try {
+    const link = `http://x/join#ab12.${'k'.repeat(43)}`;
+    for (const mine of [false, true]) {
+      const home = await mkdtemp(join(tmpdir(), 'roost-cloud-'));
+      await writeFile(join(home, 'cloud.json'), JSON.stringify({ server: `http://127.0.0.1:${roostmac.address().port}`, user: { id: 'u1', name: 'Host' }, token: 't' }));
+      const cloud = await createCloud({ home, store: await openStore(home), actions: { liveSessions: async () => ({ live: [] }), historyFolders: async () => [] }, log: () => {} });
+      await cloud.join(link, { mine });
+      assert.deepEqual(cloud.status().mine.map(({ id }) => id), mine ? ['u7'] : []);
+      assert.deepEqual(cloud.status().acceptFrom.map(({ id }) => id), ['u7']);
+    }
+  } finally {
+    roostmac.close();
+  }
+});

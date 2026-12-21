@@ -2,7 +2,8 @@
 // folder, a fake browser (test/fixtures) and a fake roostmac.com with one strip circle. The local sessions are `sleep`
 // processes that fake session files name: one plain, one in a detached `screen`, one a background job. Each has Remote
 // Control on, so each has a claude.ai/code tab. A fourth has Remote Control off. The strip circle holds your server
-// ("Me's server") and a teammate, each with sessions of their own; a second circle holds only the teammate.
+// ("Me's server", marked as yours) and a teammate who took your name, each with sessions of their own; a second circle
+// holds only that teammate.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -105,7 +106,8 @@ before(async () => {
   const items = [await remoteItem(REMOTE, 'u2', 'session_01Remote'), await remoteItem(REMOTE_OFF, 'u2', null), await remoteItem(REMOTE_BAD, 'u2', 'session_01/../../evil'), await remoteItem(MATE, 'u3', 'session_01Mate')];
   const me = { id: 'u1', name: 'Me' };
   const server2 = { id: 'u2', name: "Me's server", bot: true };
-  const mate = { id: 'u3', name: 'Mate' };
+  // A teammate who renamed themselves to your name: a name decides nothing.
+  const mate = { id: 'u3', name: 'Me' };
   cloudPort = await freePort();
   cloud = createHttpServer(async (req, res) => {
     let body = '';
@@ -121,7 +123,7 @@ before(async () => {
   }).listen(cloudPort, '127.0.0.1');
   writeFileSync(
     join(dir, 'home', 'cloud.json'),
-    JSON.stringify({ user: me, token: 't', circles: { c1: { key: keys.c1, name: 'c1', strip: true, transcripts: false }, c2: { key: keys.c2, name: 'c2', transcripts: false } }, rules: [{ prefix: dir, circles: ['c2'] }] }),
+    JSON.stringify({ user: me, token: 't', circles: { c1: { key: keys.c1, name: 'c1', strip: true, transcripts: false }, c2: { key: keys.c2, name: 'c2', transcripts: false } }, rules: [{ prefix: dir, circles: ['c2'] }], mine: ['u2'] }),
   );
 
   port = await freePort();
@@ -272,6 +274,12 @@ test('your session on another machine opens its Remote Control page; without Rem
   assert.deepEqual([tile(snapshot, REMOTE_OFF).rcUrl, tile(snapshot, REMOTE_OFF).rcOff], [null, "Remote Control is off on Me's server."]);
   assert.deepEqual([tile(snapshot, REMOTE_BAD).rcUrl, tile(snapshot, REMOTE_BAD).rcOff], [null, "Remote Control is off on Me's server."]);
   assert.deepEqual([tile(snapshot, MATE).rcUrl, tile(snapshot, MATE).rcOff], [null, null]);
+  // Only your server is yours; the teammate under your name is offered, not taken.
+  assert.deepEqual([tile(snapshot, REMOTE).owner.mine, tile(snapshot, REMOTE).owner.maybeMine], [true, false]);
+  assert.deepEqual([tile(snapshot, MATE).owner.mine, tile(snapshot, MATE).owner.maybeMine], [false, true]);
+  const { bridges } = JSON.parse(readFileSync(join(dir, 'home', 'state.json'), 'utf8'));
+  assert.equal(bridges.session_01Mate, undefined);
+  assert.equal(bridges.session_01Remote.owner, REMOTE);
   // Its tab is a place of the remote tile, never a local tile.
   assert.equal(tile(snapshot, 'session_01Remote'), undefined);
   assert.equal(tile(snapshot, REMOTE).remote, true);
@@ -291,6 +299,14 @@ test('your session on another machine opens its Remote Control page; without Rem
   assert.equal(calls().filter(([name]) => name !== 'listTabs').length, opened);
   // A remote session never takes a note or a title from the cloud onto a local tile.
   assert.equal(tile(snapshot, LOCAL).notes, null);
+
+  // Marked as you, by account, the teammate's machine opens in the browser; unmarked, it opens Watch again.
+  assert.equal((await api('/api/cloud/settings', { mine: 'u3' })).status, 400);
+  assert.equal((await api('/api/cloud/settings', { mine: ['u2', 'u3'] })).status, 200);
+  assert.equal((await snapshotWhen((body) => tile(body, MATE)?.rcUrl)).cloud.mine.length, 2);
+  assert.equal(tile((await api('/api/sessions')).body, MATE).rcUrl, 'https://claude.ai/code/session_01Mate');
+  assert.equal((await api('/api/cloud/settings', { mine: ['u2'] })).status, 200);
+  await snapshotWhen((body) => tile(body, MATE) && !tile(body, MATE).rcUrl);
 });
 
 test('Open in Browser without a tab opens the Remote Control page; a session without Remote Control has none', async () => {
@@ -300,7 +316,8 @@ test('Open in Browser without a tab opens the Remote Control page; a session wit
   assert.equal((await api(`/api/sessions/${LOCAL}/open`, { via: 'browser' })).status, 200);
   assert.deepEqual(calls().at(-1), ['openUrl', 'https://claude.ai/code/session_01Local']);
 
-  assert.deepEqual([tile(snapshot, PLAIN).rcUrl, tile(snapshot, PLAIN).rcCanStart], [null, true]);
+  // Without a Terminal tab or a screen, Roost has nowhere to type /remote-control.
+  assert.deepEqual([tile(snapshot, PLAIN).rcUrl, tile(snapshot, PLAIN).rcCanStart], [null, false]);
   const opened = calls().filter(([name]) => name !== 'listTabs').length;
   assert.equal((await api(`/api/sessions/${PLAIN}/open`, { via: 'browser' })).status, 404);
   assert.equal(calls().filter(([name]) => name !== 'listTabs').length, opened);
@@ -318,7 +335,11 @@ test('Turn On Remote Control types /remote-control only into a waiting session w
   sessionFile(screened, SCREENED, { bridgeSessionId: undefined, waitingFor: 'permission' });
   assert.match((await api(`/api/sessions/${SCREENED}/remote-control`, {})).body.error, /busy/);
   sessionFile(screened, SCREENED, { bridgeSessionId: undefined });
+  assert.equal((await snapshotWhen((body) => tile(body, SCREENED)?.rcCanStart)).sessions.length > 0, true);
   assert.equal((await api(`/api/sessions/${SCREENED}/remote-control`, {})).status, 200);
+  // Claude may be asking to confirm now: no second command until Remote Control shows or a minute passes.
+  assert.match((await api(`/api/sessions/${SCREENED}/remote-control`, {})).body.error, /just asked/);
+  assert.equal(tile((await api('/api/sessions?fresh')).body, SCREENED).rcCanStart, false);
   const copy = join(dir, 'screen.txt');
   for (let tries = 0; !(existsSync(copy) && readFileSync(copy, 'utf8').includes('/remote-control')) && tries < 50; tries += 1) {
     execFileSync('/usr/bin/screen', ['-S', SCREEN_NAME, '-p', '0', '-X', 'hardcopy', copy]);

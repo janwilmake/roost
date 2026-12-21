@@ -369,7 +369,7 @@ async function snapshot() {
         alsoOpenIn: (session.alsoOpenIn ?? []).map((place) => place.adapter),
         rcUrl,
         // Roost can type /remote-control into it: POST /api/sessions/<id>/remote-control.
-        rcCanStart: !parked && !rcUrl && file.pid !== null && Boolean(adapterOf(session)?.sendText),
+        rcCanStart: !parked && !rcUrl && canTypeRemoteControl(session, now),
         screenName,
         parked,
         openable: openable || parked,
@@ -474,13 +474,24 @@ async function openRemoteControl(id) {
   return { status: 200, body: { url } };
 }
 
-/** Types /remote-control into an idle session, which turns Remote Control on. The first time, Claude asks to confirm. */
+// When Roost last typed /remote-control into each session. Until the session shows Remote Control or this time passes, it
+// does not type it again: the first time, Claude asks to confirm, and a second command would land in that question.
+const rcSentAt = new Map();
+const RC_COOLDOWN_MS = 60_000;
+
+/** A running session in a Terminal tab or a screen, which Roost may type /remote-control into now. */
+function canTypeRemoteControl(session, now) {
+  return session.file.pid !== null && Boolean(session.handle?.tab || session.handle?.screenName) && Boolean(adapterOf(session)?.sendText) && !(now - (rcSentAt.get(session.id) ?? 0) < RC_COOLDOWN_MS);
+}
+
+/** Types /remote-control into an idle session, which turns Remote Control on, and brings it forward for Claude's question. */
 async function turnOnRemoteControl(id) {
   const session = await findLive(id);
-  const adapter = session && adapterOf(session);
-  if (!session || session.file.pid === null || !adapter.sendText) return { status: 409, body: { error: 'Roost can only turn on Remote Control in a running session in Terminal or a screen.' } };
   // Typed again, the command opens a panel to disconnect.
-  if (remoteControlUrl(session.file.bridgeSessionId)) return { status: 409, body: { error: 'Remote Control is already on.' } };
+  if (session && remoteControlUrl(session.file.bridgeSessionId)) return { status: 409, body: { error: 'Remote Control is already on.' } };
+  if (session && rcSentAt.has(id) && !canTypeRemoteControl(session, Date.now())) return { status: 409, body: { error: 'Roost just asked for Remote Control. Answer Claude in the session window.' } };
+  if (!session || !canTypeRemoteControl(session, Date.now())) return { status: 409, body: { error: 'Roost can only turn on Remote Control in a running session in a Terminal tab or a screen.' } };
+  const adapter = adapterOf(session);
   // While Claude works or asks a question, the text would land in that turn or answer the question.
   if (session.file.status !== 'idle' || session.file.waitingFor) return { status: 409, body: { error: 'Claude is busy in this session. Turn on Remote Control once it waits for you.' } };
   try {
@@ -488,6 +499,9 @@ async function turnOnRemoteControl(id) {
   } catch (error) {
     return { status: 409, body: { error: error.message } };
   }
+  rcSentAt.set(id, Date.now());
+  // The first time, Claude asks to confirm in its window: bring it forward. Without a window (a server), nothing opens.
+  flashWindow(await adapter.open(session).catch(() => null));
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
@@ -854,7 +868,7 @@ async function cloudRoute(path, body) {
     return { status: 200, body: result ?? (await freshSnapshotAfterWrite()) };
   };
   if (path === '/api/cloud/signup') return done(await cloud.signUp(String(body.name ?? ''), { bot: body.bot === true }));
-  if (path === '/api/cloud/join') return done({ circle: await cloud.join(body.link) });
+  if (path === '/api/cloud/join') return done({ circle: await cloud.join(body.link, { mine: body.mine === true }) });
   if (path === '/api/cloud/settings') return done(await cloud.setSettings(body));
   if (path === '/api/cloud/photo') return done(await cloud.setPhoto(body.photo ?? null));
   if (path === '/api/cloud/name') return done(await cloud.setName(String(body.name ?? '')));

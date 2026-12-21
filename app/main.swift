@@ -323,6 +323,10 @@ struct Person {
     let initials: String
     /// Their picture: an image data URL, or an emoji.
     let photo: String?
+    /// You on another machine, as you marked it: its Remote Control sessions open in your browser.
+    let mine: Bool
+    /// A server, or an account under your name: its tiles offer "This Is Me on Another Machine".
+    let maybeMine: Bool
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let name = json["name"] as? String else { return nil }
@@ -330,6 +334,8 @@ struct Person {
         self.name = name
         initials = json["initials"] as? String ?? String(name.prefix(1)).uppercased()
         photo = json["photo"] as? String
+        mine = json["mine"] as? Bool ?? false
+        maybeMine = json["maybeMine"] as? Bool ?? false
     }
 
     var image: NSImage? {
@@ -2310,6 +2316,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Circles
 
     private var cloudCircles: [[String: Any]] { cloud["circles"] as? [[String: Any]] ?? [] }
+    private var mineIds: [String] { (cloud["mine"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String } }
+
+    /// Marks an account as you on another machine, or undoes it. Roost decides this by account, never by name.
+    private func mineItem(_ userId: String) -> NSMenuItem {
+        let isMine = mineIds.contains(userId)
+        let item = ActionItem("This Is Me on Another Machine") { [weak self] in
+            guard let self else { return }
+            self.call("api/cloud/settings", ["mine": self.mineIds.filter { $0 != userId } + (isMine ? [] : [userId])])
+        }
+        item.state = isMine ? .on : .off
+        return item
+    }
     private var myId: String? { (cloud["user"] as? [String: Any])?["id"] as? String }
 
     /// A teammate's session: watch it, take it over, or suggest a prompt to its owner.
@@ -2325,6 +2343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.isEnabled = false
             menu.addItem(item)
         }
+        if let person = face.owner, person.mine || person.maybeMine { menu.addItem(mineItem(person.id)) }
         menu.addItem(ActionItem("Watch") { [weak self] in self?.post("\(path)/watch") })
         switch face.takeoverState {
         case "need-repo":
@@ -2512,14 +2531,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !canTakeOver { title += " · watches" }
             if member["online"] as? Bool != true { title += " · offline" }
             let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            if admin && memberId != myId {
+            if memberId != myId {
                 let choices = NSMenu()
-                let toggle = ActionItem("Can Take Over") { [weak self] in
-                    self?.call("api/cloud/circles/\(id)/members/\(memberId)", ["permission": canTakeOver ? "watch" : "takeover"])
+                choices.addItem(mineItem(memberId))
+                if admin {
+                    let toggle = ActionItem("Can Take Over") { [weak self] in
+                        self?.call("api/cloud/circles/\(id)/members/\(memberId)", ["permission": canTakeOver ? "watch" : "takeover"])
+                    }
+                    toggle.state = canTakeOver ? .on : .off
+                    choices.addItem(toggle)
+                    choices.addItem(ActionItem("Remove from \(name)") { [weak self] in self?.call("api/cloud/circles/\(id)/members/\(memberId)/remove") })
                 }
-                toggle.state = canTakeOver ? .on : .off
-                choices.addItem(toggle)
-                choices.addItem(ActionItem("Remove from \(name)") { [weak self] in self?.call("api/cloud/circles/\(id)/members/\(memberId)/remove") })
                 row.submenu = choices
             } else {
                 row.isEnabled = false
