@@ -7,7 +7,7 @@ description: Keeps this session's tile in Roost (the strip of session tiles at t
 
 Roost shows every running Claude Code session as a tile with a picture, a title, a status and a badge. The user reads the badge to decide which session needs them next. A wrong badge sends them to the wrong session, so keep it true.
 
-Roost runs on `http://127.0.0.1:4777`. When it does not answer, skip every step below and say nothing.
+Roost runs on `http://127.0.0.1:4777`. When it does not answer, check whether you have the Roost connector's `set_tile` tool (a Claude Code session on the web, or a claude.ai chat). If you do, follow the steps below with `set_tile` instead of the local API: pass this session's `session_…` id, from its claude.ai/code link, as `session`, and send `photo` as an https URL; there is no `wip`. Without that tool, skip every step below and say nothing.
 
 ## Which rules apply
 
