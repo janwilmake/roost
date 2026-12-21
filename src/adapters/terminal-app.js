@@ -1,13 +1,5 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { parseBounds } from './sessions.js';
-
-const execFileAsync = promisify(execFile);
-// Roost can be launched from inside a Claude Code session. Terminal and every session in it would then inherit
-// that session's CLAUDE* variables, and Claude Code takes a session started with them for a child session that it keeps
-// out of ~/.claude/sessions, so Roost could not see it.
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE')));
-const run = (file, args, options = {}) => execFileAsync(file, args, { env, ...options });
+// Terminal.app through AppleScript: the tab list, and what Roost does to one tab or to the app.
+import { quote, run, START_ARGS } from './shell.js';
 
 // One bulk request per property: asking tab by tab takes seconds with a dozen windows.
 const LIST_TABS = `
@@ -113,13 +105,6 @@ on run argv
 end run
 `;
 
-const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
-
-export async function listProcesses() {
-  const { stdout } = await run('/bin/ps', ['-axww', '-o', 'pid=,ppid=,tty=,lstart=,command='], { maxBuffer: 16 * 1024 * 1024 });
-  return stdout;
-}
-
 export async function listTabs() {
   const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', LIST_TABS], { timeout: 5000 });
   return stdout;
@@ -130,9 +115,6 @@ export async function focusTab(tab) {
   const { stdout } = await run('/usr/bin/osascript', ['-e', FOCUS_TAB, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`], { timeout: 5000 });
   return parseBounds(stdout);
 }
-
-// The flags a session from the + tile starts with. None by default; the app passes its claudeArgs setting.
-const START_ARGS = (process.env.ROOST_CLAUDE_ARGS ?? '').split(/\s+/).filter(Boolean);
 
 /** Opens a new Terminal window that runs Claude in the folder, resumes a session and sends a first prompt if given, and returns its bounds. */
 export async function startClaude(cwd, resumeId = '', args = START_ARGS, prompt = '', timeout = 5000) {
@@ -191,4 +173,39 @@ export async function sendText({ tab, screenName }, text) {
   if (tab) return void (await run('/usr/bin/osascript', ['-e', SEND_TEXT, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`, line], { timeout: 5000 }));
   if (screenName) return void (await run('/usr/bin/screen', ['-S', screenName, '-p', '0', '-X', 'stuff', `${line}\r`]));
   throw new Error('This session is not in a Terminal tab or a screen.');
+}
+
+export function parseTabs(output) {
+  const [frontmostLine, ...rows] = output.split('\n');
+  const tabs = rows
+    .map((row) => row.split('\t'))
+    .filter((cols) => cols.length >= 5)
+    .map(([windowId, index, tty, selected, windowFront, ...title]) => ({
+      windowId: Number(windowId),
+      index: Number(index),
+      tty: tty.replace('/dev/', ''),
+      selected: selected === 'true',
+      windowFront: windowFront === 'true',
+      title: cleanTitle(title.join('\t')),
+    }));
+  return { terminalFront: frontmostLine.trim() === 'true', tabs };
+}
+
+// Claude Code prefixes the tab title with a spinner glyph that changes every frame.
+export function cleanTitle(title) {
+  return title.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+}
+
+/** Reads AppleScript's "left, top, right, bottom". Returns null for anything else. */
+export function parseBounds(output) {
+  const bounds = output.trim().split(/,\s*/).map(Number);
+  return bounds.length === 4 && bounds.every(Number.isFinite) ? bounds : null;
+}
+
+// Claude Code starts the tab title with ✳ while idle, and with a turning half circle while it works.
+const WORKING_TITLE = /^[◐◓◑◒]/u;
+
+/** How many Terminal tabs show a Claude session that works now, from the raw tab list. */
+export function workingTabCount(tabOutput) {
+  return tabOutput.split('\n').slice(1).filter((row) => WORKING_TITLE.test(row.split('\t').slice(5).join('\t'))).length;
 }

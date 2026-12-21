@@ -3,12 +3,11 @@ import { test } from 'node:test';
 import { closedSessions, isSnoozed, parkCandidates, RESUME_RETRY_MS, resumeCandidates, sameOpenSessions } from '../src/park.js';
 
 const NOW = Date.UTC(2026, 11, 3, 12);
-const tab = { windowId: 1, index: 1, tty: 'ttys001' };
-const session = (id, status = 'idle', extra = {}) => ({ file: { sessionId: id, pid: 1, status }, tab, screenName: null, jobId: null, ...extra });
+const session = (id, status = 'idle', extra = {}) => ({ id, adapter: 'terminal', file: { sessionId: id, pid: 1, status }, parkable: true, ...extra });
 
-test('park: only snoozed, idle sessions in a tab of their own', () => {
-  const saved = { a: { snoozeUntil: NOW + 1 }, b: { snoozeUntil: NOW + 1 }, c: {}, d: { snoozeUntil: NOW + 1 }, e: { snoozeUntil: NOW + 1 } };
-  const live = [session('a'), session('b', 'busy'), session('c'), session('d', 'idle', { screenName: 'agent-1', tab: null }), session('e', 'idle', { jobId: 'job' })];
+test('park: only snoozed, idle sessions that their adapter can close', () => {
+  const saved = { a: { snoozeUntil: NOW + 1 }, b: { snoozeUntil: NOW + 1 }, c: {}, d: { snoozeUntil: NOW + 1 } };
+  const live = [session('a'), session('b', 'busy'), session('c'), session('d', 'idle', { parkable: false })];
   assert.deepEqual(parkCandidates(live, (id) => saved[id], NOW).map(({ file }) => file.sessionId), ['a']);
 });
 

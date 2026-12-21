@@ -20,11 +20,11 @@ export function isSnoozed(saved, now) {
 }
 
 /**
- * The live sessions to park now: snoozed, idle, and in a Terminal tab of their own. A session in a detached `screen`
- * or a background job has no window to close, and a session that works or waits for a permission finishes first.
+ * The live sessions to park now: snoozed, idle, and parkable: in a Terminal tab of their own. A session in a detached
+ * `screen` or a background job has no window to close, and a session that works or waits for a permission finishes first.
  */
 export function parkCandidates(live, savedOf, now) {
-  return live.filter(({ file, tab, screenName, jobId }) => tab && !screenName && !jobId && file.status === 'idle' && isSnoozed(savedOf(file.sessionId), now));
+  return live.filter(({ id, file, parkable }) => parkable && file.status === 'idle' && isSnoozed(savedOf(id), now));
 }
 
 /** The parked sessions to resume now: awake again, not live, and not resumed a moment ago. */

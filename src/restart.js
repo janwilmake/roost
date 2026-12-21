@@ -1,7 +1,9 @@
+// Restart All Sessions: the Terminal adapter's refresh.
 import { appendFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseProcesses, restartArgs, workingTabCount } from './sessions.js';
-import { closeIdleWindows, launchTerminal, listProcesses, listTabs, quitTerminal, startClaude, terminalRunning } from './platform.js';
+import { parseProcesses, restartArgs } from './sessions.js';
+import { listProcesses } from './adapters/shell.js';
+import { closeIdleWindows, launchTerminal, listTabs, quitTerminal, startClaude, terminalRunning, workingTabCount } from './adapters/terminal-app.js';
 
 const POLL_MS = 2000;
 const WAIT_MAX_MS = 60 * 60_000;
@@ -33,8 +35,8 @@ let running = false;
 export function restartTargets({ live, processes }, order, titleOf, hadWork) {
   const rank = new Map(order.map((id, index) => [id, index]));
   return live
-    .filter(({ tab, screenName }) => tab && !screenName)
-    .map(({ file, tab }) => ({
+    .filter(({ handle: { tab, screenName } }) => tab && !screenName)
+    .map(({ file, handle: { tab } }) => ({
       id: file.sessionId,
       pid: file.pid,
       cwd: file.cwd,

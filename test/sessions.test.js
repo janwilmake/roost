@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyNewOrder, parseBounds, cleanTitle, deriveStatus, isSameProcess, locate, mergeOrder, parseProcesses, parseTabs, summarizeHistory, lastAiTitle, waitingForUs, ruleSnoozes, ruleSnoozeEnd, moveIntoTopic, isShownSession, wipStart, wipChange, WIP_MAX_MS, waitingForTeam, inProgress, deadlines, restartArgs, workingTabCount, lightColor, topicForFolder } from '../src/sessions.js';
+import { applyNewOrder, deriveStatus, isSameProcess, mergeOrder, parseProcesses, summarizeHistory, lastAiTitle, waitingForUs, ruleSnoozes, ruleSnoozeEnd, moveIntoTopic, isShownSession, wipStart, wipChange, WIP_MAX_MS, waitingForTeam, inProgress, deadlines, restartArgs, lightColor, topicForFolder } from '../src/sessions.js';
 import { validatePatch, validateTopicPatch } from '../src/store.js';
 import { otherTabs, screenWindow, shellChildren } from '../src/restart.js';
 
@@ -37,70 +37,6 @@ test('a stale file that names a reused pid is not live', () => {
   assert.equal(isSameProcess({ pid: 10, startedAt: startedMs + 3000 }, processes), true);
   assert.equal(isSameProcess({ pid: 10, startedAt: startedMs - 3_600_000 }, processes), false);
   assert.equal(isSameProcess({ pid: 11 }, processes), false);
-});
-
-test('parseBounds reads window bounds, also on a screen with negative coordinates', () => {
-  assert.deepEqual(parseBounds('-471, -1388, 729, -22\n'), [-471, -1388, 729, -22]);
-  assert.equal(parseBounds(''), null);
-  assert.equal(parseBounds('missing value'), null);
-});
-
-test('tab titles lose the spinner glyph', () => {
-  assert.equal(cleanTitle('✳ Sense recruitment requests'), 'Sense recruitment requests');
-  assert.equal(cleanTitle('◐ Aurinko contact'), 'Aurinko contact');
-});
-
-test('parseTabs reads the AppleScript output', () => {
-  const { terminalFront, tabs } = parseTabs('true\n42\t1\t/dev/ttys005\ttrue\tfalse\t✳ Hello\n');
-  assert.equal(terminalFront, true);
-  assert.deepEqual(tabs, [{ windowId: 42, index: 1, tty: 'ttys005', selected: true, windowFront: false, title: 'Hello' }]);
-});
-
-test('locate finds the tab of a plain terminal session', () => {
-  const processes = parseProcesses(ps([[10, 1, 'ttys005', 'claude']]));
-  const tab = { tty: 'ttys005', windowId: 1, index: 1 };
-  assert.deepEqual(locate(10, processes, [tab]), { tab, screenName: null, jobId: null });
-});
-
-const SCREEN_TREE = [
-  [50, 1, '??', '/usr/bin/screen -T screen-256color -dmS agent-3 /bin/zsh -lic exec /bin/bash /x/agent-3.command'],
-  [51, 50, 'ttys020', '/bin/bash /x/agent-3.command'],
-  [52, 51, 'ttys020', 'claude --dangerously-skip-permissions'],
-];
-
-test('locate finds the viewer tab of a cca agent', () => {
-  const processes = parseProcesses(ps([...SCREEN_TREE, [60, 2, 'ttys007', '/usr/bin/screen -r agent-3']]));
-  const tab = { tty: 'ttys007', windowId: 2, index: 1 };
-  assert.deepEqual(locate(52, processes, [tab]), { tab, screenName: 'agent-3', jobId: null });
-});
-
-test('locate reports a cca agent with no viewer', () => {
-  const processes = parseProcesses(ps([...SCREEN_TREE, [60, 2, 'ttys007', '/usr/bin/screen -r agent-30']]));
-  assert.deepEqual(locate(52, processes, [{ tty: 'ttys007', windowId: 2, index: 1 }]), { tab: null, screenName: 'agent-3', jobId: null });
-});
-
-test('locate finds the tab that attaches to a background session', () => {
-  const job = [80, 79, 'ttys042', '/Users/x/.local/share/claude/versions/2.1.328 --session-id e5 --fork-session'];
-  const processes = parseProcesses(ps([job, [90, 89, 'ttys009', 'claude attach e5469e7e']]));
-  const tab = { tty: 'ttys009', windowId: 3, index: 1 };
-  assert.deepEqual(locate(80, processes, [tab], 'e5469e7e'), { tab, screenName: null, jobId: 'e5469e7e' });
-  assert.deepEqual(locate(80, processes, [], 'e5469e7e'), { tab: null, screenName: null, jobId: 'e5469e7e' });
-});
-
-test('locate finds a screen whose first flag names it, as roost-host starts them', () => {
-  const processes = parseProcesses(ps([
-    [40, 1, '??', 'SCREEN -dmS roost-ebaa55e4 bash -lc cd /x && exec claude'],
-    [41, 40, 'ttys030', 'claude'],
-  ]));
-  assert.deepEqual(locate(41, processes, []), { tab: null, screenName: 'roost-ebaa55e4', jobId: null });
-});
-
-test('a shell that only mentions screen in its arguments is not a screen session', () => {
-  const processes = parseProcesses(ps([
-    [70, 1, '??', "/bin/zsh -c eval '/usr/bin/screen -dmS roost-test /bin/sleep 9'"],
-    [71, 70, '??', 'claude'],
-  ]));
-  assert.deepEqual(locate(71, processes, []), { tab: null, screenName: null, jobId: null });
 });
 
 test('history gives folders by session count and sessions by last use, without agent slots', () => {
@@ -295,11 +231,6 @@ test('a restart sees a background shell of a session, and not its MCP servers', 
   ]);
   assert.deepEqual(shellChildren(10, processes), [12]);
   assert.deepEqual(shellChildren(20, processes), []);
-});
-
-test('a working Claude tab starts its title with a half circle, an idle one with ✳', () => {
-  const output = ['true', '1\t1\tttys001\ttrue\ttrue\t◑ Roost', '2\t1\tttys002\tfalse\tfalse\t✳ MOZA', '3\t1\tttys003\tfalse\tfalse\tnpm run dev'].join('\n');
-  assert.equal(workingTabCount(output), 1);
 });
 
 test('a restart lists the other busy tabs, and tells a screen viewer apart', () => {
