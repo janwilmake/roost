@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { open, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
   applyNewOrder,
   defaultAvatar,
@@ -27,7 +27,7 @@ import {
 } from './sessions.js';
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
-import { accountList, accountOf, currentProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal } from './accounts.js';
+import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal } from './accounts.js';
 import { shellChildren, stopSession } from './restart.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
@@ -216,9 +216,10 @@ async function startParked(id) {
  */
 async function profileFor(account, cwd) {
   const name = account ?? PERSONAL;
-  const profile = (await currentProfiles()).find((candidate) => candidate.name === name);
+  // The pins as they are now, not as the strip's cache last read them: a login can have moved to another plan.
+  const profile = (await listProfiles()).find((candidate) => candidate.name === name);
   if (!profile) return { error: `There is no Claude account called ${name} on this Mac.` };
-  const why = refusal(profile, cwd, store.state.dpaFolders);
+  const why = await refusal(profile, cwd, store.state.dpaFolders);
   return why ? { error: why } : { profile };
 }
 
@@ -441,10 +442,10 @@ async function snapshot() {
     adapters: activeAdapters().map(({ name, failed, reason = null }) => ({ name, failed, reason })),
     // Whether the claude.ai tabs in Chrome and Safari are tiles: POST /api/browser { on } switches it.
     browser: browserOn(store.state.browser),
-    // What the + menu can start besides a session in a folder.
     // Every Claude account on the Mac, for the + menu and the Accounts menu, and the folders that require a DPA.
     accounts: accountList(profiles),
-    dpaFolders: store.state.dpaFolders ?? [],
+    dpaFolders: dpaMarks(store.state.dpaFolders).map(({ path }) => path),
+    // What the + menu can start besides a session in a folder.
     starts: activeAdapters().flatMap(({ name, starts = [] }) => starts.map(({ id, label, folder }) => ({ via: name, id, label, folder: folder === true }))),
     cloud: cloud.status(),
     headless: isHeadless,
@@ -706,9 +707,13 @@ async function startSession({ cwd, via, id, account }) {
 /** Marks a folder "DPA required", or takes the mark off: a session starts there only on a Team or Enterprise account. */
 async function setDpaFolder({ path, on }) {
   if (typeof path !== 'string' || path.length > 1024 || !isAbsolute(path) || typeof on !== 'boolean') return { status: 400, body: { error: 'Bad folder' } };
-  const folder = path.replace(/\/+$/, '') || '/';
-  const others = (store.state.dpaFolders ?? []).filter((candidate) => candidate !== folder);
-  store.state.dpaFolders = on ? [...others, folder] : others;
+  const mark = await dpaMark(path).catch(() => null);
+  if (on && !mark) return { status: 400, body: { error: 'Bad folder' } };
+  // The mark of this very folder, by any of its paths or by its file id; a mark on a folder around it stays.
+  const self = new Set([resolve(path), mark?.path]);
+  const kept = [];
+  for (const candidate of dpaMarks(store.state.dpaFolders)) if (!self.has((await dpaMarkOf([candidate], path))?.at)) kept.push(candidate);
+  store.state.dpaFolders = on ? [...kept, mark] : kept;
   await store.save();
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }

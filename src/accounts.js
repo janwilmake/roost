@@ -9,7 +9,7 @@
 import { constants as fsConstants } from 'node:fs';
 import { copyFile, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { quote } from './adapters/shell.js';
 import { readSessionFiles } from './sessions.js';
@@ -97,17 +97,49 @@ export function accountOf(name, profiles) {
 /** What the menu lists of each profile: the short organisation id and the plan, never more. */
 export const accountList = (profiles) => profiles.map(({ name, org, plan, dpa }) => ({ name, org: org ? org.slice(0, 8) : null, plan, dpa }));
 
-/** Whether the folder, or a folder it is in, is marked "DPA required". */
-export function requiresDpa(folders, cwd) {
-  if (typeof cwd !== 'string') return false;
-  return (folders ?? []).some((prefix) => cwd === prefix || cwd.startsWith(prefix === '/' ? '/' : `${prefix}/`));
+/**
+ * The "DPA required" mark of a folder: its real path (symlinks resolved, the case as on disk) and its file id, which a
+ * rename or a move keeps. The folder must exist.
+ */
+export async function dpaMark(path) {
+  const real = await realpath(path);
+  const { dev, ino } = await stat(real);
+  return { path: real, dev, ino };
+}
+
+/** The marks in state.json: a mark, or a bare path. */
+export const dpaMarks = (saved) => (saved ?? []).map((mark) => (typeof mark === 'string' ? { path: mark } : mark)).filter((mark) => typeof mark?.path === 'string');
+
+// APFS ignores case and Unicode normalization by default, so two spellings of one path count as one.
+const samePath = (path) => resolve(path).normalize('NFC').toLowerCase();
+
+/**
+ * The mark that covers the folder: one on it, or on a folder it is in. A mark matches by path, as given and through its
+ * symlinks, in any case, and by file id after a rename. Returns the mark and `at`, the folder that matched, or null.
+ */
+export async function dpaMarkOf(saved, cwd) {
+  const marks = dpaMarks(saved);
+  if (typeof cwd !== 'string' || !marks.length) return null;
+  const markPaths = await Promise.all(marks.map(async ({ path }) => new Set([samePath(path), samePath(await realpath(path).catch(() => path))])));
+  // The folder as asked and the folder it really is: a symlink can lead into a marked folder, or out of one.
+  for (const start of new Set([resolve(cwd), await realpath(cwd).catch(() => resolve(cwd))])) {
+    for (let folder = start; ; folder = dirname(folder)) {
+      const info = await stat(folder).catch(() => null);
+      const index = marks.findIndex((mark, i) => markPaths[i].has(samePath(folder)) || (info && mark.ino === info.ino && mark.dev === info.dev));
+      if (index >= 0) return { mark: marks[index], at: folder };
+      if (dirname(folder) === folder) break;
+    }
+  }
+  return null;
 }
 
 /** Why a session must not start in the folder on the profile, or null. Never a fallback to another account. */
-export function refusal(profile, cwd, folders) {
-  if (!requiresDpa(folders, cwd) || profile.dpa) return null;
+export async function refusal(profile, cwd, saved) {
+  if (profile.dpa) return null;
+  const covered = await dpaMarkOf(saved, cwd);
+  if (!covered) return null;
   const plan = profile.plan ? `is on plan ${profile.plan}` : 'has no Team or Enterprise plan in its login-pin';
-  return `${cwd} requires an account with a DPA (Team or Enterprise). ${profile.name} ${plan}, so Roost did not start it. Pick a Team or Enterprise account.`;
+  return `${covered.at} requires an account with a DPA (Team or Enterprise). ${profile.name} ${plan}, so Roost did not start it. Pick a Team or Enterprise account.`;
 }
 
 /** The words that start `claude` on a profile: plain `claude` for personal, else through bin/claude-on.sh. */

@@ -4,13 +4,13 @@
 // what the server would start, so no Claude starts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
-import { claudeCommand, installHooks, listProfiles, refusal, requiresDpa, uninstallHooks } from '../src/accounts.js';
+import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, refusal, uninstallHooks } from '../src/accounts.js';
 
 const MINE = '11111111-aaaa-4333-8444-555555555555';
 const TEAM = '22222222-aaaa-4333-8444-555555555555';
@@ -224,13 +224,63 @@ test('Add account takes only a name claude-team-proxy takes, and needs Terminal'
   assert.match(headless.body.error, /claude login hyre/);
 });
 
-test('requiresDpa matches the folder and the folders in it, not a folder that only starts with its name', () => {
-  assert.equal(requiresDpa(['/w/customer'], '/w/customer'), true);
-  assert.equal(requiresDpa(['/w/customer'], '/w/customer/repo'), true);
-  assert.equal(requiresDpa(['/w/customer'], '/w/customer-two'), false);
-  assert.equal(requiresDpa(undefined, '/w'), false);
-  assert.equal(refusal({ name: 'team', plan: 'team', dpa: true }, '/w/customer', ['/w/customer']), null);
-  assert.match(refusal({ name: 'personal', plan: null, dpa: false }, '/w/customer', ['/w/customer']), /personal has no Team or Enterprise plan/);
+test('a DPA mark covers its folder and the folders in it, however the path is written, also after a rename', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'roost-dpa-')));
+  const customer = join(root, 'Customer');
+  mkdirSync(join(customer, 'repo'), { recursive: true });
+  mkdirSync(join(root, 'Customer-two'));
+  mkdirSync(join(root, 'other'));
+  symlinkSync(customer, join(root, 'link'));
+  symlinkSync(join(root, 'other'), join(customer, 'out'));
+  const marks = [await dpaMark(`${customer}/`)];
+  assert.equal(marks[0].path, customer);
+  const covered = async (cwd) => (await dpaMarkOf(marks, cwd))?.at ?? null;
+
+  assert.equal(await covered(customer), customer);
+  assert.equal(await covered(join(customer, 'repo')), customer);
+  assert.equal(await covered(`${customer}/repo/`), customer);
+  assert.equal(await covered(join(root, 'Customer-two')), null);
+  assert.equal(await covered(join(root, 'other')), null);
+  // Another spelling of the same folder: `..`, a symlink, another case (APFS ignores it), a symlink out of it.
+  assert.equal(await covered(join(root, 'other', '..', 'Customer', 'repo')), customer);
+  assert.equal(await covered(join(root, 'link', 'repo')), join(root, 'link'));
+  assert.equal(await covered(join(root, 'customer', 'REPO')), join(root, 'customer'));
+  assert.equal(await covered(join(customer, 'out')), customer);
+  // A bare path from an older state.json still counts.
+  assert.equal((await dpaMarkOf([customer], join(customer, 'repo')))?.at, customer);
+
+  // Renamed after the mark: the folder keeps its file id, so the mark goes with it.
+  renameSync(customer, join(root, 'Renamed'));
+  assert.equal(await covered(join(root, 'Renamed', 'repo')), join(root, 'Renamed'));
+  // A new folder where the marked one was is marked too.
+  mkdirSync(customer);
+  assert.equal(await covered(customer), customer);
+
+  assert.equal(await refusal({ name: 'team', plan: 'team', dpa: true }, join(root, 'Renamed'), marks), null);
+  assert.match(await refusal({ name: 'personal', plan: null, dpa: false }, join(root, 'Renamed'), marks), /personal has no Team or Enterprise plan/);
+  assert.equal(await refusal({ name: 'personal', plan: null, dpa: false }, join(root, 'other'), marks), null);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a start through another spelling of a marked folder is refused; the mark is the real folder, and comes off by any path', async () => {
+  symlinkSync(dpa, join(dir, 'customer-link'));
+  for (const cwd of [join(dir, 'customer-link', 'repo'), join(dir, 'CUSTOMER', 'repo'), join(work, '..', 'customer', 'repo'), `${dpa}/repo/`]) {
+    assert.equal((await api('/api/start', { cwd, account: 'max' })).status, 409, cwd);
+  }
+  mkdirSync(join(work, 'inner'));
+  const on = await api('/api/dpa-folder', { path: join(work, '..', 'work', 'inner'), on: true });
+  assert.deepEqual(on.body.dpaFolders, [dpa, realpathSync(join(work, 'inner'))]);
+  assert.equal((await api('/api/start', { cwd: join(work, 'inner') })).status, 409);
+  assert.deepEqual((await api('/api/dpa-folder', { path: join(work, 'inner'), on: false })).body.dpaFolders, [dpa]);
+  // The pin as it is now: a login that left its Team plan a moment ago no longer passes, cache or not.
+  await api('/api/sessions');
+  writeFileSync(join(home, '.claude-team', 'login-pin'), `${TEAM_ORG} pro\n`);
+  assert.equal((await api('/api/start', { cwd: join(dpa, 'repo'), account: 'team' })).status, 409);
+  writeFileSync(join(home, '.claude-team', 'login-pin'), '');
+  assert.equal((await api('/api/start', { cwd: join(dpa, 'repo'), account: 'team' })).status, 409);
+  writeFileSync(join(home, '.claude-team', 'login-pin'), `${TEAM_ORG} team\n`);
+  // Only a folder that exists can be marked.
+  assert.equal((await api('/api/dpa-folder', { path: join(dir, 'gone'), on: true })).status, 400);
 });
 
 test('claude-on.sh starts claude on the profile without the variables that would replace its login', () => {
