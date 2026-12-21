@@ -314,3 +314,18 @@ export function lightColor(hex) {
   const channels = [[high, rising, low], [falling, high, low], [low, high, rising], [low, falling, high], [rising, low, high], [high, low, falling]][Math.floor(hue / 60)];
   return `#${channels.map((value) => Math.round(value).toString(16).padStart(2, '0')).join('')}`;
 }
+
+/** How long Roost keeps a browser session it no longer lists, and a Remote Control id whose session it no longer sees. */
+export const FORGET_AFTER_MS = 30 * 24 * 3600_000;
+
+/**
+ * What to forget: the saved sessions without a session file (they have `listedAt`) that no adapter listed for 30 days,
+ * and the Remote Control ids whose local session Roost has not seen for 30 days.
+ */
+export function forgotten({ sessions = {}, bridges = {} }, liveIds, now) {
+  const old = (at) => !(now - at < FORGET_AFTER_MS);
+  return {
+    sessions: Object.entries(sessions).filter(([id, saved]) => saved.listedAt && old(saved.listedAt) && !liveIds.has(id)).map(([id]) => id),
+    bridges: Object.entries(bridges).filter(([, bridge]) => old(bridge.seenAt)).map(([id]) => id),
+  };
+}

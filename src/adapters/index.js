@@ -24,9 +24,10 @@
 // does for a parked tile: { sessionId: id, pid: null, status, statusUpdatedAt, cwd, name }. Such an entry is not
 // ownWindow, parkable or quittable.
 // `ownWindow` is only for a session that main.resume(id, cwd) can bring back: Roost keeps its tile when it ends.
-// Optional: `photo`, a data: URL the tile shows until the user sets a picture, and `bridge`: the id of another listed
-// session that this entry shows too (a Remote Control tab of a local session). That session keeps its own tile, and this
-// entry becomes one of its `alsoOpenIn` places.
+// Optional: `icon`, a key of ICONS that the tile shows until the user sets a picture, and `bridge`: the id of another
+// listed session that this entry shows too (a Remote Control tab of a local session). That session keeps its own tile, and
+// this entry becomes one of its `alsoOpenIn` places. Roost remembers every bridge it sees, so the entry never becomes a
+// tile of its own, also after that session ended.
 import { screen } from './screen.js';
 import { createTerminal } from './terminal.js';
 import { createBrowser } from './browser.js';
@@ -37,11 +38,20 @@ export const isHeadless = process.env.ROOST_HEADLESS === '1' || process.platform
 /** The adapter that starts and resumes Claude sessions, and that shows every Claude session no other adapter lists. */
 export const main = isHeadless ? screen : createTerminal();
 
-// Claude tabs in Chrome and Safari, on a Mac. ROOST_BROWSER=0 turns them off; ROOST_BROWSER=1 turns them on also without Terminal.
-const browserOn = process.env.ROOST_BROWSER === '1' || (process.env.ROOST_BROWSER !== '0' && !isHeadless);
+// Claude tabs in Chrome and Safari are off until the user turns them on: the first list makes macOS ask for Automation.
+export const BROWSER_DEFAULT = false;
+
+/** Whether the browser adapter lists tabs: ROOST_BROWSER=1 or 0, else the user's setting, else BROWSER_DEFAULT. */
+export function browserOn(setting) {
+  if (process.env.ROOST_BROWSER === '1' || process.env.ROOST_BROWSER === '0') return process.env.ROOST_BROWSER === '1';
+  return setting ?? BROWSER_DEFAULT;
+}
 
 /** Every adapter, most specific first: a session shows through the first adapter that lists it. */
-export const adapters = [main, ...(browserOn ? [createBrowser()] : [])];
+export const adapters = [main, createBrowser()];
+
+/** The pictures an entry's `icon` names, served at /api/icons/<key>. */
+export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url) };
 
 export function adapterOf(session) {
   return adapters.find((adapter) => adapter.name === session.adapter);

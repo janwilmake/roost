@@ -1,13 +1,9 @@
 // The browser adapter: each claude.ai tab in Chrome or Safari is a tile. A Claude Code session on the web, or a local
 // session that Remote Control shows there, has a claude.ai/code/session_… tab; a chat has a claude.ai/chat/<uuid> tab.
-import { readFileSync } from 'node:fs';
 import * as browserApp from './browser-app.js';
 
 // The tab list is read again when the last one is older than this. Until then a poll gets the last one.
 const TABS_MAX_AGE_MS = 2000;
-
-// The picture of a browser tile until the user sets one: the claude.ai icon.
-const CLAUDE_ICON = `data:image/png;base64,${readFileSync(new URL('./claude-icon.png', import.meta.url)).toString('base64')}`;
 
 const CODE_TAB = /^https:\/\/claude\.ai\/code\/(session_[A-Za-z0-9]+)(?:[/?#]|$)/;
 const CHAT_TAB = /^https:\/\/claude\.ai\/chat\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i;
@@ -75,7 +71,14 @@ export function createBrowser(app = browserApp) {
      * shows is a `bridge` to that session: its session file names the tab's session as bridgeSessionId.
      */
     async list(shared, { fresh = false } = {}) {
-      const [{ tabs, reasons }, { claude }] = await Promise.all([currentTabs(fresh), shared]);
+      const { claude, processes } = await shared;
+      // No browser runs: no osascript, and the next list after one starts waits for its tabs.
+      if (!app.browserRuns(processes)) {
+        tabList = null;
+        Object.assign(adapter, { failed: false, reason: null });
+        return { entries: [] };
+      }
+      const { tabs, reasons } = await currentTabs(fresh);
       adapter.failed = reasons.length > 0;
       adapter.reason = reasons.join(' ') || null;
       const bridged = new Map(claude.filter((file) => file.bridgeSessionId).map((file) => [file.bridgeSessionId, file.sessionId]));
@@ -91,7 +94,8 @@ export function createBrowser(app = browserApp) {
           file: { sessionId: id, pid: null, status: 'idle', statusUpdatedAt: null, cwd: null, name: null },
           handle: { browser: tab.browser, url },
           title: tab.title,
-          photo: CLAUDE_ICON,
+          // The picture until the user sets one: the claude.ai icon, which the server serves at /api/icons/claude.
+          icon: 'claude',
           bridge: bridged.get(id) ?? null,
           screenName: null,
           openable: true,

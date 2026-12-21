@@ -5,6 +5,14 @@ import { parseBounds } from './terminal-app.js';
 
 const BROWSERS = ['Google Chrome', 'Safari'];
 
+// A Chrome or Safari that a person uses: a headless Chrome shows no tabs.
+const BROWSER_PROCESS = /^\/\S.*\/(?:Google Chrome|Safari)\.app\/Contents\/MacOS\/(?:Google Chrome|Safari)(?:\s|$)/;
+
+/** Whether Chrome or Safari runs, from the `ps` that Roost already read. */
+export function browserRuns(processes) {
+  return [...processes.values()].some(({ command }) => BROWSER_PROCESS.test(command) && !command.includes('--headless'));
+}
+
 // One bulk request per property. A browser that is not running is skipped, so a list never launches it.
 const LIST_TABS = `
 const result = { tabs: [], failed: [] };
@@ -13,13 +21,30 @@ for (const browser of ${JSON.stringify(BROWSERS)}) {
     const app = Application(browser);
     if (!app.running()) continue;
     const windows = app.windows;
-    const [ids, urls, titles] = [windows.id(), windows.tabs.url(), windows.tabs.name()];
+    const ids = windows.id();
+    let urls;
+    let titles;
+    try {
+      [urls, titles] = [windows.tabs.url(), windows.tabs.name()];
+    } catch {
+      // A window without tabs, such as Safari's Settings, fails the bulk read: read window by window.
+      [urls, titles] = [[], []];
+      ids.forEach((id, w) => {
+        try {
+          urls.push(windows[w].tabs.url());
+          titles.push(windows[w].tabs.name());
+        } catch {
+          urls.push([]);
+          titles.push([]);
+        }
+      });
+    }
     ids.forEach((windowId, w) => (urls[w] || []).forEach((url, t) => {
       if (/^https:\\/\\/claude\\.ai\\//.test(url || '')) result.tabs.push({ browser, windowId, index: t + 1, url, title: titles[w][t] || '' });
     }));
   } catch (error) {
     // Not installed is no failure; no Automation permission is.
-    if (!/can.t (be )?f(i|ou)nd|-1728|-2700/i.test(error.message)) result.failed.push({ browser, error: error.message });
+    if (!/can.t be found/i.test(error.message)) result.failed.push({ browser, error: error.message });
   }
 }
 JSON.stringify(result);

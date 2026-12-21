@@ -6,6 +6,7 @@ import * as terminalApp from '../src/adapters/terminal-app.js';
 import { cleanTitle, parseBounds, parseTabs, workingTabCount } from '../src/adapters/terminal-app.js';
 import { screen } from '../src/adapters/screen.js';
 import { mergeLists } from '../src/adapters/index.js';
+import * as browserApp from '../src/adapters/browser-app.js';
 import { createBrowser, cleanTitle as cleanPageTitle, parseTabs as parseBrowserTabs, sessionOfTab } from '../src/adapters/browser.js';
 
 const STARTED = 'Tue Nov 10 10:42:38 2026';
@@ -330,9 +331,10 @@ test('the browser tab list: tabs with clean titles, and a short reason per brows
 const CHAT_URL = 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
 const browserTab = (url, title = 'x', browser = 'Google Chrome') => ({ browser, windowId: 1, index: 1, url, title });
 
-function browserWith(listed, calls = []) {
+function browserWith(listed, calls = [], runs = true) {
   return createBrowser({
-    listTabs: async () => (listed instanceof Error ? Promise.reject(listed) : JSON.stringify(listed)),
+    browserRuns: () => runs,
+    listTabs: async () => (calls.push(['listTabs']), listed instanceof Error ? Promise.reject(listed) : JSON.stringify(listed)),
     focusTab: async (handle) => (calls.push(['focusTab', handle]), handle.url === CHAT_URL ? [1, 2, 3, 4] : null),
     openUrl: async (url) => void calls.push(['openUrl', url]),
   });
@@ -356,7 +358,7 @@ test('browser list: one entry per tab session, without a session file, and a bri
   const [chat] = entries;
   assert.deepEqual(chat.file, { sessionId: chat.id, pid: null, status: 'idle', statusUpdatedAt: null, cwd: null, name: null });
   assert.deepEqual([chat.adapter, chat.openable, chat.ownWindow, chat.parkable, chat.quittable, chat.front], ['browser', true, false, false, false, null]);
-  assert.match(chat.photo, /^data:image\/png;base64,[A-Za-z0-9+/=]+$/);
+  assert.equal(chat.icon, 'claude');
   assert.equal(browser.failed, false);
   assert.equal(browser.reason, null);
 });
@@ -371,6 +373,23 @@ test('browser list: a browser Roost may not read says why, and a failed list is 
   const broken = browserWith(new Error('osascript: timeout'));
   assert.deepEqual((await broken.list(shared([], []), { fresh: true })).entries, []);
   assert.equal(broken.failed, true);
+});
+
+test('browser list: no osascript while neither Chrome nor Safari runs', async () => {
+  const calls = [];
+  const browser = browserWith({ tabs: [browserTab(CHAT_URL)], failed: [] }, calls, false);
+  assert.deepEqual((await browser.list(shared([], []), { fresh: true })).entries, []);
+  assert.deepEqual(calls, []);
+  assert.equal(browser.failed, false);
+});
+
+test('Chrome or Safari runs when ps shows the app, not a headless Chrome or a helper', () => {
+  const runs = (command) => browserApp.browserRuns(parseProcesses(ps([[10, 1, '??', command]])));
+  assert.equal(runs('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --restart'), true);
+  assert.equal(runs('/Applications/Safari.app/Contents/MacOS/Safari'), true);
+  assert.equal(runs('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --remote-debugging-port=0'), false);
+  assert.equal(runs('/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)'), false);
+  assert.equal(runs('/bin/zsh -c open -a Safari'), false);
 });
 
 test('browser open: brings the tab forward, or opens its URL when the tab is gone; quick only focuses', async () => {

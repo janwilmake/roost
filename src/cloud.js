@@ -181,7 +181,11 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return [...new Set([...(rule ? rule.circles.filter((id) => config.circles[id]) : []), ...strips])];
   }
 
+  // A session without a folder, such as a claude.ai tab in the browser, never goes to a circle, not even a strip circle.
+  const unshareable = (id) => local.sessions.some((tile) => tile.id === id && !tile.remote && !tile.cwd);
+
   function shareOf(id, cwd) {
+    if (unshareable(id)) return [];
     const saved = store.get(id);
     if (Array.isArray(saved.share)) return saved.share.filter((circleId) => config.circles[circleId]);
     const share = circlesForFolder(cwd);
@@ -271,7 +275,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   }
 
   async function publish() {
-    const mine = local.sessions.filter((tile) => !tile.remote && !store.get(tile.id).handedOff);
+    const mine = local.sessions.filter((tile) => !tile.remote && tile.cwd && !store.get(tile.id).handedOff);
     // Your own topics, and the shared topics of others, that a circle may show a session in.
     const sharedTopics = new Set();
     for (const topic of local.topics) for (const circleId of topic.share ?? []) sharedTopics.add(`${circleId}:${topic.id}`);

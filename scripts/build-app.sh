@@ -52,7 +52,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>Roost brings the Terminal window of a session to the front.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Roost brings the Terminal window of a session to the front, and, once you turn browser tiles on, reads the address and title of your Chrome and Safari tabs to show your claude.ai sessions.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 $PATHS
 </dict>
