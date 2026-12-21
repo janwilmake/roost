@@ -8,6 +8,8 @@ export async function openUrl(url) {
   record(openUrlCommand(url));
 }
 
+// A folder named `t3-fails` fails, as T3 does when it still does not answer after its retries.
 export async function newThread(t3, folder) {
   record(newThreadCommand(t3, folder));
+  if (folder.endsWith('/t3-fails')) throw new Error('t3 app failed');
 }

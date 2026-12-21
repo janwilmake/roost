@@ -284,7 +284,7 @@ test('t3 open: opens the thread\'s link; quick and a bad id open nothing; + star
     assert.deepEqual(calls, []);
     assert.equal(await t3.open({ handle: { threadId: threadId('a') } }), null);
     await assert.rejects(t3.open({ handle: { threadId: 'x"; rm -rf ~' } }), { status: 409 });
-    assert.deepEqual(t3.starts.map(({ id, label }) => [id, label]), [['new', 'New T3 Code session']]);
+    assert.deepEqual(t3.starts.map(({ id, label, folder }) => [id, label, folder]), [['new', 'New T3 Code session', true]]);
     await t3.starts[0].run('/Users/me/project');
     await t3.starts[0].run(null);
     assert.deepEqual(calls, [
@@ -472,7 +472,7 @@ test('server: T3 threads are tiles with their title, folder, status and icon; a 
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/icons/claude-mark`)).headers.get('content-type'), 'image/png');
 });
 
-test('server: a click opens the thread in T3; the + menu starts one, in a folder when given', async () => {
+test('server: a click opens the thread in T3; the + menu starts one, in the folder it picked or in none', async () => {
   assert.equal((await api(`/api/sessions/${RUNNING}/open`, {})).status, 200);
   assert.equal((await api(`/api/sessions/${tileId(CODEX_RUNNING)}/open`, {})).status, 200);
   assert.deepEqual(ran(), [
@@ -481,7 +481,8 @@ test('server: a click opens the thread in T3; the + menu starts one, in a folder
   ]);
 
   const { starts } = (await api('/api/sessions')).body;
-  assert.ok(starts.some(({ via, id, label }) => via === 't3' && id === 'new' && label === 'New T3 Code session'));
+  // It takes a folder, so the + menu offers it with the locations and No folder.
+  assert.deepEqual(starts.find(({ via }) => via === 't3'), { via: 't3', id: 'new', label: 'New T3 Code session', folder: true });
   assert.equal((await api('/api/start', { via: 't3', id: 'new', cwd: project })).status, 200);
   assert.equal((await api('/api/start', { via: 't3', id: 'new' })).status, 200);
   assert.equal((await api('/api/start', { via: 't3', id: 'new', cwd: join(dir, 'nope') })).status, 400);
@@ -489,6 +490,12 @@ test('server: a click opens the thread in T3; the + menu starts one, in a folder
     [join(t3Home, 'bin', 't3'), 'app', project],
     [join(t3Home, 'bin', 't3'), 'app', join(t3Home, 'scratch')],
   ]);
+  // A start that fails answers with an error, and the server goes on.
+  const fails = join(dir, 't3-fails');
+  mkdirSync(fails);
+  const failed = await api('/api/start', { via: 't3', id: 'new', cwd: fails });
+  assert.deepEqual([failed.status, failed.body], [500, { error: 'The request failed.' }]);
+  assert.equal((await api('/api/health')).status, 200);
 });
 
 test('server: notes posted to the Claude session id land on the T3 tile; it is not quit, parked or handed over', async () => {

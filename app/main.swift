@@ -1618,6 +1618,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var topics: [Topic] = []
     /// Roost multiplayer: the account, the circles and their members, the filter and the layout you follow.
     private var cloud: [String: Any] = [:]
+    /// What the adapters can start, for the + menu: { via, id, label, folder }, in the snapshot's order.
+    private var starts: [[String: Any]] = []
     private var signature = ""
     private var terminalFailed = false
     private var latest: [String: Face] = [:]
@@ -2116,13 +2118,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
-    private func startMenu(_ locations: [String], recent: [[String: Any]]) -> NSMenu {
-        let menu = NSMenu()
+    /// One item per folder, as its name and its parent's path.
+    private func addLocations(_ locations: [String], to menu: NSMenu, start: @escaping (String) -> Void) {
         for path in locations {
             let parent = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
-            menu.addItem(menuItem((path as NSString).lastPathComponent, note: parent) { [weak self] in self?.start(in: path) })
+            let name = (path as NSString).lastPathComponent
+            let short = name.count > 60 ? String(name.prefix(59)) + "…" : name
+            menu.addItem(menuItem(short, note: parent) { start(path) })
         }
+    }
+
+    private func startMenu(_ locations: [String], recent: [[String: Any]]) -> NSMenu {
+        let menu = NSMenu()
+        addLocations(locations, to: menu) { [weak self] path in self?.start(in: path) }
         if !locations.isEmpty { menu.addItem(.separator()) }
+        // What the other apps can start: one that takes a folder has the same folders, and No folder.
+        for start in starts {
+            guard let via = start["via"] as? String, let id = start["id"] as? String, let label = start["label"] as? String else { continue }
+            let run = { [weak self] (cwd: String?) in
+                var body: [String: Any] = ["via": via, "id": id]
+                if let cwd { body["cwd"] = cwd }
+                self?.post("api/start", body)
+            }
+            guard start["folder"] as? Bool == true else {
+                menu.addItem(ActionItem(label) { run(nil) })
+                continue
+            }
+            let item = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            addLocations(locations, to: submenu) { path in run(path) }
+            if !locations.isEmpty { submenu.addItem(.separator()) }
+            submenu.addItem(ActionItem("No folder") { run(nil) })
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        if !starts.isEmpty { menu.addItem(.separator()) }
         let sessions = recent.compactMap { session -> (id: String, title: String, at: Double)? in
             guard let id = session["id"] as? String, let title = session["title"] as? String, let at = session["lastAt"] as? Double else { return nil }
             return (id, title, at)
@@ -2846,7 +2876,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let topics = (root["topics"] as? [[String: Any]] ?? []).compactMap(Topic.init)
             let terminalFailed = root["terminalFailed"] as? Bool ?? false
             let cloud = root["cloud"] as? [String: Any] ?? [:]
-            DispatchQueue.main.async { autoreleasepool { self?.cloud = cloud; self?.show(faces: faces, topics: topics, terminalFailed: terminalFailed) } }
+            let starts = root["starts"] as? [[String: Any]] ?? []
+            DispatchQueue.main.async { autoreleasepool { self?.cloud = cloud; self?.starts = starts; self?.show(faces: faces, topics: topics, terminalFailed: terminalFailed) } }
         }.resume()
     }
 

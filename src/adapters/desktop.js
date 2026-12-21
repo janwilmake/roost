@@ -174,6 +174,6 @@ export function createDesktop({ dir, app = desktopApp }) {
     },
 
     // The + menu: a new Desktop Code session, in the folder when the menu gives one.
-    starts: [{ id: 'new', label: 'New Claude Desktop session', run: (cwd) => app.openUrl(newSessionUrl(cwd)) }],
+    starts: [{ id: 'new', label: 'New Claude Desktop session', folder: true, run: (cwd) => app.openUrl(newSessionUrl(cwd)) }],
   };
 }

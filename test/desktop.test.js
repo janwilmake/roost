@@ -356,13 +356,14 @@ test('server: Desktop sessions are tiles with their title, folder, status and th
   assert.deepEqual([...new Uint8Array(await icon.arrayBuffer()).slice(1, 4)], [...Buffer.from('PNG')]);
 });
 
-test('server: a click opens the session in Desktop; the + menu starts one, in a folder when given', async () => {
+test('server: a click opens the session in Desktop; the + menu starts one, in the folder it picked or in none', async () => {
   assert.equal((await api(`/api/sessions/${PROJECT}/open`, {})).status, 200);
   assert.equal((await api(`/api/sessions/${RUNNING}/open`, {})).status, 200);
   assert.deepEqual(links(), [`claude://code/continue?session=${local('2')}`, `claude://code/continue?session=${local('1')}`]);
 
   const { starts } = (await api('/api/sessions')).body;
-  assert.ok(starts.some(({ via, id }) => via === 'desktop' && id === 'new'));
+  // It takes a folder, so the + menu offers it with the locations and No folder.
+  assert.deepEqual(starts.find(({ via }) => via === 'desktop'), { via: 'desktop', id: 'new', label: 'New Claude Desktop session', folder: true });
   assert.equal((await api('/api/start', { via: 'desktop', id: 'new', cwd: project })).status, 200);
   assert.equal((await api('/api/start', { via: 'desktop', id: 'new' })).status, 200);
   assert.equal((await api('/api/start', { via: 'desktop', id: 'new', cwd: join(dir, 'nope') })).status, 400);
