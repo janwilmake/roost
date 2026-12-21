@@ -421,7 +421,7 @@ async function snapshot() {
     // Whether the claude.ai tabs in Chrome and Safari are tiles: POST /api/browser { on } switches it.
     browser: browserOn(store.state.browser),
     // What the + menu can start besides a session in a folder.
-    starts: activeAdapters().flatMap(({ name, starts = [] }) => starts.map(({ id, label }) => ({ via: name, id, label }))),
+    starts: activeAdapters().flatMap(({ name, starts = [] }) => starts.map(({ id, label, folder }) => ({ via: name, id, label, folder: folder === true }))),
     cloud: cloud.status(),
     headless: isHeadless,
   };

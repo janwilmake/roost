@@ -205,7 +205,11 @@ test('a chat tab is a tile without a session file; a Remote Control tab is a pla
   }
   assert.equal(snapshot.terminalFailed, false);
   assert.deepEqual(snapshot.adapters, [{ name: 'screen', failed: false, reason: null }, { name: 'browser', failed: false, reason: null }]);
-  assert.deepEqual(snapshot.starts.map(({ via, id }) => [via, id]), [['browser', 'chat'], ['browser', 'code']]);
+  // A claude.ai chat has no folder, so the + menu offers it as one item.
+  assert.deepEqual(snapshot.starts, [
+    { via: 'browser', id: 'chat', label: 'New chat', folder: false },
+    { via: 'browser', id: 'code', label: 'New Claude Code on the web session', folder: false },
+  ]);
 });
 
 test('a browser tile opens its tab, takes a snooze and a wip mark, and is not quit or parked', async () => {
@@ -222,8 +226,11 @@ test('a browser tile opens its tab, takes a snooze and a wip mark, and is not qu
   const snapshot = await snapshotWhen((body) => tile(body, CHAT)?.status === 'snoozed');
   assert.deepEqual([tile(snapshot, CHAT).parked, tile(snapshot, CHAT).wip], [false, 'waiting on a reply']);
 
+  assert.equal((await api('/api/start', { via: 'browser', id: 'code' })).status, 200);
+  assert.deepEqual(calls().at(-1), ['openUrl', 'https://claude.ai/code']);
   assert.equal((await api('/api/start', { via: 'browser', id: 'chat' })).status, 200);
   assert.equal((await api('/api/start', { via: 'browser', id: 'nope' })).status, 404);
+  assert.equal((await api('/api/start', { via: 'nope', id: 'chat' })).status, 404);
   assert.deepEqual(calls().at(-1), ['openUrl', 'https://claude.ai/new']);
 });
 
