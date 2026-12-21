@@ -38,11 +38,7 @@
       <div class="cta late"><a class="btn primary" href="/download">Download for Mac</a><a class="btn" href="#how">See how</a></div>
       <p class="fine late">Free to start · macOS 13+ · Apple Silicon</p>
     </div>
-    <div class="screen late" role="img" aria-label="The Roost strip with three goals, Launch v2, Customers and Security, each holding session tiles of different teammates. Some tiles work, some wait for you.">
-      <div class="strip" id="strip"></div>
-      <div class="peek" id="peek"></div>
-      <div class="team"><div class="faces" id="faces"></div><span id="count"></span></div>
-    </div>
+    <div class="screen late" id="demo" aria-label="A live demo of the Roost strip: session tiles from Terminal, Claude Desktop, claude.ai and T3 Code at the edge of a desktop. Point at it to try it: hover a tile for its notes, click it to bring its window forward, drag to reorder, right-click for its menu."></div>
   </div>
 </section>
 
@@ -199,47 +195,11 @@ const GOALS = [
   ] },
 ];
 const all = GOALS.flatMap((goal) => goal.tiles.map((tile) => ({ ...tile, goal: goal.name })));
-const label = { working: ['Working', ''], waiting: ['Waiting for you', 'red'], idle: ['Idle', 'grey'], snoozed: ['Snoozed', 'grey'] };
 const face = (who) => PEOPLE[who][1] ? `<img src="${PEOPLE[who][1]}" alt="">` : '🦀';
 // A customer tile shows the contact and the company; a work tile shows its picture and its owner.
 const inner = (tile) => tile.photo
   ? `<img class="pic" src="${tile.photo}" alt=""><img class="logo" src="${LOGOS[tile.logo]}" alt="">`
   : `${tile.e}<span class="who">${face(tile.who)}</span>`;
-
-// The hero strip: goals and tiles pop in, then the peek walks over them.
-const strip = document.getElementById('strip');
-let delay = 0.2;
-window.startStrip = function startStrip() {
-for (const goal of GOALS) {
-  strip.insertAdjacentHTML('beforeend', `<div class="goal" style="animation-delay:${delay}s">${goal.name} <small>${goal.tiles.length}</small></div>`);
-  delay += 0.1;
-  const tiles = document.createElement('div');
-  tiles.className = 'tiles';
-  for (const tile of goal.tiles) {
-    tiles.insertAdjacentHTML('beforeend', `<div class="t ${tile.s}" style="--c:${tile.c ?? '#2b2620'};animation-delay:${delay}s">${inner(tile)}${tile.badge ? `<span class="badge">${tile.badge}</span>` : ''}</div>`);
-    delay += 0.08;
-  }
-  strip.append(tiles);
-}
-setTimeout(() => document.querySelectorAll('.t .badge').forEach((badge) => badge.classList.add('on')), delay * 1000 + 300);
-document.getElementById('faces').innerHTML = Object.entries(PEOPLE).map(([key, [name]], index) => `<span class="${index !== 3 ? 'on' : ''}" title="${name}">${face(key)}</span>`).join('');
-document.getElementById('count').textContent = `${Object.keys(PEOPLE).length} people · ${all.length} sessions`;
-
-const peek = document.getElementById('peek');
-let tileEls = [];
-let at = 0;
-function showPeek() {
-  const tile = all[at];
-  const [name] = PEOPLE[tile.who];
-  const [text, dot] = label[tile.s];
-  tileEls.forEach((el, index) => el.classList.toggle('hot', index === at));
-  peek.style.top = `${Math.max(16, tileEls[at].offsetTop + 16 - 14)}px`;
-  peek.innerHTML = `<div class="row"><span class="em">${tile.photo ? `<img src="${tile.photo}" alt="">` : tile.e}</span><div><b>${tile.t}</b><div class="meta"><i class="dot ${dot}"></i>${text} · ${tile.goal}</div></div></div><p>${tile.note}</p><div class="owner"><span>${face(tile.who)}</span>${name.split(',')[0]}'s session</div>`;
-  at = (at + 1) % all.length;
-}
-tileEls = [...document.querySelectorAll('.t')];
-setTimeout(() => { showPeek(); setInterval(showPeek, 2600); }, delay * 1000 + 400);
-}
 
 // The pain: scattered terminal windows sort themselves into goals, and back.
 const chaos = document.getElementById('chaos');
@@ -309,6 +269,7 @@ document.querySelectorAll('.reveal').forEach((el) => reveal.observe(el));
 <script type="module">
 import { coop } from '/rooster.js';
 import { playIntro } from '/intro.js';
+import { startDemo } from '/strip-demo.js';
 document.getElementById('coop').innerHTML = coop(5);
 // The opening plays center stage; once the chicks stand in line it takes its place above the headline.
 const intro = document.getElementById('intro');
@@ -324,7 +285,7 @@ function settle() {
     spot.append(intro.firstElementChild);
     intro.remove();
     document.body.classList.add('ready');
-    setTimeout(window.startStrip, 500);
+    setTimeout(() => startDemo(document.getElementById('demo')), 500);
   }, 700);
 }
 const player = playIntro(intro, { onSettled: settle });
