@@ -1,6 +1,6 @@
 ---
 name: roost
-description: Keeps this session's tile in Roost (the strip of session tiles at the left edge of the screen) current — its notes, the badge that Roost counts from those notes, its work-in-progress mark, its picture, its color and its title. Use it in every Claude Code session, as a side step at the end of any turn in which something started or stopped waiting on the user or on someone else, or that ends while a background shell, Monitor, loop or awaited message still runs, or the subject or the person of the session changed; when a Roost note says the session has no picture or notes; and when someone asks how Roost works or asks to change this session's title, picture, color, notes, topic or place in the strip.
+description: Keeps this session's tile in Roost (the strip of session tiles at the left edge of the screen) current — its notes, the badge that Roost counts from those notes, its work-in-progress mark, its picture, its color and its title. Use it in every Claude Code session, as a side step at the end of any turn in which something started or stopped waiting on the user or on someone else, or that ends while a background shell, Monitor, loop or awaited message still runs, or the subject or the person of the session changed; when a Roost note says the session has no picture or notes; when someone asks how Roost works or asks to change this session's title, picture, color, notes, topic or place in the strip; and when the user or Roost asks for this session's handoff brief.
 ---
 
 # Roost
@@ -99,3 +99,29 @@ Set a title of a few words when the automatic one does not say what the session 
 ## Snooze
 
 When the user asks to snooze this session, or another one, send `snoozeUntil` (milliseconds since 1970) for a one-time snooze, or `snoozeRules` (`week`, `workday`, `weekend`) for a repeating one, to the same endpoint. `POST .../wake` wakes it. The commands are in `docs/agent-api.md`, section "Snooze a session". Do not snooze a session on your own.
+
+## The handoff brief
+
+When the user or Roost asks for it ("write your handoff brief"), write a short state of this session's work, so that any session can pick it up: another model, another app, another account, a teammate. It has exactly these headings, each with a few plain lines, under 8 KB in all:
+
+```markdown
+## Goal
+## Done
+## Decisions
+## Open items
+## Branch and files
+## Next step
+```
+
+Write what someone without this conversation needs, and no secrets. Post it, then end the turn:
+
+```bash
+id=$(jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json")
+jq -n --arg brief "$BRIEF" '{brief: $brief}' |
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- \
+  "http://127.0.0.1:4777/api/sessions/$id/brief"
+```
+
+## Orchestrate
+
+A session that orchestrates others reads them all with `GET /api/overview`: each one's notes and brief, never a transcript. It hands work to a session, or asks one for its brief, with Send. The commands are in `docs/agent-api.md`, sections "Orchestrate" and "Send a prompt to a session".

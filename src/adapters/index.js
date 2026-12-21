@@ -10,7 +10,10 @@
 // - open(session, { quick }): brings the session to the front, or opens a window for it. Returns the window's bounds or null.
 // Optional, where the interface allows it: paint, sendText, close, quit (called only for an entry with `quittable`), expire,
 // and starts: new sessions it can open, as [{ id, label, run }], for the + menu. `run(cwd)` gets the folder the menu
-// picked, or null. With `folder: true` the menu offers the locations and No folder for it; without, it passes null.
+// picked, or null. With `folder: true` the menu offers the locations and No folder for it; without, it passes null. A
+// start with a folder names its `app`, and Continue On offers it for another session's work. With `prompt: true` it
+// takes a first prompt: `run(cwd, { prompt, promptFile })`, the text and a file that holds it, for an app that can take
+// it safely; without, Continue On puts the prompt on the clipboard.
 //
 // Only main's start, resume, refresh and refreshPlan are called, so another adapter leaves them out:
 // - start(cwd) and resume(id, cwd, { args, prompt, timeout }): open a new or a parked session. Return its window's bounds or null.

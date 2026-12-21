@@ -169,7 +169,8 @@ export function createCodex({ main, dir, codexHome, scratch, app = codexApp, hea
 
     quit: (session, processes) => quitClaude(session, processes, async () => main.close?.(session)),
 
-    // The + menu: `codex` in a new Terminal window, in the folder when the menu gives one.
-    starts: [{ id: 'new', label: 'New Codex session', folder: true, run: (cwd) => app.startCodex(cwd, headless) }],
+    // The + menu: `codex` in a new Terminal window, in the folder when the menu gives one. Continue On gives a file whose
+    // text is the first prompt.
+    starts: [{ id: 'new', label: 'New Codex session', app: 'Codex', folder: true, prompt: true, run: (cwd, { promptFile } = {}) => app.startCodex(cwd, headless, promptFile) }],
   };
 }

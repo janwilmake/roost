@@ -207,8 +207,8 @@ test('a chat tab is a tile without a session file; a Remote Control tab is a pla
   assert.deepEqual(snapshot.adapters, [{ name: 'screen', failed: false, reason: null }, { name: 'browser', failed: false, reason: null }]);
   // A claude.ai chat has no folder, so the + menu offers it as one item.
   assert.deepEqual(snapshot.starts, [
-    { via: 'browser', id: 'chat', label: 'New chat', folder: false },
-    { via: 'browser', id: 'code', label: 'New Claude Code on the web session', folder: false },
+    { via: 'browser', id: 'chat', label: 'New chat', folder: false, app: null },
+    { via: 'browser', id: 'code', label: 'New Claude Code on the web session', folder: false, app: null },
   ]);
 });
 

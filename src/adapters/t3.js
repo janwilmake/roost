@@ -235,7 +235,8 @@ export function createT3({ dir, app = t3App }) {
       return null;
     },
 
-    // The + menu: a new T3 thread, in the folder's project, or in T3's "No project" without a folder.
-    starts: [{ id: 'new', label: 'New T3 Code session', folder: true, run: (cwd) => app.newThread(join(dir, 'bin', 't3'), cwd ?? scratch) }],
+    // The + menu: a new T3 thread, in the folder's project, or in T3's "No project" without a folder. `t3 app` takes no
+    // first prompt.
+    starts: [{ id: 'new', label: 'New T3 Code session', app: 'T3 Code', folder: true, run: (cwd) => app.newThread(join(dir, 'bin', 't3'), cwd ?? scratch) }],
   };
 }
