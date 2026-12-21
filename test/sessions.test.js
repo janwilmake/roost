@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyNewOrder, deriveStatus, isSameProcess, mergeOrder, parseProcesses, summarizeHistory, lastAiTitle, waitingForUs, ruleSnoozes, ruleSnoozeEnd, moveIntoTopic, isShownSession, wipStart, wipChange, WIP_MAX_MS, waitingForTeam, inProgress, deadlines, restartArgs, lightColor, topicForFolder } from '../src/sessions.js';
+import { applyNewOrder, deriveStatus, isSameProcess, mergeOrder, parseProcesses, summarizeHistory, lastAiTitle, waitingForUs, ruleSnoozes, ruleSnoozeEnd, moveIntoTopic, isShownSession, wipStart, wipChange, WIP_MAX_MS, waitingForTeam, inProgress, deadlines, restartArgs, lightColor, topicForFolder, forgotten, FORGET_AFTER_MS } from '../src/sessions.js';
 import { validatePatch, validateTopicPatch } from '../src/store.js';
 import { otherTabs, screenWindow, shellChildren } from '../src/restart.js';
 
@@ -277,4 +277,19 @@ test('screenWindow: the processes between Claude and its screen, such as a cca l
   ]);
   assert.deepEqual(screenWindow(13, processes), [12, 11]);
   assert.deepEqual(screenWindow(21, processes), []);
+});
+
+test('Roost forgets a browser session and a Remote Control id 30 days after it last saw them', () => {
+  const now = 100 * FORGET_AFTER_MS;
+  const state = {
+    sessions: {
+      oldTab: { listedAt: now - FORGET_AFTER_MS - 1, notes: 'kept no longer' },
+      recentTab: { listedAt: now - FORGET_AFTER_MS + 1000 },
+      listedAgain: { listedAt: now - FORGET_AFTER_MS - 1 },
+      terminal: { title: 'no listedAt: a Claude session' },
+    },
+    bridges: { session_old: { owner: 'a', seenAt: now - FORGET_AFTER_MS - 1 }, session_new: { owner: 'b', seenAt: now - 1000 } },
+  };
+  assert.deepEqual(forgotten(state, new Set(['listedAgain']), now), { sessions: ['oldTab'], bridges: ['session_old'] });
+  assert.deepEqual(forgotten({}, new Set(), now), { sessions: [], bridges: [] });
 });

@@ -6,6 +6,8 @@ import * as terminalApp from '../src/adapters/terminal-app.js';
 import { cleanTitle, parseBounds, parseTabs, workingTabCount } from '../src/adapters/terminal-app.js';
 import { screen } from '../src/adapters/screen.js';
 import { mergeLists } from '../src/adapters/index.js';
+import * as browserApp from '../src/adapters/browser-app.js';
+import { createBrowser, cleanTitle as cleanPageTitle, parseTabs as parseBrowserTabs, sessionOfTab } from '../src/adapters/browser.js';
 
 const STARTED = 'Tue Nov 10 10:42:38 2026';
 
@@ -279,4 +281,136 @@ test('the adapters\' lists merge into one entry per session: the first adapter t
     { entries: [] },
   ];
   assert.deepEqual(mergeLists(lists), [entry('a', 'terminal'), entry('b', 'terminal'), entry('c', 'browser')]);
+});
+
+test('a tile is one per session: a Remote Control tab of a listed session becomes a place to open it', () => {
+  const local = { id: 'a', adapter: 'terminal', ownWindow: true };
+  const tab = { id: 'session_01X', adapter: 'browser', bridge: 'a' };
+  const chat = { id: 'chat_1', adapter: 'browser', bridge: null };
+  // A bridge to a session no adapter lists keeps its own tile.
+  const orphan = { id: 'session_02Y', adapter: 'browser', bridge: 'gone' };
+  const lists = [{ entries: [local] }, { entries: [tab, chat, orphan] }];
+  assert.deepEqual(mergeLists(lists), [{ ...local, alsoOpenIn: [tab] }, chat, orphan]);
+  // The owner wins whatever the adapter order.
+  assert.deepEqual(mergeLists([...lists].reverse()), [chat, orphan, { ...local, alsoOpenIn: [tab] }]);
+  assert.equal(local.alsoOpenIn, undefined);
+});
+
+// --- the browser adapter ---
+
+test('a claude.ai tab names its session: Claude Code on the web or Remote Control, or a chat', () => {
+  assert.deepEqual(sessionOfTab('https://claude.ai/code/session_01HpJnkC924twAVMnKy5LUwm'), { id: 'session_01HpJnkC924twAVMnKy5LUwm', url: 'https://claude.ai/code/session_01HpJnkC924twAVMnKy5LUwm' });
+  assert.deepEqual(sessionOfTab('https://claude.ai/code/session_01Hp?tab=diff#x'), { id: 'session_01Hp', url: 'https://claude.ai/code/session_01Hp' });
+  assert.deepEqual(sessionOfTab('https://claude.ai/chat/0F1E2D3C-4B5A-6978-8796-a5b4c3d2e1f0'), { id: 'chat_0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', url: 'https://claude.ai/chat/0F1E2D3C-4B5A-6978-8796-a5b4c3d2e1f0' });
+  for (const url of ['https://claude.ai/new', 'https://claude.ai/code', 'https://claude.ai/chat/not-a-uuid', 'https://evil.example/https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', 'https://claude.ai.evil.example/code/session_01X']) {
+    assert.equal(sessionOfTab(url), null, url);
+  }
+});
+
+test('a page title loses the " - Claude" that claude.ai adds', () => {
+  assert.equal(cleanPageTitle('Plan the launch - Claude'), 'Plan the launch');
+  assert.equal(cleanPageTitle('Fix the flaky test – Claude Code'), 'Fix the flaky test');
+  assert.equal(cleanPageTitle('Claude'), '');
+  assert.equal(cleanPageTitle('Claude Shannon biography'), 'Claude Shannon biography');
+});
+
+test('the browser tab list: tabs with clean titles, and a short reason per browser Roost may not read', () => {
+  const output = JSON.stringify({
+    tabs: [{ browser: 'Google Chrome', windowId: '91', index: 2, url: 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', title: 'Plan - Claude' }],
+    failed: [
+      { browser: 'Safari', error: 'Error: Not authorized to send Apple events to Safari. (-1743)' },
+      { browser: 'Google Chrome', error: 'Error: something else' },
+    ],
+  });
+  assert.deepEqual(parseBrowserTabs(output), {
+    tabs: [{ browser: 'Google Chrome', windowId: '91', index: 2, url: 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', title: 'Plan' }],
+    reasons: ['Roost may not read the tabs of Safari: allow it in System Settings > Privacy & Security > Automation.', 'Roost cannot read the tabs of Google Chrome.'],
+  });
+});
+
+const CHAT_URL = 'https://claude.ai/chat/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
+const browserTab = (url, title = 'x', browser = 'Google Chrome') => ({ browser, windowId: 1, index: 1, url, title });
+
+function browserWith(listed, calls = [], runs = true) {
+  return createBrowser({
+    browserRuns: () => runs,
+    listTabs: async () => (calls.push(['listTabs']), listed instanceof Error ? Promise.reject(listed) : JSON.stringify(listed)),
+    focusTab: async (handle) => (calls.push(['focusTab', handle]), handle.url === CHAT_URL ? [1, 2, 3, 4] : null),
+    openUrl: async (url) => void calls.push(['openUrl', url]),
+  });
+}
+
+test('browser list: one entry per tab session, without a session file, and a bridge for a Remote Control tab', async () => {
+  const tabs = [
+    browserTab(CHAT_URL, 'Plan - Claude'),
+    browserTab('https://claude.ai/code/session_01A', 'Roost - Claude', 'Safari'),
+    browserTab('https://claude.ai/code/session_01B?x=1', 'Web'),
+    browserTab(`${CHAT_URL}?again`, 'Plan again - Claude'),
+    browserTab('https://claude.ai/new', 'Claude'),
+  ];
+  const browser = browserWith({ tabs, failed: [] });
+  const { entries } = await browser.list(shared([], [file('local-a', 10, { bridgeSessionId: 'session_01A' }), file('local-b', 11)]), { fresh: true });
+  assert.deepEqual(entries.map(({ id, title, bridge, handle }) => [id, title, bridge, handle]), [
+    ['chat_0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', 'Plan', null, { browser: 'Google Chrome', url: CHAT_URL }],
+    ['session_01A', 'Roost', 'local-a', { browser: 'Safari', url: 'https://claude.ai/code/session_01A' }],
+    ['session_01B', 'Web', null, { browser: 'Google Chrome', url: 'https://claude.ai/code/session_01B' }],
+  ]);
+  const [chat] = entries;
+  assert.deepEqual(chat.file, { sessionId: chat.id, pid: null, status: 'idle', statusUpdatedAt: null, cwd: null, name: null });
+  assert.deepEqual([chat.adapter, chat.openable, chat.ownWindow, chat.parkable, chat.quittable, chat.front], ['browser', true, false, false, false, null]);
+  assert.equal(chat.icon, 'claude');
+  assert.equal(browser.failed, false);
+  assert.equal(browser.reason, null);
+});
+
+test('browser list: a browser Roost may not read says why, and a failed list is empty', async () => {
+  const denied = browserWith({ tabs: [browserTab(CHAT_URL)], failed: [{ browser: 'Safari', error: 'Not authorized to send Apple events to Safari. (-1743)' }] });
+  const { entries } = await denied.list(shared([], []), { fresh: true });
+  assert.equal(entries.length, 1);
+  assert.equal(denied.failed, true);
+  assert.match(denied.reason, /Automation/);
+
+  const broken = browserWith(new Error('osascript: timeout'));
+  assert.deepEqual((await broken.list(shared([], []), { fresh: true })).entries, []);
+  assert.equal(broken.failed, true);
+});
+
+test('browser list: no osascript while neither Chrome nor Safari runs', async () => {
+  const calls = [];
+  const browser = browserWith({ tabs: [browserTab(CHAT_URL)], failed: [] }, calls, false);
+  assert.deepEqual((await browser.list(shared([], []), { fresh: true })).entries, []);
+  assert.deepEqual(calls, []);
+  assert.equal(browser.failed, false);
+});
+
+test('Chrome or Safari runs when ps shows the app, not a headless Chrome or a helper', () => {
+  const runs = (command) => browserApp.browserRuns(parseProcesses(ps([[10, 1, '??', command]])));
+  assert.equal(runs('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --restart'), true);
+  assert.equal(runs('/Applications/Safari.app/Contents/MacOS/Safari'), true);
+  assert.equal(runs('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --remote-debugging-port=0'), false);
+  assert.equal(runs('/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)'), false);
+  assert.equal(runs('/bin/zsh -c open -a Safari'), false);
+});
+
+test('browser open: brings the tab forward, or opens its URL when the tab is gone; quick only focuses', async () => {
+  const calls = [];
+  const browser = browserWith({ tabs: [], failed: [] }, calls);
+  const open = (url) => ({ handle: { browser: 'Google Chrome', url } });
+  assert.deepEqual(await browser.open(open(CHAT_URL)), [1, 2, 3, 4]);
+  assert.equal(await browser.open(open('https://claude.ai/code/session_01B')), null);
+  assert.equal(await browser.open(open('https://claude.ai/code/session_01C'), { quick: true }), null);
+  assert.deepEqual(calls, [
+    ['focusTab', { browser: 'Google Chrome', url: CHAT_URL }],
+    ['focusTab', { browser: 'Google Chrome', url: 'https://claude.ai/code/session_01B' }],
+    ['openUrl', 'https://claude.ai/code/session_01B'],
+    ['focusTab', { browser: 'Google Chrome', url: 'https://claude.ai/code/session_01C' }],
+  ]);
+});
+
+test('browser starts: a new chat, and a new Claude Code on the web session', async () => {
+  const calls = [];
+  const browser = browserWith({ tabs: [], failed: [] }, calls);
+  assert.deepEqual(browser.starts.map(({ id, label }) => [id, label]), [['chat', 'New chat'], ['code', 'New Claude Code on the web session']]);
+  for (const start of browser.starts) await start.run();
+  assert.deepEqual(calls, [['openUrl', 'https://claude.ai/new'], ['openUrl', 'https://claude.ai/code']]);
 });
