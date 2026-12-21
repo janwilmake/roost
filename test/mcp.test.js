@@ -505,7 +505,7 @@ test('the approve page shows the request, approves nothing on load, and cannot b
   assert.ok(nonce);
   assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   // The buttons take no click for the first second.
-  assert.match(html, /form button \{ animation: arm 1s step-end both; \}/);
+  assert.match(html, /form button \{ animation: arm 1.5s step-end both; \}/);
   assert.match(html, /@keyframes arm \{ from \{ pointer-events: none;/);
   assert.equal(response.headers.get('x-frame-options'), 'DENY');
   assert.equal(response.headers.get('cache-control'), 'no-store');
