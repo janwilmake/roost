@@ -2355,7 +2355,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard warn.runModal() == .alertSecondButtonReturn else { return }
             body["confirmDpaDowngrade"] = true
         }
-        call("api/sessions/\(face.id)/continue-on", body)
+        // Up to 30 s for Claude to stop and 30 s for it to start again on the other account.
+        call("api/sessions/\(face.id)/continue-on", body, timeout: 120)
     }
 
     /// Marks the folder "DPA required", or takes the mark off. A folder inside a marked one shows the mark it inherits.
@@ -2889,8 +2890,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Like post, and says what went wrong: a take-over or a circle change can fail for reasons the user can fix.
-    private func call(_ path: String, _ body: [String: Any] = [:], done: @escaping ([String: Any]) -> Void = { _ in }) {
-        var request = URLRequest(url: serverURL.appendingPathComponent(path))
+    private func call(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 60, done: @escaping ([String: Any]) -> Void = { _ in }) {
+        var request = URLRequest(url: serverURL.appendingPathComponent(path), timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
