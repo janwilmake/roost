@@ -2122,7 +2122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func addLocations(_ locations: [String], to menu: NSMenu, start: @escaping (String) -> Void) {
         for path in locations {
             let parent = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
-            menu.addItem(menuItem((path as NSString).lastPathComponent, note: parent) { start(path) })
+            let name = (path as NSString).lastPathComponent
+            let short = name.count > 60 ? String(name.prefix(59)) + "…" : name
+            menu.addItem(menuItem(short, note: parent) { start(path) })
         }
     }
 
