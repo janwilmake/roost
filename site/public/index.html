@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Roost: see what your team's agents are working on</title>
-<meta name="description" content="Roost puts every Claude Code session, yours and your team's, on one strip, grouped by goal. See who works on what, and what waits on you.">
-<meta property="og:title" content="Roost: see what your team's agents are working on">
-<meta property="og:description" content="Every Claude Code session, yours and your team's, on one strip, grouped by goal.">
+<title>Roost: the Dock for your agents</title>
+<meta name="description" content="Every agent you run, in any app, on any model, on any machine, and your team's too, in one strip at the edge of your screen. A red dot means one waits for you. One click brings it forward.">
+<meta property="og:title" content="Roost: the Dock for your agents">
+<meta property="og:description" content="Every agent you run, in any app, on any model, on any machine, in one strip. A red dot means one waits for you.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://roostmac.com/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:url" content="https://roostmac.com/"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://roostmac.com/og.png">
 <meta name="theme-color" content="#120f0c">
@@ -21,7 +21,7 @@
 <header class="nav">
   <div class="wrap">
     <a class="brand" href="/"><img src="/favicon.svg" alt="">Roost</a>
-    <nav aria-label="Sections"><a href="#how">How it works</a><a href="#security">Security</a><a href="#pricing">Pricing</a><a href="https://github.com/janwilmake/roost">GitHub</a></nav>
+    <nav aria-label="Sections"><a href="#how">How it works</a><a href="#apps">Apps</a><a href="#security">Security</a><a href="#pricing">Pricing</a><a href="https://github.com/janwilmake/roost">GitHub</a></nav>
     <a class="btn primary small" href="/download">Download</a>
   </div>
 </header>
@@ -32,9 +32,9 @@
   <div class="wrap">
     <div>
       <div class="coop-spot" id="coopSpot"></div>
-      <span class="eyebrow late">Claude Code, for teams</span>
-      <h1 class="late">See what your team's <em>agents</em> are working on.</h1>
-      <p class="lede late">Every session, yours and your team's, on one strip. Grouped by goal.</p>
+      <span class="eyebrow late">Never leave an agent waiting</span>
+      <h1 class="late">The Dock for your <em>agents</em>.</h1>
+      <p class="lede late">Every agent you run, in any app, on any model, on any machine, and your team's too, in one strip at the edge of your screen. A red dot means one waits for you. One click brings it forward.</p>
       <div class="cta late"><a class="btn primary" href="/download">Download for Mac</a><a class="btn" href="#how">See how</a></div>
       <p class="fine late">Free to start · macOS 13+ · Apple Silicon</p>
     </div>
@@ -46,25 +46,50 @@
   </div>
 </section>
 
-<section class="pain" id="how">
+<section class="works" aria-labelledby="works-title">
+  <div class="wrap">
+    <h2 id="works-title">Works with</h2>
+    <ul>
+      <li><span class="mark word">Terminal</span><span class="name">macOS</span></li>
+      <li><span class="mark" style="--logo:url(/logos/claude.svg);--brand:#D97757"></span><span class="name">Claude Code</span></li>
+      <li><span class="mark" style="--logo:url(/logos/claude.svg);--brand:#D97757"></span><span class="name">Claude Desktop</span></li>
+      <li><span class="mark" style="--logo:url(/logos/claude.svg);--brand:#D97757"></span><span class="name">claude.ai</span></li>
+      <li><span class="mark" style="--logo:url(/logos/t3code.svg)"></span><span class="name">T3 Code</span></li>
+      <li><span class="mark" style="--logo:url(/logos/chrome.svg);--brand:#4285F4"></span><span class="name">Chrome</span></li>
+      <li><span class="mark" style="--logo:url(/logos/safari.svg);--brand:#006CFF"></span><span class="name">Safari</span></li>
+      <li><span class="mark" style="--logo:url(/logos/anthropic.svg)"></span><span class="name">Opus<small>Anthropic</small></span></li>
+      <li><span class="mark" style="--logo:url(/logos/openai.svg);--size:190%"></span><span class="name">Astra<small>OpenAI</small></span></li>
+      <li><span class="mark" style="--logo:url(/logos/google.svg);--brand:#4285F4"></span><span class="name">Neon<small>Google</small></span></li>
+    </ul>
+    <p class="fine">Names and logos belong to their owners. They show what Roost works with, not a partnership.</p>
+  </div>
+</section>
+
+<section class="pain" id="why">
   <div class="wrap reveal">
-    <h2>Five people. Forty agents.<br>Who is doing what?</h2>
-    <p class="sub">A terminal window shows no goal, no owner, and nothing about what is stuck.</p>
+    <h2>Ten agents, ten windows.<br>Which one waits for you?</h2>
+    <p class="sub">An agent that waits for you does nothing. You don't see it, so you don't see the time you lose.</p>
+    <div class="cards">
+      <div><h3>You hunt for windows</h3><p>They look the same, the titles are cut off, and half are on the other screen. You cycle through them all day.</p></div>
+      <div><h3>Every app keeps its own list</h3><p>Terminal, Claude Desktop, T3 Code, browser tabs, cloud sessions, a server. Two or three subscriptions, several models. No list shows them all.</p></div>
+      <div><h3>Your team's agents are out of sight</h3><p>You have no idea what your teammates' agents are doing, or which one waits for you.</p></div>
+    </div>
     <div class="state" aria-hidden="true"><span id="before" class="on">Without Roost</span><span id="after">With Roost</span></div>
     <div class="chaos" id="chaos" aria-hidden="true"></div>
   </div>
 </section>
 
-<section class="beats">
+<section class="beats" id="how">
   <div class="wrap">
+    <h2 class="reveal">How it works</h2>
     <div class="beat reveal">
-      <div class="stage"><div class="meter">
-        <div class="g">Launch v2 <small>5 sessions</small></div><div class="bar"><i></i></div>
-        <div class="g">Customers <small>3</small></div><div class="bar"><i></i></div>
-        <div class="g">Security <small>2</small></div><div class="bar"><i></i></div>
+      <div class="stage"><div class="dots">
+        <div class="t working" style="--c:#3a1d12">🚀</div>
+        <div class="t" style="--c:#12283a">🧪<span class="badge on">1</span></div>
+        <div class="t" style="--c:#13262a">🛡️</div>
       </div></div>
-      <h3>Goals first</h3>
-      <p>Every session sits under the goal it serves.</p>
+      <h3>A red dot when one waits</h3>
+      <p>Every session is a tile. Orange means it works, red means it waits for you. One click brings its window forward, also on the other screen.</p>
     </div>
     <div class="beat reveal">
       <div class="stage"><div class="log">
@@ -72,16 +97,32 @@
         <div class="type">Found the race in checkout.spec.ts</div>
         <span class="tool">Bash ×3</span>
       </div></div>
-      <h3>Watch any session</h3>
-      <p>Live, on your Mac or in the browser.</p>
+      <h3>Your team on the same strip</h3>
+      <p>Share sessions with your circle. Watch a teammate's agent live, suggest a prompt, take it over, or hand yours on with its brief.</p>
     </div>
     <div class="beat reveal">
       <div class="stage"><div class="handoff">
         <div class="person"><img src="/demo/face-9.jpg" alt=""></div><div class="path"></div><div class="fly">🔐</div>
         <div class="person bot">🦀</div><div class="moon">🌙</div>
       </div></div>
-      <h3>Hand over the night shift</h3>
-      <p>Give a session to a teammate, or to a server.</p>
+      <h3>Your servers too</h3>
+      <p>A Linux server shows its sessions on your strip. Hand it a session for the night shift.</p>
+    </div>
+    <p class="fine reveal">Nothing to migrate: every session stays in its own app. Roost finds it there, and you keep your habits.</p>
+  </div>
+</section>
+
+<section class="apps" id="apps">
+  <div class="wrap reveal">
+    <h2>Every app. Every model.<br>Every machine.</h2>
+    <p class="sub">A session stays in its own app. Roost shows it on the strip and opens it there.</p>
+    <div class="cards">
+      <div><h3>Every app</h3><p>Claude Code in Terminal, Claude Desktop, T3 Code and claude.ai tabs in your browser. A click opens the session in its app. The + tile starts a new one in any of them.</p></div>
+      <div><h3>Any model</h3><p>Opus, Astra, Neon and the other models T3 Code runs, side by side on one strip. Use each for what it is good at.</p></div>
+      <div><h3>Cloud sessions</h3><p>Add the Roost connector once in claude.ai. Cloud sessions and chats then keep their own tile, with notes and a red dot. You approve the sign-in on your Mac; there is no key to copy.</p></div>
+      <div><h3>Every machine</h3><p>Your Linux servers show their sessions on your strip. A session on another machine opens through its Remote Control link in the browser, where you drive it.</p></div>
+      <div><h3>Every account</h3><p>Roost knows each Claude login on your Mac and labels it Team, with a DPA, or Personal. A folder rule keeps a customer's work on a Team account.</p></div>
+      <div><h3>Continue On</h3><p>A subscription hit its limit? The tile shows it. Continue the session under another account or another model. It starts from the handoff brief: the goal, what is done, the decisions and the next step.</p></div>
     </div>
   </div>
 </section>
@@ -91,7 +132,7 @@
     <h2>Your code stays <em>yours</em>.</h2>
     <div class="locks">
       <div class="lock"><span class="ico">🔒</span><h3>Sealed end to end</h3><p>Titles, notes, transcripts and code are encrypted on your Mac with your circle's key. Our server sees names and times, never your work.</p></div>
-      <div class="lock"><span class="ico">💻</span><h3>Local first</h3><p>Roost reads Claude Code's own files on your Mac. Nothing leaves it until you share a session with a circle.</p></div>
+      <div class="lock"><span class="ico">💻</span><h3>Local first</h3><p>Roost finds your sessions on your Mac. Nothing leaves it until you share a session with a circle.</p></div>
       <div class="lock"><span class="ico">{ }</span><h3>Open source</h3><p>MIT on <a href="https://github.com/janwilmake/roost">GitHub</a>. Read every line that runs on your Mac.</p></div>
     </div>
     <p class="fine">A take-over always asks you first. A server runs only the sessions of people it trusts.</p>
@@ -119,7 +160,7 @@
 <section class="end">
   <div class="wrap reveal">
     <div id="coop"></div>
-    <h2>Know what everyone is working on.</h2>
+    <h2>Never leave an agent waiting.</h2>
     <div class="cta"><a class="btn primary" href="/download">Download for Mac</a></div>
   </div>
 </section>

@@ -40,13 +40,13 @@ a { color: inherit; }
 .btn.small { padding: 8px 14px; font-size: 14px; border-radius: 10px; }
 
 /* Hero */
-.hero { position: relative; overflow: hidden; padding: 72px 0 96px; }
+.hero { position: relative; overflow: hidden; padding: 72px 0 64px; }
 .hero::before { content: ""; position: absolute; inset: -20% -10% auto; height: 640px; background: radial-gradient(50% 60% at 70% 30%, rgba(204, 84, 43, 0.28), transparent 70%); pointer-events: none; }
 .hero .wrap { position: relative; display: grid; grid-template-columns: 1fr 1.05fr; gap: 56px; align-items: center; }
 .eyebrow { display: inline-block; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--flash); }
 h1 { font: 600 clamp(44px, 6.4vw, 76px)/1.02 var(--serif); letter-spacing: -0.03em; margin: 14px 0 20px; }
 h1 em { font-style: italic; color: var(--flash); }
-.lede { font-size: 19px; color: var(--text-2); max-width: 30ch; margin: 0 0 30px; }
+.lede { font-size: 19px; color: var(--text-2); max-width: 36ch; margin: 0 0 30px; }
 .cta { display: flex; gap: 12px; flex-wrap: wrap; }
 .fine { margin-top: 16px; font-size: 13px; color: var(--muted); }
 
@@ -81,7 +81,7 @@ h1 em { font-style: italic; color: var(--flash); }
 /* The pain: windows that sort themselves into goals */
 .pain { padding: 110px 0 40px; text-align: center; }
 h2 { font: 600 clamp(34px, 4.6vw, 54px)/1.08 var(--serif); letter-spacing: -0.02em; margin: 0 0 14px; }
-.sub { font-size: 18px; color: var(--muted); margin: 0 auto; max-width: 34ch; }
+.sub { font-size: 18px; color: var(--muted); margin: 0 auto; max-width: 44ch; }
 .chaos { position: relative; height: 380px; margin-top: 36px; }
 .state { display: inline-flex; gap: 4px; padding: 4px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line); margin-top: 28px; }
 .state span { padding: 6px 14px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--muted); transition: background 0.3s, color 0.3s; }
@@ -111,14 +111,10 @@ h2 { font: 600 clamp(34px, 4.6vw, 54px)/1.08 var(--serif); letter-spacing: -0.02
 .beat h3 { font: 600 22px/1.2 var(--serif); margin: 22px 0 6px; }
 .beat p { margin: 0; font-size: 15px; color: var(--muted); }
 .stage { position: relative; height: 150px; border-radius: 14px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; display: grid; place-items: center; }
-/* Beat 1: goals fill up */
-.meter { width: 78%; }
-.meter .g { display: flex; justify-content: space-between; font: 600 13px var(--sans); margin: 10px 0 5px; }
-.meter .g small { color: var(--muted); font-weight: 500; }
-.meter .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
-.meter .bar i { display: block; height: 100%; border-radius: 4px; background: var(--terracotta); width: 0; animation: fill 4s ease-in-out infinite alternate; }
-.meter .g:nth-of-type(2) + .bar i { animation-delay: 0.6s; background: var(--orange); }
-.meter .g:nth-of-type(3) + .bar i { animation-delay: 1.2s; background: var(--flash); }
+/* Beat 1: three tiles, one works, one waits for you */
+.dots { display: flex; gap: 16px; }
+.dots .t { width: 56px; height: 56px; font-size: 26px; border-radius: 14px; }
+.dots .t .badge { animation: nudge 2.4s ease-in-out infinite; }
 /* Beat 2: watch a teammate's session */
 .log { width: 82%; font: 12px/1.5 var(--mono); color: var(--text-2); }
 .log .p { display: inline-block; padding: 3px 9px; border-radius: 10px 10px 3px 10px; background: rgba(204, 84, 43, 0.25); margin-left: auto; }
@@ -158,7 +154,7 @@ footer span { margin-right: auto; }
 @keyframes pop { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: scale(1); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(255, 159, 10, 0.35); } }
-@keyframes fill { 0% { width: 18%; } 100% { width: 92%; } }
+@keyframes nudge { 0%, 70%, 100% { transform: scale(1); } 80% { transform: scale(1.35); } }
 @keyframes type { 0%, 8% { width: 0; } 55%, 100% { width: 34ch; } }
 @keyframes caret { 50% { border-color: transparent; } }
 @keyframes show { 0%, 55% { opacity: 0; } 65%, 100% { opacity: 1; } }
@@ -260,3 +256,32 @@ section[id] { scroll-margin-top: 72px; }
 #seats::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 3px solid var(--terracotta); }
 #seats::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--terracotta); }
 .small-link { margin-top: 10px; text-align: center; font-size: 13px; color: var(--muted); }
+
+/* Cards: the pain, and every app */
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; text-align: left; }
+.cards div { padding: 24px; border-radius: 18px; background: var(--bg-2); border: 1px solid var(--line); }
+.cards h3 { font: 600 19px/1.25 var(--serif); margin: 0 0 6px; }
+.cards p { margin: 0; font-size: 14px; color: var(--muted); }
+
+/* How it works */
+.beats h2, .beats .fine { grid-column: 1 / -1; text-align: center; }
+.beats h2 { margin-bottom: 18px; }
+.beats .fine { margin: 18px 0 0; font-size: 14px; }
+
+/* Every app, every model, every machine */
+.apps { padding: 0 0 100px; text-align: center; }
+@media (max-width: 900px) { .cards { grid-template-columns: 1fr; } }
+
+/* Works with: the apps and models, grey until hovered */
+.works { padding: 0 0 20px; text-align: center; }
+.works h2 { font: 600 13px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 22px; }
+.works ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 22px 30px; margin: 0; padding: 0; list-style: none; }
+.works li { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 66px; }
+.works .mark { width: 30px; height: 30px; background: var(--muted); -webkit-mask: var(--logo) center / var(--size, contain) no-repeat; mask: var(--logo) center / var(--size, contain) no-repeat; transition: background 0.2s; }
+.works li:hover .mark { background: var(--brand, var(--text)); }
+.works .mark.word { width: auto; background: none; -webkit-mask: none; mask: none; display: grid; place-items: center; font: 600 15px var(--mono); color: var(--muted); transition: color 0.2s; }
+.works li:hover .mark.word { color: var(--text); }
+.works .name { font-size: 12px; line-height: 1.3; color: var(--text-2); }
+.works .name small { display: block; font-size: 11px; color: var(--muted); }
+.works .fine { margin-top: 20px; font-size: 12px; }
+@media (max-width: 600px) { .works ul { gap: 18px 14px; } .works li { width: 28%; min-width: 0; } }

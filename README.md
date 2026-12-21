@@ -1,14 +1,21 @@
 # Roost
 
-**Never leave an agent waiting.** Roost puts every Claude Code session on the edge of your screen as an app icon. A red dot means it needs you. One click brings its Terminal window to the front.
+**The Dock for your agents.** Roost puts every agent you run, in any app, on any model, on any machine, and your team's too, in one strip at the edge of your Mac's screen. A red dot means one waits for you. One click brings it forward. Never leave an agent waiting.
 
 ![Roost demo: hover, a click that brings a window forward, a topic, and a new session](docs/demo.gif)
 
-Roost reads the session files that Claude Code already writes, so you keep your terminal and your habits. Who it is for and why: [docs/positioning.md](docs/positioning.md).
+- **Every app:** Claude Code in Terminal and `screen`, Claude Desktop, T3 Code, and claude.ai tabs in the browser. The + tile starts a session in any of them.
+- **Any model:** T3 Code brings Astra, Neon and other models next to Opus.
+- **Cloud sessions:** add the Roost connector once in claude.ai, and cloud sessions and chats get their own tile.
+- **Every machine:** your Linux servers run `roost-host`; a session on another machine opens through its Remote Control link.
+- **Every account:** each Claude login is labelled Team (with a DPA) or Personal. Continue On moves a session to another account or model, from its handoff brief.
+- **Your team:** watch a teammate's session, suggest a prompt, take it over, or hand yours on.
+
+Who Roost is for: [docs/positioning.md](docs/positioning.md). How it is built: [docs/vision.md](docs/vision.md).
 
 ## Mac
 
-Download the app from [roostmac.com](https://roostmac.com): open the DMG and drag Roost to Applications. You need a Mac with Apple Silicon, macOS 13 or later, and Claude Code in Terminal.app. On first launch, Roost offers to connect to Claude Code: it adds the `roost` skill and the picture hook, so sessions set their own pictures, notes and badges.
+Download the app from [roostmac.com](https://roostmac.com): open the DMG and drag Roost to Applications. You need a Mac with Apple Silicon and macOS 13 or later. On first launch, Roost offers to connect to Claude Code: it adds the `roost` skill and the picture hook, so sessions set their own pictures, notes and badges.
 
 How to use the strip: [docs/using-roost.md](docs/using-roost.md). To build the app yourself: [docs/install-from-source.md](docs/install-from-source.md).
 
