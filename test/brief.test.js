@@ -4,7 +4,7 @@
 // a detached `screen`, which Roost can type into, one plain, one on a Team account and one in a folder that requires a DPA.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -99,6 +99,9 @@ test('a brief is trimmed markdown of at most 8 KB, and null removes it', () => {
   assert.equal(validBrief(null), null);
   for (const bad of ['', '   ', 5, {}, undefined, 'x'.repeat(MAX_BRIEF + 1)]) assert.throws(() => validBrief(bad), /Bad brief/);
   assert.equal(validBrief('x'.repeat(MAX_BRIEF)).length, MAX_BRIEF);
+  // Line breaks and tabs stay; Esc and every other control character go.
+  assert.equal(validBrief('## Goal\r\n\tShip\u001b]52;c;cHduZWQ=\u0007 it\u009b'), '## Goal\n\tShip]52;c;cHduZWQ= it');
+  assert.throws(() => validBrief('\u001b\u0007'), /Bad brief/);
 });
 
 test('a brief is current until a turn ends well after it', () => {
@@ -417,6 +420,8 @@ test('Continue On ▸ another app: the app gets the brief as its first prompt, o
   assert.deepEqual(lines(logs.codex), [startCommand(work, promptFile)]);
   const prompt = readFileSync(promptFile, 'utf8');
   assert.match(prompt, /^Roost moved this work here from the session "/);
+  // Only this user reads it.
+  assert.deepEqual([statSync(promptFile).mode & 0o777, statSync(join(roostHome, 'briefs')).mode & 0o777], [0o600, 0o700]);
   assert.ok(prompt.endsWith(BRIEF));
 
   // T3 Code takes no first prompt: it is on the clipboard, and the answer says so.
@@ -471,7 +476,9 @@ test('Continue On ▸ another app asks the session for its brief when it has non
   assert.ok(readFileSync(join(roostHome, 'briefs', `${SCREENED}.md`), 'utf8').endsWith('## Goal\nThe new one.'));
 
   // No brief comes in time: the answer comes well within the strip's 120 seconds, says to try again, and nothing starts.
+  // A brief removed takes the copy Continue On left for the app with it.
   assert.equal((await api(`/api/sessions/${SCREENED}/brief`, { brief: null })).status, 200);
+  assert.equal(existsSync(join(roostHome, 'briefs', `${SCREENED}.md`)), false);
   const late = await api(`/api/sessions/${SCREENED}/continue-on`, { via: 'codex', start: 'new' });
   assert.deepEqual([late.status, late.body.asked], [202, true]);
   assert.match(late.body.message, /has not posted one yet\. Continue On ▸ Codex again once it has/);

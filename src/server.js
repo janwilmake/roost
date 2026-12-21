@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -319,7 +319,7 @@ async function continueInApp(id, via, startId, confirmed) {
     }
     const prompt = continueInPrompt(saved.title || saved.seenTitle || id.slice(0, 8), brief.text);
     // The file lets Codex read the prompt in its shell, without the prompt in the command.
-    const promptFile = join(HOME, 'briefs', `${id}.md`);
+    const promptFile = briefFile(id);
     await mkdir(join(HOME, 'briefs'), { recursive: true, mode: 0o700 });
     await writeFile(promptFile, prompt, { mode: 0o600 });
     if (start.prompt) {
@@ -337,6 +337,9 @@ async function continueInApp(id, via, startId, confirmed) {
     moving.delete(id);
   }
 }
+
+/** The first prompt that Continue On gives another app, in a file only this user can read. `id` is a route's [\w-]+. */
+const briefFile = (id) => join(HOME, 'briefs', `${id}.md`);
 
 /** The session's brief once it is written at or after `since`, or null when none comes in time. */
 async function briefSince(id, since) {
@@ -771,11 +774,15 @@ async function sendToSession(id, text) {
   return { status: 200, body: { ok: true } };
 }
 
-/** Stores the session's handoff brief, or removes it with null. A teammate's tile of the circles takes none. */
+/**
+ * Stores the session's handoff brief, or removes it with null, with the copy that Continue On left for another app. A
+ * teammate's tile of the circles takes none.
+ */
 async function setBrief(id, body) {
   if (cloud.remoteIds().includes(id)) return { status: 404, body: { error: 'Not found' } };
   const text = validBrief(body?.brief);
   store.update(id, { brief: text === null ? null : { text, at: Date.now() } });
+  if (text === null) await rm(briefFile(id), { force: true });
   await store.save();
   cached = null;
   return { status: 200, body: { ok: true } };

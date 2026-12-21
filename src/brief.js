@@ -19,11 +19,16 @@ export const BRIEF_GRACE_MS = 2 * 60_000;
 export const BRIEF_PROMPT =
   'Roost asks for your handoff brief. Write it now, as the roost skill says under "The handoff brief": Goal, Done, Decisions, Open items, Branch and files, Next step, plain and short. Post it to Roost, then end the turn.';
 
-/** The brief from a request body: a trimmed string, or null to remove it. Throws on anything else. */
+/**
+ * The brief from a request body: trimmed markdown, or null to remove it. Throws on anything else. It goes into another
+ * app's terminal or prompt box, so it keeps line breaks and tabs and no other control character, such as Esc.
+ */
 export function validBrief(value) {
   if (value === null) return null;
-  if (typeof value !== 'string' || !value.trim() || value.length > MAX_BRIEF) throw new Error('Bad brief');
-  return value.trim();
+  if (typeof value !== 'string' || value.length > MAX_BRIEF) throw new Error('Bad brief');
+  const text = value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim();
+  if (!text) throw new Error('Bad brief');
+  return text;
 }
 
 /** Whether the brief tells where the work stands now: there is one, and no turn ended well after it. */
