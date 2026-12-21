@@ -250,6 +250,9 @@ section[id] { scroll-margin-top: 72px; }
 .works li { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 66px; }
 .works .mark { width: 30px; height: 30px; background: var(--muted); -webkit-mask: var(--logo) center / var(--size, contain) no-repeat; mask: var(--logo) center / var(--size, contain) no-repeat; transition: background 0.2s; }
 .works li:hover .mark { background: var(--brand, var(--text)); }
+/* An app icon in full color, shown gray until hover. */
+.works .mark.icon { background: var(--logo) center / var(--size, contain) no-repeat; -webkit-mask: none; mask: none; filter: grayscale(1) opacity(0.6); transition: filter 0.2s; }
+.works li:hover .mark.icon { background: var(--logo) center / var(--size, contain) no-repeat; filter: none; }
 .works .name { font-size: 12px; line-height: 1.3; color: var(--text-2); }
 .works .name small { display: block; font-size: 11px; color: var(--muted); }
 .works .fine { margin-top: 20px; font-size: 12px; }
