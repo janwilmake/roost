@@ -191,7 +191,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return [...new Set([...(rule ? rule.circles.filter((id) => config.circles[id]) : []), ...strips])];
   }
 
-  // A session without a folder, such as a claude.ai tab in the browser, never goes to a circle, not even a strip circle.
+  // A session without a folder, such as a claude.ai tab in the browser or a Claude Desktop session in Desktop's own
+  // scratch folder, never goes to a circle, not even a strip circle.
   const unshareable = (id) => local.sessions.some((tile) => tile.id === id && !tile.remote && !tile.cwd);
 
   function shareOf(id, cwd) {
@@ -344,6 +345,11 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   /** As the owner: someone asked for a session, or you hand it over. Stop it once idle, upload a fresh snapshot, say ready. */
   async function prepare(circleId, sessionId, { offerTo = null } = {}) {
     if (preparing.has(sessionId)) return;
+    // Claude Desktop keeps its sessions, and Roost cannot stop one there: it would run on in two places.
+    if (local.sessions.some((tile) => tile.id === sessionId && tile.via === 'desktop')) {
+      await api('POST', `circles/${circleId}/handoffs/${sessionId}`, { body: { action: 'cancel' } }).catch(() => {});
+      throw Object.assign(new Error('A Claude Desktop session cannot be handed over.'), { status: 409 });
+    }
     const { live } = await actions.liveSessions();
     const running = live.find(({ id }) => id === sessionId);
     if (running && running.file.status !== 'idle') return 'busy'; // A turn finishes first; the next tick looks again.

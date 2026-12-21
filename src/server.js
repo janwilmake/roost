@@ -29,7 +29,7 @@ import {
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { shellChildren, stopSession } from './restart.js';
-import { adapterOf, adapters, browserOn, ICONS, isHeadless, main, mergeLists } from './adapters/index.js';
+import { adapterOf, adapters, browserOn, desktopOn, ICONS, isHeadless, main, mergeLists } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
@@ -62,9 +62,9 @@ let styled = [];
  * The live sessions of every adapter. The live Claude session files and `ps` are read once, for all adapters, while each
  * adapter reads its own windows. `fresh` asks each adapter for a new window list.
  */
-/** The adapters that list sessions now: the browser only once the user turned it on. */
+/** The adapters that list sessions now: the browser only once the user turned it on, Claude Desktop once it is there. */
 function activeAdapters() {
-  return adapters.filter((adapter) => adapter.name !== 'browser' || browserOn(store.state.browser));
+  return adapters.filter((adapter) => (adapter.name !== 'browser' || browserOn(store.state.browser)) && (adapter.name !== 'desktop' || desktopOn()));
 }
 
 async function loadLive({ fresh = false } = {}) {
@@ -219,8 +219,9 @@ async function snapshot() {
   };
   // The tab of your session on another machine is a place of its remote tile, not a tile of its own.
   for (const [id, bridgeId] of cloud.remoteBridges()) remember(bridgeId, id);
-  for (const { id, file } of live) {
+  for (const { id, file, bridges: shownIn = [] } of live) {
     if (file.bridgeSessionId) remember(file.bridgeSessionId, id);
+    for (const bridgeId of shownIn) remember(bridgeId, id);
     // A session without a session file, such as a browser tab, is forgotten 30 days after it was last listed.
     if (file.pid === null && !(now - (store.get(id).listedAt ?? 0) < SEEN_EVERY_MS)) {
       store.update(id, { listedAt: now });
@@ -317,6 +318,8 @@ async function snapshot() {
       const busy = waiting === 0 ? inProgress(saved.notes) : 0;
       const wipText = saved.wip ?? (busy ? `${busy} item${busy === 1 ? '' : 's'} in progress` : null);
       const title = saved.title || shownTitle || file.name || id.slice(0, 8);
+      // Seen in Roost, or in the session's own app, such as Claude Desktop.
+      const lastSeenAt = Math.max(saved.lastSeenAt ?? 0, session.seenAt ?? 0);
       // The Recent menu shows this title once the session has ended.
       if (saved.seenTitle !== title) {
         store.update(id, { seenTitle: title });
@@ -333,9 +336,9 @@ async function snapshot() {
         autoTitle: shownTitle || file.name || '',
         folder: basename(file.cwd ?? ''),
         cwd: file.cwd ?? null,
-        status: deriveStatus({ ...facts, snoozeUntil: saved.snoozeUntil, snoozedByRule, wip: wipText != null, lastSeenAt: saved.lastSeenAt }),
+        status: deriveStatus({ ...facts, snoozeUntil: saved.snoozeUntil, snoozedByRule, wip: wipText != null, lastSeenAt }),
         // What a snoozed tile shows under the cursor: its status as if it were awake.
-        awakeStatus: deriveStatus({ ...facts, wip: wipText != null, lastSeenAt: saved.lastSeenAt }),
+        awakeStatus: deriveStatus({ ...facts, wip: wipText != null, lastSeenAt }),
         wip: wipText,
         wipAt: saved.wip != null ? saved.wipAt : busy ? (saved.notesAt ?? null) : null,
         rawStatus: file.status,
@@ -606,15 +609,20 @@ async function resumeSession(id) {
   return { status: 200, body: { ok: true } };
 }
 
-/** Starts a session in a folder through main, or one of another adapter's `starts`, such as a new chat in the browser. */
+/**
+ * Starts a session in a folder through main, or one of another adapter's `starts`, such as a new chat in the browser or a
+ * Claude Desktop session, which also takes the folder.
+ */
 async function startSession({ cwd, via, id }) {
+  const goodFolder = async () => typeof cwd === 'string' && cwd.length <= 1024 && isAbsolute(cwd) && (await isFolder(cwd));
   if (via) {
     const start = activeAdapters().find((adapter) => adapter.name === via)?.starts?.find((candidate) => candidate.id === id);
     if (!start) return { status: 404, body: { error: 'Unknown start' } };
-    await start.run();
+    if (cwd != null && !(await goodFolder())) return { status: 400, body: { error: 'Bad folder' } };
+    await start.run(cwd ?? null);
     return { status: 200, body: { ok: true } };
   }
-  if (typeof cwd !== 'string' || cwd.length > 1024 || !isAbsolute(cwd) || !(await isFolder(cwd))) {
+  if (!(await goodFolder())) {
     return { status: 400, body: { error: 'Bad folder' } };
   }
   flashWindow(await main.start(cwd));
@@ -902,7 +910,7 @@ const server = createServer(async (req, res) => {
   try {
     if (!isTrustedRequest(req)) return send(403, { error: 'Forbidden' });
     const url = new URL(req.url, `http://${req.headers.host}`);
-    const icon = req.method === 'GET' && /^\/api\/icons\/(\w+)$/.exec(url.pathname);
+    const icon = req.method === 'GET' && /^\/api\/icons\/([\w-]+)$/.exec(url.pathname);
     if (icon && Object.hasOwn(ICONS, icon[1])) {
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=86400' });
       return res.end(await readFile(ICONS[icon[1]]));
