@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -335,6 +336,46 @@ test('Send types into a running session in a screen, only through the local API,
   assert.equal((await api(`/api/sessions/${SCREENED}/ask-brief`, {})).status, 200);
   await screenShows('Roost asks for your handoff brief');
   assert.equal((await api(`/api/sessions/${PLAIN}/ask-brief`, {})).status, 409);
+});
+
+test('a web page in the browser cannot call Send, the brief or Continue On: no simple request, no other origin, no CORS', async () => {
+  const actions = [
+    ['send', { text: 'evil' }],
+    ['brief', { brief: 'evil' }],
+    ['ask-brief', {}],
+    ['continue-on', { via: 'codex', start: 'new' }],
+  ];
+  const codexStarts = lines(logs.codex).length;
+  for (const [action, body] of actions) {
+    const url = `http://127.0.0.1:${port}/api/sessions/${SCREENED}/${action}`;
+    // What a <form> or a no-cors fetch can send without a preflight.
+    const simple = [
+      ['application/x-www-form-urlencoded', new URLSearchParams(Object.entries(body).map(([key, value]) => [key, String(value)])).toString()],
+      ['multipart/form-data; boundary=x', `--x\r\nContent-Disposition: form-data; name="text"\r\n\r\nevil\r\n--x--\r\n`],
+      ['text/plain', JSON.stringify(body)],
+      ['text/plain; a=application/json', JSON.stringify(body)],
+    ];
+    for (const [type, payload] of simple) {
+      const response = await fetch(url, { method: 'POST', headers: { 'content-type': type, origin: 'https://evil.example' }, body: payload });
+      assert.equal(response.status, 403, `${action} ${type}`);
+      // The same without an Origin, as a client that is not a browser.
+      assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': type }, body: payload })).status, 403, `${action} ${type}`);
+    }
+    // JSON needs a preflight, which gets no CORS answer; and another origin, or a sandboxed page's null one, is refused.
+    const preflight = await fetch(url, { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+    assert.equal(preflight.status, 403, action);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), null, action);
+    for (const origin of ['https://evil.example', 'null', `http://127.0.0.1:${port}.evil.example`]) assert.equal((await api(`/api/sessions/${SCREENED}/${action}`, body, { origin })).status, 403, `${action} ${origin}`);
+    // Another host name, as DNS rebinding gives it. fetch does not send a Host header of its own.
+    const rebound = await new Promise((resolve, reject) => {
+      const request = httpRequest(url, { method: 'POST', headers: { 'content-type': 'application/json', host: `evil.example:${port}` } }, (response) => resolve(response.resume().statusCode));
+      request.on('error', reject).end(JSON.stringify(body));
+    });
+    assert.equal(rebound, 403, action);
+  }
+  assert.equal(screenText().includes('evil'), false);
+  assert.equal((await api(`/api/sessions/${SCREENED}/brief`)).body.brief?.includes('evil') ?? false, false);
+  assert.equal(lines(logs.codex).length, codexStarts);
 });
 
 test('the overview has every running session with its notes and brief, in one call', async () => {
