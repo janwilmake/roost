@@ -40,6 +40,8 @@ export function restartTargets({ live, processes }, order, titleOf, hadWork) {
       id: file.sessionId,
       pid: file.pid,
       cwd: file.cwd,
+      // The account's profile it ran on: it comes back on the same one.
+      configDir: file.roostConfigDir ?? null,
       args: restartArgs(processes.get(file.pid)?.command ?? ''),
       tty: tab.tty,
       busy: file.status === 'busy',
@@ -151,7 +153,7 @@ async function run({ wait, collect, liveIds, log }) {
 async function openAll(targets, log) {
   for (const target of targets) {
     if (target.rearm) await waitForSlot();
-    await startClaude(target.cwd, target.id, target.args, target.rearm ? REARM_PROMPT : '', START_TIMEOUT_MS).catch((error) => log(`could not resume ${target.id}: ${error.message}`));
+    await startClaude(target.cwd, target.id, target.args, target.rearm ? REARM_PROMPT : '', START_TIMEOUT_MS, target.configDir).catch((error) => log(`could not resume ${target.id}: ${error.message}`));
     await delay(START_GAP_MS);
   }
 }

@@ -14,7 +14,6 @@ import {
   topicForFolder,
   parseProcesses,
   lastAiTitle,
-  readSessionFiles,
   ruleSnoozeEnd,
   ruleSnoozes,
   summarizeHistory,
@@ -28,6 +27,7 @@ import {
 } from './sessions.js';
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
+import { accountList, accountOf, currentProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal } from './accounts.js';
 import { shellChildren, stopSession } from './restart.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
@@ -40,7 +40,6 @@ import { randomBytes } from 'node:crypto';
 
 const PORT = Number(process.env.ROOST_PORT ?? 4777);
 const HOME = process.env.ROOST_HOME ?? join(homedir(), '.roost');
-const SESSIONS_DIR = process.env.ROOST_SESSIONS_DIR ?? join(homedir(), '.claude', 'sessions');
 const HISTORY_FILE = process.env.ROOST_HISTORY_FILE ?? join(homedir(), '.claude', 'history.jsonl');
 const LOCATION_COUNT = 5;
 const RECENT_COUNT = 10;
@@ -92,7 +91,7 @@ function isBridge(id) {
 adapters.push(createMcp({ store, isBridge, openUrl: (url) => openInBrowser(url), openGrokBot }));
 
 async function loadLive({ fresh = false } = {}) {
-  const shared = Promise.all([readSessionFiles(SESSIONS_DIR), listProcesses()]).then(([files, psOutput]) => {
+  const shared = Promise.all([currentProfiles().then(readProfileSessions), listProcesses()]).then(([files, psOutput]) => {
     const processes = parseProcesses(psOutput);
     return { claude: files.filter((file) => isSameProcess(file, processes)), processes };
   });
@@ -141,7 +140,7 @@ async function park(session, processes) {
     const shells = shellChildren(file.pid, processes);
     // A session snoozed while Claude works stops mid-turn, so it resumes with the prompt to start that work again.
     const rearm = hadWork(file, processes) || file.status !== 'idle';
-    const parked = { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now() };
+    const parked = { cwd: file.cwd, account: file.roostAccount, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now() };
     store.update(id, { parked });
     await store.save();
     if (!(await stopSession(file.pid, shells))) {
@@ -199,9 +198,28 @@ async function startParked(id) {
     await store.save();
     return null;
   }
+  // It comes back on the account it ran on, or not at all: it stays snoozed until the user opens it, and hears why.
+  const { profile, error } = await profileFor(saved.parked.account, saved.parked.cwd);
+  if (error) {
+    store.update(id, { parked: { ...saved.parked, attempts: 0 }, snoozeUntil: UNTIL_REOPENED });
+    await store.save();
+    return { refused: error };
+  }
   await store.save();
   // Without saved flags (a session restored after a crash), it starts with the flags of the + tile.
-  return main.resume(id, saved.parked.cwd, { args: saved.parked.args ?? undefined, prompt: saved.parked.rearm ? RESUME_PROMPT : '', timeout: 30_000 });
+  return main.resume(id, saved.parked.cwd, { args: saved.parked.args ?? undefined, prompt: saved.parked.rearm ? RESUME_PROMPT : '', timeout: 30_000, configDir: profile.dir });
+}
+
+/**
+ * The profile of the account to start a session on, or why not: an account that is not there, or a folder that is
+ * marked "DPA required" on an account without a DPA. No account is personal.
+ */
+async function profileFor(account, cwd) {
+  const name = account ?? PERSONAL;
+  const profile = (await currentProfiles()).find((candidate) => candidate.name === name);
+  if (!profile) return { error: `There is no Claude account called ${name} on this Mac.` };
+  const why = refusal(profile, cwd, store.state.dpaFolders);
+  return why ? { error: why } : { profile };
 }
 
 /** Ends a session and drops its tile: a running one stops through its adapter; a parked one is forgotten. */
@@ -281,7 +299,7 @@ async function snapshot() {
   const inTabs = new Map(
     live
       .filter(({ ownWindow }) => ownWindow)
-      .map(({ id, file }) => [id, { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? now }]),
+      .map(({ id, file }) => [id, { cwd: file.cwd, account: file.roostAccount, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? now }]),
   );
   if (!sameOpenSessions(lastInTabs, inTabs)) {
     store.state.open = Object.fromEntries(inTabs);
@@ -300,7 +318,7 @@ async function snapshot() {
       id,
       // The adapter that resumes it.
       adapter: main.name,
-      file: { sessionId: id, pid: null, status: 'idle', statusUpdatedAt: saved.parked.since, cwd: saved.parked.cwd, name: saved.seenTitle, startedAt: null },
+      file: { sessionId: id, pid: null, status: 'idle', statusUpdatedAt: saved.parked.since, cwd: saved.parked.cwd, name: saved.seenTitle, startedAt: null, roostAccount: saved.parked.account ?? PERSONAL },
       parked: true,
     }));
   const tiles = [...live.filter(({ id }) => !bridges[id]), ...parkedTiles];
@@ -317,6 +335,7 @@ async function snapshot() {
   }
 
   const topicIds = new Set(store.state.topics.map((topic) => topic.id));
+  const profiles = await currentProfiles();
   const rank = new Map(store.state.order.map((id, index) => [id, index]));
   const toPaint = [];
   const sessions = tiles
@@ -392,6 +411,8 @@ async function snapshot() {
         agentName: typeof file.name === 'string' ? file.name : null,
         notesAt: saved.notes ? (saved.notesAt ?? null) : null,
         topic: topicIds.has(saved.topic) ? saved.topic : null,
+        // The Claude account whose profile runs it: { name, dpa }. Null for a session of no profile, such as a browser tab.
+        account: accountOf(file.roostAccount, profiles),
         // The adapter that shows the session, such as terminal, screen or browser.
         via: adapter,
         // Other adapters that show it too, such as the browser for a session that Remote Control shows on claude.ai.
@@ -421,6 +442,9 @@ async function snapshot() {
     // Whether the claude.ai tabs in Chrome and Safari are tiles: POST /api/browser { on } switches it.
     browser: browserOn(store.state.browser),
     // What the + menu can start besides a session in a folder.
+    // Every Claude account on the Mac, for the + menu and the Accounts menu, and the folders that require a DPA.
+    accounts: accountList(profiles),
+    dpaFolders: store.state.dpaFolders ?? [],
     starts: activeAdapters().flatMap(({ name, starts = [] }) => starts.map(({ id, label, folder }) => ({ via: name, id, label, folder: folder === true }))),
     cloud: cloud.status(),
     headless: isHeadless,
@@ -591,7 +615,11 @@ const cloud = await createCloud({
       await adapterOf(session).close?.(session);
       cached = null;
     },
-    startClaude: (cwd, id, prompt) => main.resume(id, cwd, { prompt, timeout: 30_000 }).then((bounds) => flashWindow(bounds)),
+    async startClaude(cwd, id, prompt) {
+      const { error } = await profileFor(PERSONAL, cwd);
+      if (error) throw Object.assign(new Error(error), { status: 409 });
+      flashWindow(await main.resume(id, cwd, { prompt, timeout: 30_000 }));
+    },
     async sendText(id, text) {
       const session = await findLive(id);
       if (!session) throw Object.assign(new Error('This session is not running. Open it first.'), { status: 409 });
@@ -645,6 +673,9 @@ async function recentSessions() {
 async function resumeSession(id) {
   const session = typeof id === 'string' && SESSION_ID.test(id) ? (await readHistory()).recent.find((candidate) => candidate.id === id) : null;
   if (!session || !(await isFolder(session.cwd))) return { status: 404, body: { error: 'Unknown session' } };
+  // The Recent menu lists the sessions of ~/.claude/history.jsonl: personal ones.
+  const { error } = await profileFor(PERSONAL, session.cwd);
+  if (error) return { status: 409, body: { error } };
   flashWindow(await main.resume(session.id, session.cwd));
   return { status: 200, body: { ok: true } };
 }
@@ -653,7 +684,7 @@ async function resumeSession(id) {
  * Starts a session in a folder through main, or one of another adapter's `starts`, such as a new chat in the browser, or a
  * Claude Desktop or T3 Code session, which also takes the folder.
  */
-async function startSession({ cwd, via, id }) {
+async function startSession({ cwd, via, id, account }) {
   const goodFolder = async () => typeof cwd === 'string' && cwd.length <= 1024 && isAbsolute(cwd) && (await isFolder(cwd));
   if (via) {
     const start = activeAdapters().find((adapter) => adapter.name === via)?.starts?.find((candidate) => candidate.id === id);
@@ -665,7 +696,28 @@ async function startSession({ cwd, via, id }) {
   if (!(await goodFolder())) {
     return { status: 400, body: { error: 'Bad folder' } };
   }
-  flashWindow(await main.start(cwd));
+  if (account != null && typeof account !== 'string') return { status: 400, body: { error: 'Bad account' } };
+  const { profile, error } = await profileFor(account, cwd);
+  if (error) return { status: 409, body: { error } };
+  flashWindow(await main.start(cwd, { configDir: profile.dir }));
+  return { status: 200, body: { ok: true } };
+}
+
+/** Marks a folder "DPA required", or takes the mark off: a session starts there only on a Team or Enterprise account. */
+async function setDpaFolder({ path, on }) {
+  if (typeof path !== 'string' || path.length > 1024 || !isAbsolute(path) || typeof on !== 'boolean') return { status: 400, body: { error: 'Bad folder' } };
+  const folder = path.replace(/\/+$/, '') || '/';
+  const others = (store.state.dpaFolders ?? []).filter((candidate) => candidate !== folder);
+  store.state.dpaFolders = on ? [...others, folder] : others;
+  await store.save();
+  return { status: 200, body: await freshSnapshotAfterWrite() };
+}
+
+/** Opens Terminal with `claude login <name>`, which claude-team-proxy turns into a new profile. Roost sees no token. */
+async function addAccount({ name }) {
+  if (typeof name !== 'string' || !LOGIN_NAME.test(name)) return { status: 400, body: { error: 'A name has lowercase letters, digits and -, such as hyre.' } };
+  if (!main.login) return { status: 409, body: { error: `Roost runs without Terminal here. Run: claude login ${name}` } };
+  flashWindow(await main.login(name));
   return { status: 200, body: { ok: true } };
 }
 
@@ -792,6 +844,8 @@ async function handleApi(req, url) {
   if (url.pathname === '/api/topics') return createTopic(body);
   if (url.pathname === '/api/folder-topic') return setFolderTopic(body);
   if (url.pathname === '/api/start') return startSession(body);
+  if (url.pathname === '/api/dpa-folder') return setDpaFolder(body);
+  if (url.pathname === '/api/accounts/login') return addAccount(body);
   if (url.pathname === '/api/browser') {
     if (typeof body.on !== 'boolean') return { status: 400, body: { error: 'Bad on' } };
     store.state.browser = body.on;
@@ -876,6 +930,7 @@ async function handleApi(req, url) {
     if (store.get(id).parked && !(await liveSessionIds()).has(id)) {
       const bounds = await resumeParked(id);
       cached = null;
+      if (bounds?.refused) return { status: 409, body: { error: bounds.refused } };
       if (!bounds) return { status: 404, body: { error: 'This session cannot be resumed.' } };
       if (bounds.starting) return { status: 202, body: { ok: true, starting: true } };
       return markOpened(id, bounds);
@@ -900,7 +955,7 @@ async function handleApi(req, url) {
   if ('snoozeRules' in patch) patch.awakeUntil = null;
   if ('wip' in patch) {
     // A session without a session file, such as a browser tab, has the fields its adapter filled.
-    const file = patch.wip === null ? null : ((await readSessionFiles(SESSIONS_DIR)).find((candidate) => candidate.sessionId === id) ?? known.get(id)?.file);
+    const file = patch.wip === null ? null : ((await currentProfiles().then(readProfileSessions)).find((candidate) => candidate.sessionId === id) ?? known.get(id)?.file);
     if (patch.wip !== null && !file) return { status: 404, body: { error: 'This session has ended.' } };
     Object.assign(patch, file ? wipStart(patch.wip, file, now) : { wipAt: null, wipBase: null, wipEndAt: null });
   }

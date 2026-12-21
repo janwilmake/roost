@@ -164,11 +164,14 @@ export function createTerminal(app = terminalApp) {
 
     quit: (session, processes) => quitClaude(session, processes, () => adapter.close(session)),
 
-    /** Opens a new Terminal window that runs Claude in the folder, and returns its bounds. */
-    start: (cwd) => app.startClaude(cwd),
+    /** Opens a new Terminal window that runs Claude in the folder, on the account of `configDir`, and returns its bounds. */
+    start: (cwd, { configDir } = {}) => app.startClaude(cwd, undefined, undefined, undefined, undefined, configDir),
 
     /** Opens a new Terminal window that resumes the session, and returns its bounds. */
-    resume: (id, cwd, { args, prompt, timeout } = {}) => app.startClaude(cwd, id, args, prompt, timeout),
+    resume: (id, cwd, { args, prompt, timeout, configDir } = {}) => app.startClaude(cwd, id, args, prompt, timeout, configDir),
+
+    /** Opens a new Terminal window that runs `claude login <name>`. */
+    login: (name) => app.loginClaude(name),
 
     /** The next list asks Terminal again, for a change Roost made or saw itself. */
     expire() {

@@ -2,15 +2,16 @@
 // detached `screen`, the way the cca agents do. Nothing here opens, focuses or paints a window; a teammate opens the session
 // through Watch or Take over.
 import { restartAll, restartPlan } from '../restart.js';
+import { claudeCommand } from '../accounts.js';
 import { findScreenName, quitClaude, quote, run, START_ARGS } from './shell.js';
 import { runsInT3 } from './t3.js';
 
 const refused = (message) => Object.assign(new Error(message), { status: 409 });
 
 /** Starts Claude in a detached screen named after the session, so Roost finds it like a cca agent. */
-async function startClaude(cwd, resumeId = '', args = START_ARGS, prompt = '') {
+async function startClaude(cwd, resumeId = '', args = START_ARGS, prompt = '', configDir = null) {
   const name = `roost-${(resumeId || Math.random().toString(16).slice(2)).slice(0, 8)}`;
-  const command = ['cd', quote(cwd), '&&', 'exec', 'claude', ...args.map(quote), ...(resumeId ? ['--resume', quote(resumeId)] : []), ...(prompt ? [quote(prompt)] : [])].join(' ');
+  const command = ['cd', quote(cwd), '&&', 'exec', ...claudeCommand(configDir), ...args.map(quote), ...(resumeId ? ['--resume', quote(resumeId)] : []), ...(prompt ? [quote(prompt)] : [])].join(' ');
   await run('screen', ['-dmS', name, 'bash', '-lc', command]);
   return null;
 }
@@ -63,6 +64,6 @@ export const screen = {
   },
 
   quit: (session, processes) => quitClaude(session, processes, async () => {}),
-  start: (cwd) => startClaude(cwd),
-  resume: (id, cwd, { args, prompt } = {}) => startClaude(cwd, id, args, prompt),
+  start: (cwd, { configDir } = {}) => startClaude(cwd, undefined, undefined, undefined, configDir),
+  resume: (id, cwd, { args, prompt, configDir } = {}) => startClaude(cwd, id, args, prompt, configDir),
 };
