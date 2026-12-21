@@ -212,12 +212,14 @@ test('terminal open: a client in another app brings that app forward; without a 
   assert.deepEqual(calls(), []);
 });
 
-test('terminal sendText: ends copy mode, types into the pane literally, and sends it, in one call', async () => {
+test('terminal sendText: ends copy mode, then types into the pane literally and sends it; an old tmux types it anyway', async () => {
   const { tmux, calls } = fakeTmux();
   const terminal = createTerminal(fakeApp('false\n', []), tmux);
-  await terminal.sendText({ handle: { tab: null, screenName: null, jobId: null, tmux: { socket: '/s/sock', paneId: '%2' } } }, '-v first;\nsecond;');
-  const [call] = calls();
-  assert.deepEqual(call, ['-S', '/s/sock', 'copy-mode', '-q', '-t', '%2', ';', 'send-keys', '-t', '%2', '-l', '--', '-v first; second\\;', ';', 'send-keys', '-t', '%2', 'Enter']);
+  const send = (socket) => terminal.sendText({ handle: { tab: null, screenName: null, jobId: null, tmux: { socket, paneId: '%2' } } }, '-v first;\nsecond;');
+  await send('/s/sock');
+  const [reset, call] = calls();
+  assert.deepEqual(reset, ['-S', '/s/sock', 'copy-mode', '-q', '-t', '%2']);
+  assert.deepEqual(call, ['-S', '/s/sock', 'send-keys', '-t', '%2', '-l', '--', '-v first; second\\;', ';', 'send-keys', '-t', '%2', 'Enter']);
   // As tmux splits its arguments into commands (cmd_parse_from_arguments): one that ends in `;` ends a command, `\;` is a `;`.
   const commands = [[]];
   for (const arg of call.slice(2)) {
@@ -228,7 +230,11 @@ test('terminal sendText: ends copy mode, types into the pane literally, and send
       commands.push([]);
     }
   }
-  assert.deepEqual(commands, [['copy-mode', '-q', '-t', '%2'], ['send-keys', '-t', '%2', '-l', '--', '-v first; second;'], ['send-keys', '-t', '%2', 'Enter']]);
+  assert.deepEqual(commands, [['send-keys', '-t', '%2', '-l', '--', '-v first; second;'], ['send-keys', '-t', '%2', 'Enter']]);
+
+  // tmux before 3.2 has no copy-mode -q.
+  await send('/s/old');
+  assert.deepEqual(calls().map((args) => args[2]), ['copy-mode', 'send-keys']);
 });
 
 test('restart: the Terminal tab of a tmux client is a viewer, so what runs in tmux keeps running', () => {
