@@ -583,3 +583,64 @@ test('a copy finds a transcript under a shortened folder name, replaces an older
   assert.equal(readFileSync(join(to, 'projects', '-short-name-abc123', `${id}.jsonl`), 'utf8'), 'now\n');
   assert.equal(readFileSync(join(from, 'projects', '-short-name-abc123', `${id}.jsonl`), 'utf8'), 'now\n');
 });
+
+/** A source profile with one session's transcript, subagent and file history, under `name` in the test folder. */
+function copySource(name, id, folder = '-work') {
+  const from = join(dir, name);
+  mkdirSync(join(from, 'projects', folder, id, 'subagents'), { recursive: true });
+  writeFileSync(join(from, 'projects', folder, `${id}.jsonl`), 'now\n');
+  writeFileSync(join(from, 'projects', folder, id, 'subagents', 'agent-a1.jsonl'), 'sub\n');
+  mkdirSync(join(from, 'file-history', id), { recursive: true });
+  writeFileSync(join(from, 'file-history', id, 'abc@v1'), 'before\n');
+  return from;
+}
+
+test('a copy replaces only the session’s own older copy, and nothing else in the target', async () => {
+  const id = '88888888-dddd-4333-8444-555555555555';
+  const other = '99999999-dddd-4333-8444-555555555555';
+  const from = copySource('replace-from', id);
+  const to = join(dir, 'replace-to');
+  mkdirSync(join(to, 'projects', '-work', id, 'subagents'), { recursive: true });
+  writeFileSync(join(to, 'projects', '-work', `${id}.jsonl`), 'older\n');
+  writeFileSync(join(to, 'projects', '-work', id, 'subagents', 'agent-old.jsonl'), 'old\n');
+  writeFileSync(join(to, 'projects', '-work', `${other}.jsonl`), 'another session\n');
+  mkdirSync(join(to, 'file-history', other), { recursive: true });
+  writeFileSync(join(to, 'file-history', other, 'x@v1'), 'theirs\n');
+  await copySession(from, to, '-work', id);
+  assert.equal(readFileSync(join(to, 'projects', '-work', `${id}.jsonl`), 'utf8'), 'now\n');
+  // The older copy's subagent is gone: the folder is the source's as it is now.
+  assert.deepEqual(execFileSync('ls', [join(to, 'projects', '-work', id, 'subagents')]).toString().trim().split('\n'), ['agent-a1.jsonl']);
+  assert.equal(readFileSync(join(to, 'file-history', id, 'abc@v1'), 'utf8'), 'before\n');
+  assert.equal(readFileSync(join(to, 'projects', '-work', `${other}.jsonl`), 'utf8'), 'another session\n');
+  assert.equal(readFileSync(join(to, 'file-history', other, 'x@v1'), 'utf8'), 'theirs\n');
+  // No temporary name is left.
+  assert.deepEqual(execFileSync('ls', ['-A', join(to, 'projects', '-work')]).toString().trim().split('\n').sort(), [id, `${id}.jsonl`, `${other}.jsonl`].sort());
+});
+
+test('a link in the source stops the copy before the target gets a transcript', async () => {
+  const outside = join(dir, 'outside.txt');
+  writeFileSync(outside, 'not the profile\n');
+  for (const [name, plant] of [
+    ['link-sub', (from, id) => symlinkSync(outside, join(from, 'projects', '-work', id, 'subagents', 'agent-link.jsonl'))],
+    ['link-history', (from, id) => symlinkSync(join(dir), join(from, 'file-history', id, 'dir-link'))],
+    ['link-transcript', (from, id) => { rmSync(join(from, 'projects', '-work', `${id}.jsonl`)); symlinkSync(outside, join(from, 'projects', '-work', `${id}.jsonl`)); }],
+    ['link-folder', (from, id) => { rmSync(join(from, 'file-history', id), { recursive: true }); symlinkSync(join(dir), join(from, 'file-history', id)); }],
+  ]) {
+    const id = '88888888-eeee-4333-8444-555555555555';
+    const from = copySource(`${name}-from`, id);
+    plant(from, id);
+    const to = join(dir, `${name}-to`);
+    await assert.rejects(copySession(from, to, '-work', id), /is a link/, name);
+    assert.ok(!existsSync(join(to, 'projects', '-work', `${id}.jsonl`)), name);
+    assert.ok(!existsSync(join(to, 'projects', '-work', id)), name);
+    // Nothing is left under a temporary name either.
+    assert.deepEqual(existsSync(join(to, 'projects', '-work')) ? execFileSync('ls', ['-A', join(to, 'projects', '-work')]).toString().trim() : '', '', name);
+  }
+});
+
+test('a copy takes only a session id and a project folder name, never a path', async () => {
+  const from = copySource('path-from', '88888888-ffff-4333-8444-555555555555');
+  await assert.rejects(copySession(from, join(dir, 'path-to'), '-work', '../../x'), /not a session id/);
+  await assert.rejects(copySession(from, join(dir, 'path-to'), '../-work', '88888888-ffff-4333-8444-555555555555'), /not a session id/);
+  assert.equal(await findTranscript(from, '../x', work), null);
+});
