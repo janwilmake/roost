@@ -814,3 +814,24 @@ test('a client named Grok Bot that goes back to a web address of its own is othe
   await setTile(token, { session: 'chat_0123456789abcdef', title: 'Hi' });
   assert.deepEqual((await call('GET', '/api/cloud/tiles', { token: jan.token })).body.tiles.map(({ app }) => app), ['other']);
 });
+
+test('migration 0006 only adds columns: the rows of 0005 stay, and the statements of the worker before it still run', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dir = new URL('../migrations/', import.meta.url);
+  const names = readdirSync(dir).sort();
+  assert.equal(names.at(-1), '0006_mcp_app.sql');
+  const db = new DatabaseSync(':memory:');
+  for (const name of names.slice(0, -1)) db.exec(readFileSync(new URL(name, dir), 'utf8'));
+  db.prepare("INSERT INTO mcp_tokens (hash, kind, user_id, client_id, family, expires_at) VALUES ('h', 'access', 'u', 'c', 'f', 9)").run();
+  db.prepare("INSERT INTO mcp_tiles (user_id, session, title, seq, updated_at) VALUES ('u', 'chat_0123456789abcdef', '\"T\"', 1, 9)").run();
+  db.exec(readFileSync(new URL(names.at(-1), dir), 'utf8'));
+  assert.deepEqual({ ...db.prepare('SELECT hash, family, app FROM mcp_tokens').get() }, { hash: 'h', family: 'f', app: null });
+  assert.deepEqual({ ...db.prepare('SELECT session, title, url, app FROM mcp_tiles').get() }, { session: 'chat_0123456789abcdef', title: '"T"', url: null, app: null });
+  // The worker before 0006 names no new column, so it runs on the new tables as it did.
+  db.prepare("INSERT INTO mcp_tokens (hash, kind, user_id, client_id, family, expires_at) VALUES ('h2', 'refresh', 'u', 'c', 'f', 9)").run();
+  db.prepare("INSERT INTO mcp_tiles (user_id, session, notes, seq, updated_at) VALUES ('u', 'session_01abc', '\"n\"', 2, 9)").run();
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE app IS NULL').get().n, 2);
+  // Run twice by hand, it stops at its first line and changes nothing.
+  assert.throws(() => db.exec(readFileSync(new URL(names.at(-1), dir), 'utf8')), /duplicate column name: app/);
+});
