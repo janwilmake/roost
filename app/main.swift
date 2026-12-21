@@ -193,6 +193,8 @@ struct Face {
     let rcCanStart: Bool
     /// Set by a chat or a cloud session through the Roost connector: Remove drops it.
     let mcp: Bool
+    /// Closed by Roost while snoozed: opening it resumes it, which Roost can refuse (a folder that requires a DPA).
+    let parked: Bool
     /// The session's folder, for the "DPA required" mark.
     let cwd: String?
     /// The Claude account whose profile runs the session ("personal", or the <name> of ~/.claude-<name>), and whether
@@ -249,6 +251,7 @@ struct Face {
         rcOff = json["rcOff"] as? String
         rcCanStart = json["rcCanStart"] as? Bool ?? false
         mcp = json["mcp"] as? Bool ?? false
+        parked = json["parked"] as? Bool ?? false
         cwd = json["cwd"] as? String
         let account = json["account"] as? [String: Any]
         self.account = account?["name"] as? String
@@ -1849,7 +1852,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 view.canReorder = !inWeek
                 view.onClick = { [weak self] in
                     self?.showFront(face.id)
-                    self?.post("api/sessions/\(face.id)/open")
+                    // A parked session resumes, and a refusal says why.
+                    if face.parked { self?.call("api/sessions/\(face.id)/open") } else { self?.post("api/sessions/\(face.id)/open") }
                 }
                 view.onMenu = { [weak self] event, view in self?.showMenu(for: face, event, view) }
                 let next = index + 1 < shown.count ? shown[index + 1].memberOf : nil
@@ -2190,7 +2194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let run = { [weak self] (cwd: String?) in
                 var body: [String: Any] = ["via": via, "id": id]
                 if let cwd { body["cwd"] = cwd }
-                self?.post("api/start", body)
+                self?.call("api/start", body)
             }
             guard start["folder"] as? Bool == true else {
                 menu.addItem(ActionItem(label) { run(nil) })
@@ -2215,7 +2219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for session in sessions {
                 let short = session.title.count > 60 ? String(session.title.prefix(59)) + "…" : session.title
                 submenu.addItem(menuItem(short, note: Self.when(session.at)) { [weak self] in
-                    self?.post("api/resume", ["id": session.id])
+                    self?.call("api/resume", ["id": session.id])
                 })
             }
             item.submenu = submenu
@@ -2230,7 +2234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let entry = menuItem(short, note: face.snoozeNote) {}
                 let actions = NSMenu()
                 actions.addItem(ActionItem("Wake") { [weak self] in self?.post("api/sessions/\(face.id)/wake") })
-                actions.addItem(ActionItem("Open") { [weak self] in self?.post("api/sessions/\(face.id)/open") })
+                actions.addItem(ActionItem("Open") { [weak self] in self?.call("api/sessions/\(face.id)/open") })
                 entry.submenu = actions
                 submenu.addItem(entry)
             }
@@ -2253,8 +2257,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var accountNames: [String] { accounts.compactMap { $0["name"] as? String } }
 
+    /// Whether the folder, or a folder it is in, is marked. Case does not count, as on APFS; the server decides by the folder itself.
     private func requiresDpa(_ path: String) -> Bool {
-        dpaFolders.contains { path == $0 || path.hasPrefix($0 == "/" ? "/" : $0 + "/") }
+        let path = path.lowercased()
+        return dpaFolders.contains { let folder = $0.lowercased(); return path == folder || path.hasPrefix(folder == "/" ? "/" : folder + "/") }
     }
 
     /// A folder's accounts: each starts Claude there on it. A folder that requires a DPA shows the others disabled, and why.
@@ -2281,7 +2287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Marks the folder "DPA required", or takes the mark off. A folder inside a marked one shows the mark it inherits.
     private func dpaItem(for path: String) -> NSMenuItem {
-        let own = dpaFolders.contains(path)
+        let own = dpaFolders.contains { $0.lowercased() == path.lowercased() }
         let item = ActionItem("DPA Required in \((path as NSString).lastPathComponent)") { [weak self] in
             self?.call("api/dpa-folder", ["path": path, "on": !own])
         }
@@ -2422,7 +2428,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(untilReopened)
         menu.addItem(snoozeForMenu(face, path: path))
         menu.addItem(.separator())
-        menu.addItem(ActionItem("Open") { [weak self] in self?.post("\(path)/open") })
+        menu.addItem(ActionItem("Open") { [weak self] in
+            if face.parked { self?.call("\(path)/open") } else { self?.post("\(path)/open") }
+        })
         if face.rcUrl != nil {
             menu.addItem(ActionItem("Open in Browser") { [weak self] in self?.call("\(path)/open", ["via": "browser"]) })
         } else if face.rcCanStart {
