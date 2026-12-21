@@ -229,6 +229,14 @@ test('screen list: a session in a roost screen, a background job, and one in nei
   assert.equal(screen.failed, false);
 });
 
+test('terminal and screen skip Claude Desktop\'s own process, also when the Desktop adapter is off', async () => {
+  const rows = [[10, 1, 'ttys005', 'claude'], [20, 1, '??', 'claude --args-from-env']];
+  const files = [file('plain', 10), file('desktop', 20, { entrypoint: 'claude-desktop', hostSessionId: 'local_x' })];
+  const terminal = terminalWith(tabOutput(true, [[1, 1, '/dev/ttys005', 'true', 'true', '✳ Plain']]));
+  assert.deepEqual((await terminal.list(shared(rows, files))).entries.map(({ id }) => id), ['plain']);
+  assert.deepEqual((await screen.list(shared(rows, files))).entries.map(({ id }) => id), ['plain']);
+});
+
 test('screen open: refuses, since there is no screen to show a window on', async () => {
   const session = (handle) => ({ id: 'a', adapter: 'screen', file: file('a', 10), handle: { screenName: null, jobId: null, ...handle } });
   await assert.rejects(screen.open(session({ screenName: 'roost-ebaa55e4' })), (error) => error.message === 'Roost runs without a screen here.' && error.status === undefined);

@@ -9,7 +9,8 @@
 //   counts as empty, except main's.
 // - open(session, { quick }): brings the session to the front, or opens a window for it. Returns the window's bounds or null.
 // Optional, where the interface allows it: paint, sendText, close, quit (called only for an entry with `quittable`), expire,
-// and starts: new sessions it can open, as [{ id, label, run }], for the + menu.
+// and starts: new sessions it can open, as [{ id, label, run }], for the + menu. `run(cwd)` gets the folder the menu
+// picked, or null.
 //
 // Only main's start, resume, refresh and refreshPlan are called, so another adapter leaves them out:
 // - start(cwd) and resume(id, cwd, { args, prompt, timeout }): open a new or a parked session. Return its window's bounds or null.
@@ -27,10 +28,15 @@
 // Optional: `icon`, a key of ICONS that the tile shows until the user sets a picture, and `bridge`: the id of another
 // listed session that this entry shows too (a Remote Control tab of a local session). That session keeps its own tile, and
 // this entry becomes one of its `alsoOpenIn` places. Roost remembers every bridge it sees, so the entry never becomes a
-// tile of its own, also after that session ended.
+// tile of its own, also after that session ended. `bridges` says the same from the other side: the ids of the entries
+// that show this session too. `seenAt`: when the user last looked at the session in its own app.
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { screen } from './screen.js';
 import { createTerminal } from './terminal.js';
 import { createBrowser } from './browser.js';
+import { createDesktop } from './desktop.js';
 
 // Terminal.app on a Mac; a detached `screen` on a server or with ROOST_HEADLESS=1.
 export const isHeadless = process.env.ROOST_HEADLESS === '1' || process.platform !== 'darwin';
@@ -47,11 +53,22 @@ export function browserOn(setting) {
   return setting ?? BROWSER_DEFAULT;
 }
 
-/** Every adapter, most specific first: a session shows through the first adapter that lists it. */
-export const adapters = [main, createBrowser()];
+// Claude Desktop's Code sessions are tiles once Desktop has saved one: reading its files needs no permission.
+const DESKTOP_DIR = process.env.ROOST_DESKTOP_DIR ?? join(homedir(), 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
 
-/** The pictures an entry's `icon` names, served at /api/icons/<key>. */
-export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url) };
+/** Whether the Desktop adapter lists sessions: when Desktop's folder exists, unless ROOST_DESKTOP=0. */
+export function desktopOn() {
+  return process.env.ROOST_DESKTOP !== '0' && existsSync(DESKTOP_DIR);
+}
+
+/** Every adapter, most specific first: a session shows through the first adapter that lists it. */
+export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createBrowser()];
+
+/**
+ * The pictures an entry's `icon` names, served at /api/icons/<key>. A Desktop tile shows the Claude mark (simple-icons
+ * 16.41.0, in Claude's color), not the app's own icon.
+ */
+export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url), 'claude-desktop': new URL('./claude-mark.png', import.meta.url) };
 
 export function adapterOf(session) {
   return adapters.find((adapter) => adapter.name === session.adapter);
@@ -59,13 +76,16 @@ export function adapterOf(session) {
 
 /**
  * One entry per session from the adapters' lists, given in adapter order: the first adapter that lists a session wins.
- * An entry that is a `bridge` to another listed session leaves the list, and that session's entry gets it in `alsoOpenIn`.
+ * An entry that is a `bridge` to another listed session, or that one names in `bridges`, leaves the list, and that
+ * session's entry gets it in `alsoOpenIn`.
  */
 export function mergeLists(lists) {
   const byId = new Map();
   for (const entry of lists.flatMap(({ entries }) => entries)) if (!byId.has(entry.id)) byId.set(entry.id, entry);
+  const ownerOf = new Map([...byId.values()].flatMap(({ id, bridges = [] }) => bridges.map((bridge) => [bridge, id])));
   for (const entry of [...byId.values()]) {
-    const owner = entry.bridge && byId.get(entry.bridge);
+    const ownerId = entry.bridge ?? ownerOf.get(entry.id);
+    const owner = ownerId && byId.get(ownerId);
     if (!owner || owner === entry) continue;
     byId.set(owner.id, { ...owner, alsoOpenIn: [...(owner.alsoOpenIn ?? []), entry] });
     byId.delete(entry.id);
