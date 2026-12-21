@@ -106,6 +106,45 @@ curl -s http://127.0.0.1:4777/api/sessions |
   jq -r --arg topic 'Customers' '(.topics[] | select(.name == $topic) | .id) as $id | .sessions[] | select(.topic == $id) | [.agentName, .title] | @tsv'
 ```
 
+## Write the handoff brief
+
+A session writes its handoff brief when the user or Roost asks for it ("write your handoff brief"): a short state of its work that any session can start from, whatever its model, app or account. Markdown of at most 8,192 characters, with exactly these headings: `Goal`, `Done`, `Decisions`, `Open items`, `Branch and files`, `Next step`. Each brief replaces the one before; `null` removes it.
+
+In a quoted heredoc, the shell runs nothing in the brief, such as a command in backticks:
+
+```bash
+id=$(jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json")
+jq -Rs '{brief: .}' <<'BRIEF' | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- "http://127.0.0.1:4777/api/sessions/$id/brief"
+## Goal
+...
+BRIEF
+```
+
+`GET /api/sessions/<id>/brief` answers `{brief, at}`, or 404. Roost keeps it in `~/.roost/state.json`, next to the notes, and never sends it to a circle. A tile's tooltip shows its age. A brief is current while the session's last turn ended at most 2 minutes after it was written.
+
+`POST /api/sessions/<id>/ask-brief` types Roost's request for the brief into the session, as the menu's Write Handoff Brief does.
+
+## Send a prompt to a session
+
+`POST /api/sessions/<id>/send` with `{"text": "..."}` types the text into the session and sends it, as if the user typed it. A line break becomes a space, and other control characters are left out; at most 4,000 characters. A prompt that starts with `!`, which Claude Code runs as a shell command without asking, is refused. It works for a running session in a Terminal tab, a screen or a tmux pane (`canSend` in `GET /api/sessions`), and answers 409 for any other session and whenever Claude is not idle: while it works, asks a question or runs a shell command. Only the local API sends: never the circles or the Roost connector.
+
+```bash
+jq -n --arg text 'Run the tests and post your notes.' '{text: $text}' |
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- http://127.0.0.1:4777/api/sessions/<id>/send
+```
+
+## Orchestrate
+
+`GET /api/overview` gives an orchestrator every running session on this Mac in one call, with its notes and brief and never a transcript: `{sessions: [{id, title, app, account, status, cwd, canSend, notes, notesAt, brief, briefAt, briefCurrent}]}`. A teammate's session of the circles is not in it, and neither is a cloud chat's tile of the Roost connector: notes from the cloud never reach a session on the Mac. The orchestrator reads it, and uses Send to hand work to a session or to ask one for its brief.
+
+```bash
+curl -s http://127.0.0.1:4777/api/overview | jq -r '.sessions[] | [.id, .app, .status, .title] | @tsv'
+```
+
+## Continue in another app
+
+`POST /api/sessions/<id>/continue-on` with `{"via": "<adapter>", "start": "<id>"}`, one of the `starts` of `GET /api/sessions` that has an `app`, starts a new session of that app in the session's folder, from its handoff brief. Without a current brief, Roost first asks the session for one and waits up to 90 seconds; when none comes by then, it answers 202 with `asked: true`, and the same request again, once the session has posted its brief, starts the app. Codex gets the brief as its first prompt, Claude Desktop in its prompt box, unsent; T3 Code takes none, so Roost puts it on the clipboard, in place of what was on it, and says so in `message`. A folder that requires a DPA refuses every other app, and a session on an account with a DPA needs `"confirmDpaDowngrade": true`. The session itself keeps running.
+
 ## Set a session's picture
 
 The app has no picture controls. An agent sets each picture through the local API while Roost runs. A Claude Code hook, `bin/picture-hook.sh`, gives each session that has no picture the one command that sets it. On `Stop` it blocks the end of the turn, once per turn, until the picture, color and notes are set.

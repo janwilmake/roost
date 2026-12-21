@@ -208,6 +208,13 @@ struct Face {
     /// The last turn ended on the account's usage limit, and when it resets, in Claude Code's words or as a time.
     let limited: Bool
     let limitResets: String?
+    /// The adapter that shows the session, such as terminal, screen or codex.
+    let via: String?
+    /// Roost can type a prompt into it: Send… and Write Handoff Brief.
+    let canSend: Bool
+    /// When the session last wrote its handoff brief, and whether no turn ended well after that.
+    let briefAt: Double?
+    let briefCurrent: Bool
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
@@ -263,6 +270,10 @@ struct Face {
         accountDpa = account?["dpa"] as? Bool ?? false
         showsAccount = json["showsAccount"] as? Bool ?? false
         canContinueOn = json["canContinueOn"] as? Bool ?? false
+        via = json["via"] as? String
+        canSend = json["canSend"] as? Bool ?? false
+        briefAt = json["briefAt"] as? Double
+        briefCurrent = json["briefCurrent"] as? Bool ?? false
         let limit = json["limit"] as? [String: Any]
         limited = limit != nil
         limitResets = limit?["resets"] as? String ?? (limit?["resetsAt"] as? Double).map { at in
@@ -274,7 +285,7 @@ struct Face {
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountDpa)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountDpa)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")|\(canSend)|\(briefAt ?? 0)|\(briefCurrent)" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -293,7 +304,8 @@ struct Face {
         let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
         let accountText = showsAccount ? account.map { "account \($0)" + (accountDpa ? " (DPA)" : "") } ?? "" : ""
         let limitText = limited ? "usage limit reached" + (limitResets.map { ", resets \($0)" } ?? "") : ""
-        return [ownerText, status, limitText, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, rcOff ?? ""]
+        let briefText = Face.duration(briefAt).map { "brief \($0) old" + (briefCurrent ? "" : ", from before the last turn") } ?? ""
+        return [ownerText, status, limitText, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, briefText, rcOff ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -2317,19 +2329,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
-    /// Continue On ▸ <account>: the same conversation on another Claude account, in the same folder. A folder that
-    /// requires a DPA shows the accounts without one disabled.
-    private func continueOnItem(_ face: Face, from: String) -> NSMenuItem {
+    /// The other apps that can start a session in a folder: Continue On offers each for this session's work.
+    private func continueApps(_ face: Face) -> [[String: Any]] {
+        guard face.cwd != nil, !face.mcp, !face.remote else { return [] }
+        return starts.filter { $0["folder"] as? Bool == true && $0["app"] is String && $0["via"] as? String != face.via }
+    }
+
+    /// Continue On ▸ <account>: the same conversation on another Claude account, in the same folder. Below the accounts,
+    /// the other apps: a new session there from this one's handoff brief. A folder that requires a DPA shows the accounts
+    /// without one, and the other apps, disabled.
+    private func continueOnItem(_ face: Face) -> NSMenuItem {
         let item = NSMenuItem(title: "Continue On", action: nil, keyEquivalent: "")
         let menu = NSMenu()
         let dpaOnly = face.cwd.map(requiresDpa) ?? false
-        for account in accounts {
-            guard let name = account["name"] as? String, name != from else { continue }
-            let dpa = account["dpa"] as? Bool ?? false
-            menu.addItem(dpaOnly && !dpa ? noDpaItem(name) : menuItem(name, note: dpa ? "DPA" : "") { [weak self] in self?.continueOn(face, to: name, dpa: dpa) })
+        if face.canContinueOn, accounts.count > 1, let from = face.account {
+            for account in accounts {
+                guard let name = account["name"] as? String, name != from else { continue }
+                let dpa = account["dpa"] as? Bool ?? false
+                menu.addItem(dpaOnly && !dpa ? noDpaItem(name) : menuItem(name, note: dpa ? "DPA" : "") { [weak self] in self?.continueOn(face, to: name, dpa: dpa) })
+            }
+        }
+        let apps = continueApps(face)
+        if !apps.isEmpty && !menu.items.isEmpty { menu.addItem(.separator()) }
+        for start in apps {
+            guard let app = start["app"] as? String else { continue }
+            menu.addItem(dpaOnly ? noDpaItem(app) : ActionItem(app) { [weak self] in self?.continueIn(face, start: start) })
         }
         item.submenu = menu
         return item
+    }
+
+    /// Asks before Roost starts the other app from this session's handoff brief; a session on an account with a DPA asks
+    /// a second time. The server asks the session for a brief first when it has no current one, and waits for it.
+    private func continueIn(_ face: Face, start: [String: Any]) {
+        guard let app = start["app"] as? String, let via = start["via"] as? String, let id = start["id"] as? String else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let ask = NSAlert()
+        ask.messageText = "Continue “\(face.title)” in \(app)?"
+        ask.informativeText = "Roost starts a new \(app) session in the same folder, with this session's handoff brief as its first prompt. Without a brief from after the last turn, Roost first asks this session to write one, and waits up to a minute and a half for it. This session keeps running."
+        ask.addButton(withTitle: "Continue in \(app)")
+        ask.addButton(withTitle: "Cancel")
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        var body: [String: Any] = ["via": via, "start": id]
+        if face.accountDpa {
+            let warn = NSAlert()
+            warn.alertStyle = .warning
+            warn.messageText = "Send this session's brief out of an account with a DPA?"
+            warn.informativeText = "“\(face.title)” runs on \(face.account ?? "an account") with a DPA (Team or Enterprise). Roost cannot tell which account \(app) uses, so its handoff brief may go to one without. Do this only when it holds no customer data."
+            warn.addButton(withTitle: "Cancel")
+            warn.addButton(withTitle: "Continue in \(app)")
+            guard warn.runModal() == .alertSecondButtonReturn else { return }
+            body["confirmDpaDowngrade"] = true
+        }
+        // The server answers within 90 s: with no brief by then, it says to try again once the session has written it.
+        call("api/sessions/\(face.id)/continue-on", body, timeout: 120) { [weak self] root in
+            guard let message = root["message"] as? String else { return }
+            self?.tell(root["asked"] as? Bool == true ? "Roost asked for a handoff brief" : "\(app) started", message)
+        }
+    }
+
+    /// Asks for a prompt and types it into the session, as if you typed it there.
+    private func askToSend(_ face: Face, path: String) {
+        askInDialog(
+            "Send to “\(face.title)”",
+            "Roost types this into the session and sends it, as if you typed it there. A line break becomes a space.",
+            value: "", placeholder: "Prompt", button: "Send"
+        ) { [weak self] text in self?.call("\(path)/send", ["text": text]) }
     }
 
     /// Asks before Roost ends the session; a move from an account with a DPA to one without asks a second time, and says
@@ -2518,7 +2583,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         })
         if let cwd = face.cwd, face.account != nil, accounts.count > 1 || requiresDpa(cwd) { menu.addItem(dpaItem(for: cwd)) }
-        if face.canContinueOn, accounts.count > 1, let account = face.account { menu.addItem(continueOnItem(face, from: account)) }
+        if (face.canContinueOn && accounts.count > 1) || !continueApps(face).isEmpty { menu.addItem(continueOnItem(face)) }
+        if face.canSend {
+            menu.addItem(ActionItem("Send…") { [weak self] in self?.askToSend(face, path: path) })
+            // Types Roost's request into the session; the session posts its brief to Roost, which the tooltip then shows.
+            menu.addItem(ActionItem("Write Handoff Brief") { [weak self] in self?.call("\(path)/ask-brief") })
+        }
         menu.addItem(.separator())
         if face.status == "needs-me" && face.waitingFor == nil {
             menu.addItem(ActionItem("Mark as Seen") { [weak self] in self?.post("\(path)/seen") })

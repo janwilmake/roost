@@ -3,7 +3,7 @@
 // window forward, or opens a Terminal window that attaches to the tmux session.
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { quote, run } from './shell.js';
+import { oneLine, quote, run } from './shell.js';
 
 // Anchored to the executable: a shell can mention `tmux` in its own arguments.
 const TMUX = /^(?:\S*\/)?tmux(?:\s|$)/;
@@ -155,7 +155,7 @@ export function createTmux(bin = findTmux(), exec = run) {
      */
     async sendText({ socket, paneId }, text) {
       await tmux(socket, ['copy-mode', '-q', '-t', paneId]).catch(() => {});
-      await tmux(socket, ['send-keys', '-t', paneId, '-l', '--', literal(text.replace(/\s*\n\s*/g, ' ')), ';', 'send-keys', '-t', paneId, 'Enter']);
+      await tmux(socket, ['send-keys', '-t', paneId, '-l', '--', literal(oneLine(text)), ';', 'send-keys', '-t', paneId, 'Enter']);
     },
   };
 }

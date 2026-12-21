@@ -363,7 +363,7 @@ test('server: a click opens the session in Desktop; the + menu starts one, in th
 
   const { starts } = (await api('/api/sessions')).body;
   // It takes a folder, so the + menu offers it with the locations and No folder.
-  assert.deepEqual(starts.find(({ via }) => via === 'desktop'), { via: 'desktop', id: 'new', label: 'New Claude Desktop session', folder: true });
+  assert.deepEqual(starts.find(({ via }) => via === 'desktop'), { via: 'desktop', id: 'new', label: 'New Claude Desktop session', folder: true, app: 'Claude Desktop' });
   assert.equal((await api('/api/start', { via: 'desktop', id: 'new', cwd: project })).status, 200);
   assert.equal((await api('/api/start', { via: 'desktop', id: 'new' })).status, 200);
   assert.equal((await api('/api/start', { via: 'desktop', id: 'new', cwd: join(dir, 'nope') })).status, 400);

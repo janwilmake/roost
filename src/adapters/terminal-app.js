@@ -1,6 +1,6 @@
 // Terminal.app through AppleScript: the tab list, and what Roost does to one tab or to the app.
 import { claudeCommand } from '../accounts.js';
-import { quote, run, START_ARGS } from './shell.js';
+import { oneLine, quote, run, START_ARGS, stuff } from './shell.js';
 
 // One bulk request per property: asking tab by tab takes seconds with a dozen windows.
 const LIST_TABS = `
@@ -201,9 +201,9 @@ export async function openViewer(screenName) {
 
 /** Types a line into a session, in its tab or its screen, and sends it. */
 export async function sendText({ tab, screenName }, text) {
-  const line = text.replace(/\s*\n\s*/g, ' ');
+  const line = oneLine(text);
   if (tab) return void (await run('/usr/bin/osascript', ['-e', SEND_TEXT, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`, line], { timeout: 5000 }));
-  if (screenName) return void (await run('/usr/bin/screen', ['-S', screenName, '-p', '0', '-X', 'stuff', `${line}\r`]));
+  if (screenName) return stuff('/usr/bin/screen', screenName, `${line}\r`);
   throw new Error('This session is not in a Terminal tab or a screen.');
 }
 

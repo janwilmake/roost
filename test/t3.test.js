@@ -482,7 +482,7 @@ test('server: a click opens the thread in T3; the + menu starts one, in the fold
 
   const { starts } = (await api('/api/sessions')).body;
   // It takes a folder, so the + menu offers it with the locations and No folder.
-  assert.deepEqual(starts.find(({ via }) => via === 't3'), { via: 't3', id: 'new', label: 'New T3 Code session', folder: true });
+  assert.deepEqual(starts.find(({ via }) => via === 't3'), { via: 't3', id: 'new', label: 'New T3 Code session', folder: true, app: 'T3 Code' });
   assert.equal((await api('/api/start', { via: 't3', id: 'new', cwd: project })).status, 200);
   assert.equal((await api('/api/start', { via: 't3', id: 'new' })).status, 200);
   assert.equal((await api('/api/start', { via: 't3', id: 'new', cwd: join(dir, 'nope') })).status, 400);

@@ -2,8 +2,8 @@
 import { appendFileSync } from 'node:fs';
 import { startCommand } from '../../src/adapters/codex-app.js';
 
-export async function startCodex(cwd) {
-  appendFileSync(process.env.ROOST_TEST_CODEX, `${startCommand(cwd)}\n`);
+export async function startCodex(cwd, headless, promptFile = null) {
+  appendFileSync(process.env.ROOST_TEST_CODEX, `${startCommand(cwd, promptFile)}\n`);
   return null;
 }
 

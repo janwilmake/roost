@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { open, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -32,10 +32,12 @@ import { shellChildren, stopSession } from './restart.js';
 import { configDirOf, continuePrompt, copySession, findTranscript, limitHolds, limitMark } from './continue-on.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
-import { listProcesses } from './adapters/shell.js';
+import { listProcesses, oneLine } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
 import { applyTiles, approvePage, createMcp, forgetTile, grokBotCommand, page, PAGE_HEADERS } from './mcp.js';
 import { photoDataUrl } from './photo.js';
+import { BRIEF_PROMPT, briefIsCurrent, continueInPrompt, MAX_SEND, validBrief } from './brief.js';
+import * as clipboard from './clipboard.js';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
@@ -49,6 +51,8 @@ const TRANSCRIPT_TAIL = 256 * 1024;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY = 1024 * 1024;
 const FLASH_WAIT_MS = 25_000;
+// How long Continue On waits for a session to write the handoff brief it asked for: well within the strip's 120 seconds.
+const BRIEF_WAIT_MS = Number(process.env.ROOST_BRIEF_WAIT_MS ?? 90_000);
 const flashWaiters = new Set();
 
 const store = await openStore(HOME);
@@ -260,7 +264,8 @@ const moving = new Set();
  * account without one, and a move from an account with a DPA to one without needs `confirmDpaDowngrade: true`.
  */
 async function continueOn(id, body) {
-  const { account, confirmDpaDowngrade } = body ?? {};
+  const { account, via, start, confirmDpaDowngrade } = body ?? {};
+  if (via != null) return continueInApp(id, via, start, confirmDpaDowngrade === true);
   if (!SESSION_ID.test(id)) return { status: 404, body: { error: 'Not found' } };
   if (typeof account !== 'string' || !LOGIN_NAME.test(account)) return { status: 400, body: { error: 'Bad account' } };
   if (moving.has(id) || parking.has(id) || resuming.has(id)) return { status: 409, body: { error: 'Roost is closing, opening or moving this session already.' } };
@@ -270,6 +275,79 @@ async function continueOn(id, body) {
   } finally {
     moving.delete(id);
   }
+}
+
+/**
+ * Continue On ▸ another app: a new session of that app in the same folder, which starts from this session's handoff
+ * brief. A brief that is missing or older than the last turn is asked for first, through Send; when none comes within
+ * BRIEF_WAIT_MS, it answers 202 with `asked`, and Continue On again takes the brief. The app counts as one without a
+ * DPA: a folder that requires one refuses it before anything else, and a session on an account with a DPA needs
+ * `confirmDpaDowngrade: true` once nothing else stands in the way. This session keeps running in its own app.
+ */
+async function continueInApp(id, via, startId, confirmed) {
+  if (typeof via !== 'string' || typeof startId !== 'string') return { status: 400, body: { error: 'Bad app' } };
+  const start = activeAdapters().find((adapter) => adapter.name === via)?.starts?.find((candidate) => candidate.id === startId && candidate.folder === true);
+  if (!start) return { status: 404, body: { error: 'Unknown app' } };
+  if (moving.has(id)) return { status: 409, body: { error: 'Roost is moving this session already.' } };
+  moving.add(id);
+  try {
+    const session = await findLive(id);
+    const saved = store.get(id);
+    const parked = !session && saved.parked ? saved.parked : null;
+    if (!session && !parked) return { status: 404, body: { error: 'This session has ended.' } };
+    const file = session?.file ?? { cwd: parked.cwd, roostAccount: parked.account, statusUpdatedAt: parked.since };
+    const app = start.app ?? start.label;
+    if (session?.adapter === via) return { status: 400, body: { error: `This session runs in ${app} already.` } };
+    if (!file.cwd || !(await isFolder(file.cwd))) return { status: 409, body: { error: 'This session has no folder to continue in.' } };
+    const refused = await otherAppRefusal(file.cwd);
+    if (refused) return { status: 409, body: { error: refused } };
+    if (session && isWorking(session.file)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session. Continue once the turn has ended.' } };
+    let brief = saved.brief;
+    const current = briefIsCurrent(brief, file);
+    if (!current && !(session && canSend(session))) return { status: 409, body: { error: 'This session has no handoff brief from after its last turn, and Roost cannot ask it for one. Ask it to write its handoff brief, then try again.' } };
+    const account = file.roostAccount ? accountOf(file.roostAccount, await listProfiles()) : null;
+    if (account?.dpa && !confirmed) {
+      return { status: 409, body: { confirm: 'dpa', error: `${account.name} has a DPA, and Roost cannot tell which account ${app} uses. Confirm that this session's handoff brief goes to ${app}.` } };
+    }
+    if (!current) {
+      const asked = Date.now();
+      const sendError = await adapterOf(session).sendText(session, BRIEF_PROMPT).then(() => null, (error) => error);
+      if (sendError) return { status: 409, body: { error: sendError.message } };
+      brief = await briefSince(id, asked);
+      // The strip waits 120 seconds for an answer: it gets one before that, and the session goes on writing.
+      if (!brief) return { status: 202, body: { asked: true, app, message: `Roost asked this session for its handoff brief, and it has not posted one yet. Continue On ▸ ${app} again once it has.` } };
+    }
+    const prompt = continueInPrompt(saved.title || saved.seenTitle || id.slice(0, 8), brief.text);
+    // The file lets Codex read the prompt in its shell, without the prompt in the command.
+    const promptFile = briefFile(id);
+    await mkdir(join(HOME, 'briefs'), { recursive: true, mode: 0o700 });
+    await writeFile(promptFile, prompt, { mode: 0o600 });
+    if (start.prompt) {
+      const bounds = await start.run(file.cwd, { prompt, promptFile });
+      if (Array.isArray(bounds)) flashWindow(bounds);
+      return { status: 200, body: { ok: true, app, clipboard: false } };
+    }
+    // The app first: one that does not start leaves the clipboard as it was.
+    const bounds = await start.run(file.cwd);
+    if (Array.isArray(bounds)) flashWindow(bounds);
+    const copied = await clipboard.copy(prompt).then(() => true, () => false);
+    const where = copied ? 'so Roost put the brief on the clipboard, in place of what was on it: paste it into the new session.' : `and Roost could not put the brief on the clipboard. It is in ${promptFile}.`;
+    return { status: 200, body: { ok: true, app, clipboard: copied, message: `${app} takes no first prompt from Roost, ${where}` } };
+  } finally {
+    moving.delete(id);
+  }
+}
+
+/** The first prompt that Continue On gives another app, in a file only this user can read. `id` is a route's [\w-]+. */
+const briefFile = (id) => join(HOME, 'briefs', `${id}.md`);
+
+/** The session's brief once it is written at or after `since`, or null when none comes in time. */
+async function briefSince(id, since) {
+  for (const end = Date.now() + BRIEF_WAIT_MS; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 250))) {
+    const brief = store.get(id).brief;
+    if (brief?.at >= since) return brief;
+  }
+  return null;
 }
 
 async function moveSession(id, account, confirmed) {
@@ -526,6 +604,11 @@ async function snapshot() {
         rcUrl,
         // Roost can type /remote-control into it: POST /api/sessions/<id>/remote-control.
         rcCanStart: !parked && !rcUrl && canTypeRemoteControl(session, now),
+        // Roost can type a prompt into it: POST /api/sessions/<id>/send.
+        canSend: !parked && canSend(session),
+        // When the session last wrote its handoff brief, and whether no turn ended well after that.
+        briefAt: saved.brief?.at ?? null,
+        briefCurrent: briefIsCurrent(saved.brief, file),
         screenName,
         parked,
         openable: openable || parked,
@@ -549,7 +632,8 @@ async function snapshot() {
     accounts: accountList(profiles),
     dpaFolders: dpaMarks(store.state.dpaFolders).map(({ path }) => path),
     // What the + menu can start besides a session in a folder.
-    starts: activeAdapters().flatMap(({ name, starts = [] }) => starts.map(({ id, label, folder }) => ({ via: name, id, label, folder: folder === true }))),
+    // A start with a folder names its app, which Continue On offers for another session's work.
+    starts: activeAdapters().flatMap(({ name, starts = [] }) => starts.map(({ id, label, folder, app }) => ({ via: name, id, label, folder: folder === true, app: folder === true ? (app ?? label) : null }))),
     cloud: cloud.status(),
     headless: isHeadless,
   };
@@ -645,9 +729,93 @@ async function openRemoteControl(id) {
 const rcSentAt = new Map();
 const RC_COOLDOWN_MS = 60_000;
 
+/** A running session in a Terminal tab, a screen or a tmux pane, whose adapter can type into it: Send. */
+function canSend(session) {
+  return session.file.pid !== null && Boolean(session.handle?.tab || session.handle?.screenName || session.handle?.tmux) && Boolean(adapterOf(session)?.sendText);
+}
+
+/**
+ * Claude is not waiting for a prompt: it works, asks a question, runs a shell command, or has a status Roost does not
+ * know. Typed text would land in that turn, answer the question or go to the shell.
+ */
+function isWorking(file) {
+  return file.status !== 'idle' || Boolean(file.waitingFor);
+}
+
+/**
+ * Why Roost does not type this prompt, or null. Claude Code runs a prompt that starts with `!` as a shell command, with
+ * no permission asked, so Roost never sends one: it checks the line as the adapters type it.
+ */
+function promptRefusal(text) {
+  return oneLine(text).trim().startsWith('!') ? 'A prompt that starts with ! runs as a shell command in Claude Code, without asking, so Roost does not send it.' : null;
+}
+
 /** A running session in a Terminal tab, a screen or a tmux pane, which Roost may type /remote-control into now. */
 function canTypeRemoteControl(session, now) {
-  return session.file.pid !== null && Boolean(session.handle?.tab || session.handle?.screenName || session.handle?.tmux) && Boolean(adapterOf(session)?.sendText) && !(now - (rcSentAt.get(session.id) ?? 0) < RC_COOLDOWN_MS);
+  return canSend(session) && !(now - (rcSentAt.get(session.id) ?? 0) < RC_COOLDOWN_MS);
+}
+
+/**
+ * Send: types a prompt into a session and sends it, as if the user typed it. Only from the local API: never from the
+ * circles or the Roost connector. Refused while Claude works or asks a question.
+ */
+async function sendToSession(id, text) {
+  if (typeof text !== 'string' || !oneLine(text).trim() || text.length > MAX_SEND) return { status: 400, body: { error: 'Bad text' } };
+  const refused = promptRefusal(text);
+  if (refused) return { status: 400, body: { error: refused } };
+  const session = await findLive(id);
+  if (!session || !canSend(session)) return { status: 409, body: { error: 'Roost can only type into a running session in a Terminal tab, a screen or a tmux pane.' } };
+  if (isWorking(session.file)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session, or asks a question. Send once it waits for you.' } };
+  try {
+    await adapterOf(session).sendText(session, text.trim());
+  } catch (error) {
+    return { status: 409, body: { error: error.message } };
+  }
+  return { status: 200, body: { ok: true } };
+}
+
+/**
+ * Stores the session's handoff brief, or removes it with null, with the copy that Continue On left for another app. A
+ * teammate's tile of the circles takes none.
+ */
+async function setBrief(id, body) {
+  if (cloud.remoteIds().includes(id)) return { status: 404, body: { error: 'Not found' } };
+  const text = validBrief(body?.brief);
+  store.update(id, { brief: text === null ? null : { text, at: Date.now() } });
+  if (text === null) await rm(briefFile(id), { force: true });
+  await store.save();
+  cached = null;
+  return { status: 200, body: { ok: true } };
+}
+
+/**
+ * What an orchestrator reads in one call: every running session on this Mac, with its notes and handoff brief, never a
+ * transcript. A teammate's session of the circles is not in it, and neither is a tile of the Roost connector: notes that
+ * come from the cloud never land on a session on the Mac, and the orchestrator types what it reads into them.
+ */
+async function overview() {
+  const { sessions } = await latestSnapshot();
+  return {
+    sessions: sessions
+      .filter((tile) => !tile.remote && !tile.parked && tile.via !== 'mcp' && !store.state.mcp?.[tile.id])
+      .map((tile) => {
+        const brief = store.get(tile.id).brief ?? null;
+        return {
+          id: tile.id,
+          title: tile.title,
+          app: tile.via,
+          account: tile.account?.name ?? null,
+          status: tile.status,
+          cwd: tile.cwd,
+          canSend: tile.canSend,
+          notes: tile.notes,
+          notesAt: tile.notesAt,
+          brief: brief?.text ?? null,
+          briefAt: brief?.at ?? null,
+          briefCurrent: tile.briefCurrent,
+        };
+      }),
+  };
 }
 
 /** Types /remote-control into an idle session, which turns Remote Control on, and brings it forward for Claude's question. */
@@ -729,6 +897,8 @@ const cloud = await createCloud({
       if (!session) throw Object.assign(new Error('This session is not running. Open it first.'), { status: 409 });
       const adapter = adapterOf(session);
       if (!adapter.sendText) throw Object.assign(new Error('This session cannot take a prompt from Roost.'), { status: 409 });
+      const refused = promptRefusal(text);
+      if (refused) throw Object.assign(new Error(refused), { status: 409 });
       await adapter.sendText(session, text);
     },
     /** Stores the tiles the connector picked up; the next poll shows them. */
@@ -784,6 +954,12 @@ async function resumeSession(id) {
   return { status: 200, body: { ok: true } };
 }
 
+/** Why another app may not start in the folder, or null: Roost cannot tell its account, so it counts as one without a DPA. */
+async function otherAppRefusal(cwd) {
+  const covered = await dpaMarkOf(store.state.dpaFolders, cwd);
+  return covered ? `${covered.at} requires a Claude account with a DPA (Team or Enterprise). Roost cannot tell which account another app uses, so it did not start it. Start Claude there on a Team or Enterprise account.` : null;
+}
+
 /**
  * Starts a session in a folder through main, or one of another adapter's `starts`, such as a new chat in the browser, or a
  * Claude Desktop or T3 Code session, which also takes the folder.
@@ -791,9 +967,8 @@ async function resumeSession(id) {
 async function startSession({ cwd, via, id, account }) {
   const goodFolder = async () => typeof cwd === 'string' && cwd.length <= 1024 && isAbsolute(cwd) && (await isFolder(cwd));
   if (via && cwd != null) {
-    // Roost cannot tell which account another app runs on, so it counts as one without a DPA.
-    const covered = (await goodFolder()) && (await dpaMarkOf(store.state.dpaFolders, cwd));
-    if (covered) return { status: 409, body: { error: `${covered.at} requires a Claude account with a DPA (Team or Enterprise). Roost cannot tell which account another app uses, so it did not start it. Start Claude there on a Team or Enterprise account.` } };
+    const refused = (await goodFolder()) && (await otherAppRefusal(cwd));
+    if (refused) return { status: 409, body: { error: refused } };
   }
   if (via) {
     const start = activeAdapters().find((adapter) => adapter.name === via)?.starts?.find((candidate) => candidate.id === id);
@@ -930,6 +1105,12 @@ async function handleApi(req, url) {
   if (req.method === 'GET' && url.pathname === '/api/recent') return { status: 200, body: { sessions: await recentSessions() } };
 
   if (req.method === 'GET' && url.pathname === '/api/restart-all') return { status: 200, body: main.refreshPlan(await heldSessions()) };
+  if (req.method === 'GET' && url.pathname === '/api/overview') return { status: 200, body: await overview() };
+  const briefRoute = req.method === 'GET' && /^\/api\/sessions\/([\w-]+)\/brief$/.exec(url.pathname);
+  if (briefRoute) {
+    const brief = store.get(briefRoute[1]).brief;
+    return brief ? { status: 200, body: { brief: brief.text, at: brief.at } } : { status: 404, body: { error: 'This session has no handoff brief.' } };
+  }
 
   if (req.method !== 'POST') return { status: 404, body: { error: 'Not found' } };
   const body = await readJson(req);
@@ -1011,7 +1192,7 @@ async function handleApi(req, url) {
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
 
-  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide|remote-control|remove|continue-on|limit))?$/.exec(url.pathname);
+  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide|remote-control|remove|continue-on|limit|send|brief|ask-brief))?$/.exec(url.pathname);
   if (!route) return { status: 404, body: { error: 'Not found' } };
   const [, id, action] = route;
   const now = Date.now();
@@ -1019,6 +1200,9 @@ async function handleApi(req, url) {
   if (action === 'quit') return quitSession(id);
   if (action === 'continue-on') return continueOn(id, body);
   if (action === 'limit') return markLimit(id, body);
+  if (action === 'send') return sendToSession(id, body?.text);
+  if (action === 'ask-brief') return sendToSession(id, BRIEF_PROMPT);
+  if (action === 'brief') return setBrief(id, body);
   if (action === 'remove') {
     // A tile of the Roost connector leaves until the chat or session sets it again.
     if (!forgetTile(store, id)) return { status: 404, body: { error: 'Only a tile that a chat or cloud session set can be removed.' } };

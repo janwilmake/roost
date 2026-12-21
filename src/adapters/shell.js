@@ -12,6 +12,49 @@ export const run = (file, args, options = {}) => execFileAsync(file, args, { env
 
 export const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
+/**
+ * Text that Roost types into a terminal, as one line of plain characters: a line break or a tab becomes a space, and
+ * every other control character (Esc, a carriage return, the C1 codes) goes. So the text can neither send early nor
+ * make a key sequence, such as the end of a bracketed paste.
+ */
+export const oneLine = (text) => text.replace(/\s*[\r\n]\s*/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, (char) => (char === '\t' ? ' ' : ''));
+
+// `screen -X` takes about 1,000 bytes a command, and screen 4.0 drops a longer one without a word, so `stuff` types the
+// text in pieces. Screen 4.1 and later parse the text again as a command line, where ^X, \r, octal codes and $NAME
+// would become control characters or the screen's own variables, so for them each \, ^ and $ is escaped.
+const STUFF_BYTES = 256;
+const reparses = new Map();
+
+/** Whether this screen parses the text of `-X stuff` again: 4.1 and later, or a version Roost cannot read. */
+function screenReparses(bin, exec) {
+  if (!reparses.has(bin)) {
+    // `screen -v` exits with 1.
+    const version = exec(bin, ['-v'], { timeout: 5000 }).catch((error) => error);
+    reparses.set(bin, version.then(({ stdout } = {}) => {
+      const [, major, minor] = /version (\d+)\.(\d+)/i.exec(stdout ?? '') ?? [];
+      return major === undefined || Number(major) > 4 || (Number(major) === 4 && Number(minor) >= 1);
+    }));
+  }
+  return reparses.get(bin);
+}
+
+/** Types the text into window 0 of the screen as it is, through `bin`, the screen command. `exec` is for a test. */
+export async function stuff(bin, screenName, text, exec = run) {
+  const escape = await screenReparses(bin, exec);
+  const pieces = [''];
+  let bytes = 0;
+  for (const char of text) {
+    const size = Buffer.byteLength(char);
+    if (bytes + size > STUFF_BYTES) {
+      pieces.push('');
+      bytes = 0;
+    }
+    pieces[pieces.length - 1] += char;
+    bytes += size;
+  }
+  for (const piece of pieces) await exec(bin, ['-S', screenName, '-p', '0', '-X', 'stuff', escape ? piece.replace(/[\\^$]/g, '\\$&') : piece]);
+}
+
 // The flags a session from the + tile starts with. None by default; the app passes its claudeArgs setting.
 export const START_ARGS = (process.env.ROOST_CLAUDE_ARGS ?? '').split(/\s+/).filter(Boolean);
 

@@ -20,9 +20,13 @@ export function continueUrl(localId) {
   return typeof localId === 'string' && LOCAL_ID.test(localId) ? `claude://code/continue?session=${localId}` : null;
 }
 
-/** The link that starts a Desktop Code session, in the folder when one is given. */
-export function newSessionUrl(cwd) {
-  return cwd ? `claude://code/new?folder=${encodeURIComponent(cwd)}` : 'claude://code/new';
+/**
+ * The link that starts a Desktop Code session, in the folder when one is given. Desktop puts `q` in the new session's
+ * prompt box, unsent.
+ */
+export function newSessionUrl(cwd, prompt = null) {
+  const query = [...(cwd ? [`folder=${encodeURIComponent(cwd)}`] : []), ...(prompt ? [`q=${encodeURIComponent(prompt)}`] : [])].join('&');
+  return query ? `claude://code/new?${query}` : 'claude://code/new';
 }
 
 /** What Roost reads from Desktop's file of one Code session, or null for a file that is not one. */
@@ -173,7 +177,7 @@ export function createDesktop({ dir, app = desktopApp }) {
       return null;
     },
 
-    // The + menu: a new Desktop Code session, in the folder when the menu gives one.
-    starts: [{ id: 'new', label: 'New Claude Desktop session', folder: true, run: (cwd) => app.openUrl(newSessionUrl(cwd)) }],
+    // The + menu: a new Desktop Code session, in the folder when the menu gives one. Continue On gives the first prompt.
+    starts: [{ id: 'new', label: 'New Claude Desktop session', app: 'Claude Desktop', folder: true, prompt: true, run: (cwd, { prompt } = {}) => app.openUrl(newSessionUrl(cwd, prompt)) }],
   };
 }
