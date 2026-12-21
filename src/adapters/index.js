@@ -37,6 +37,7 @@ import { screen } from './screen.js';
 import { createTerminal } from './terminal.js';
 import { createBrowser } from './browser.js';
 import { createDesktop } from './desktop.js';
+import { createT3 } from './t3.js';
 
 // Terminal.app on a Mac; a detached `screen` on a server or with ROOST_HEADLESS=1.
 export const isHeadless = process.env.ROOST_HEADLESS === '1' || process.platform !== 'darwin';
@@ -61,14 +62,28 @@ export function desktopOn() {
   return process.env.ROOST_DESKTOP !== '0' && existsSync(DESKTOP_DIR);
 }
 
+// T3 Code's threads are tiles once T3 has its database: reading it needs no permission.
+const T3_DIR = process.env.ROOST_T3_DIR ?? join(homedir(), '.t3');
+
+/** Whether the T3 Code adapter lists threads: when T3's database exists, unless ROOST_T3=0. */
+export function t3On() {
+  return process.env.ROOST_T3 !== '0' && existsSync(join(T3_DIR, 'userdata', 'statev2.sqlite'));
+}
+
 /** Every adapter, most specific first: a session shows through the first adapter that lists it. */
-export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createBrowser()];
+export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createT3({ dir: T3_DIR }), createBrowser()];
 
 /**
- * The pictures an entry's `icon` names, served at /api/icons/<key>. A Desktop tile shows the Claude mark (simple-icons
- * 16.41.0, in Claude's color), not the app's own icon.
+ * The pictures an entry's `icon` names, served at /api/icons/<key>. A Desktop tile, and a T3 thread that Claude runs, show
+ * the Claude mark (simple-icons 16.41.0, in Claude's color), not the app's own icon. A T3 thread of another model shows
+ * T3 Code's icon (pingdotgg/t3code, MIT).
  */
-export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url), 'claude-desktop': new URL('./claude-mark.png', import.meta.url) };
+export const ICONS = {
+  claude: new URL('./claude-icon.png', import.meta.url),
+  'claude-desktop': new URL('./claude-mark.png', import.meta.url),
+  'claude-mark': new URL('./claude-mark.png', import.meta.url),
+  t3: new URL('./t3-icon.png', import.meta.url),
+};
 
 export function adapterOf(session) {
   return adapters.find((adapter) => adapter.name === session.adapter);

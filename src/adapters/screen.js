@@ -3,6 +3,7 @@
 // through Watch or Take over.
 import { restartAll, restartPlan } from '../restart.js';
 import { findScreenName, quitClaude, quote, run, START_ARGS } from './shell.js';
+import { runsInT3 } from './t3.js';
 
 const refused = (message) => Object.assign(new Error(message), { status: 409 });
 
@@ -24,8 +25,8 @@ export const screen = {
     const { claude, processes } = await shared;
     const bySession = new Map();
     for (const file of claude) {
-      // Claude Desktop's own process: Desktop shows it, never a screen.
-      if (bySession.has(file.sessionId) || file.entrypoint === 'claude-desktop') continue;
+      // Claude Desktop's or T3 Code's own process: that app shows it, never a screen.
+      if (bySession.has(file.sessionId) || file.entrypoint === 'claude-desktop' || runsInT3(file, processes)) continue;
       const jobId = file.kind === 'bg' ? file.jobId : null;
       const screenName = jobId ? null : findScreenName(file.pid, processes);
       bySession.set(file.sessionId, {

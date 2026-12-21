@@ -2,6 +2,7 @@
 // (a cca agent), or in a tab that attaches to its background job.
 import { restartAll, restartPlan, restartScene } from '../restart.js';
 import { findScreenName, quitClaude } from './shell.js';
+import { runsInT3 } from './t3.js';
 import * as terminalApp from './terminal-app.js';
 
 const TABS_MAX_AGE_MS = 1000;
@@ -111,8 +112,8 @@ export function createTerminal(app = terminalApp) {
       adapter.failed = Boolean(tabOutput.failed);
       const bySession = new Map();
       for (const file of claude) {
-        // Claude Desktop's own process: Desktop shows it, never a Terminal tab.
-        if (file.entrypoint === 'claude-desktop') continue;
+        // Claude Desktop's or T3 Code's own process: that app shows it, never a Terminal tab.
+        if (file.entrypoint === 'claude-desktop' || runsInT3(file, processes)) continue;
         const found = entry(file, locate(file.pid, processes, tabs, file.kind === 'bg' ? file.jobId : null), terminalFront);
         const kept = bySession.get(found.id);
         if (!kept || (!kept.handle.tab && found.handle.tab)) bySession.set(found.id, found);

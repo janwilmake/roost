@@ -36,6 +36,8 @@ const WATCH_FIRST_ENTRIES = 300;
 const CHUNK_MAX = 180_000;
 const TEXT_MAX = 4000;
 const VIEWS = new Set(['all', 'mine-waiting', 'mine']);
+// The adapters whose app keeps its sessions, with the app's name.
+const KEEPERS = { desktop: 'Claude Desktop', t3: 'T3 Code' };
 // How often a Mac whose connector is on asks for the tiles that chats and cloud sessions set.
 const TILES_EVERY_MS = Number(process.env.ROOST_TILES_EVERY_MS) || 10_000;
 
@@ -196,11 +198,11 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return [...new Set([...(rule ? rule.circles.filter((id) => config.circles[id]) : []), ...strips])];
   }
 
-  // Claude Desktop keeps its sessions: Roost never stops or hands one over.
-  const isDesktop = (id) => local.sessions.some((tile) => tile.id === id && !tile.remote && tile.via === 'desktop');
+  // Claude Desktop and T3 Code keep their sessions: Roost never stops or hands one over. The app's name, or undefined.
+  const keptBy = (id) => KEEPERS[local.sessions.find((tile) => tile.id === id && !tile.remote)?.via];
 
-  // A session without a folder, such as a claude.ai tab in the browser or a Claude Desktop session in Desktop's own
-  // scratch folder, never goes to a circle, not even a strip circle.
+  // A session without a folder, such as a claude.ai tab in the browser or a Claude Desktop or T3 Code session in the app's
+  // own scratch folder, never goes to a circle, not even a strip circle.
   const unshareable = (id) => local.sessions.some((tile) => tile.id === id && !tile.remote && !tile.cwd);
 
   function shareOf(id, cwd) {
@@ -307,8 +309,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
     for (const tile of mine) {
       if (tile.cwd && !repoNames.has(tile.cwd)) repoNames.set(tile.cwd, (await repoOf(tile.cwd).catch(() => null))?.name ?? null);
-      // Without a repo a teammate gets no Take Over and Roost saves no backup: a Desktop session is never handed over.
-      tile.repo = tile.via === 'desktop' ? null : (repoNames.get(tile.cwd) ?? null);
+      // Without a repo a teammate gets no Take Over and Roost saves no backup: a Desktop or T3 session is never handed over.
+      tile.repo = KEEPERS[tile.via] ? null : (repoNames.get(tile.cwd) ?? null);
     }
     for (const circleId of Object.keys(config.circles)) {
       if (!circles.has(circleId)) continue;
@@ -319,7 +321,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         // The picture travels on its own, so a status change does not send it again.
         if (ours) await put(circleId, 'photo', tile.id, shared && tile.photo ? { v: 1, photo: tile.photo } : null);
         // Only a session the circle holds as this user's counts as published: handoffs() may stop it once it is not.
-        if (shared && ours && tile.via !== 'desktop') store.update(tile.id, { publishedPid: tile.pid ?? store.get(tile.id).publishedPid ?? null });
+        if (shared && ours && !KEEPERS[tile.via]) store.update(tile.id, { publishedPid: tile.pid ?? store.get(tile.id).publishedPid ?? null });
       }
       for (const topic of local.topics.filter((candidate) => !candidate.remote)) {
         await put(circleId, 'topic', topic.id, (topic.share ?? []).includes(circleId) ? { v: 1, id: topic.id, name: topic.name } : null);
@@ -354,10 +356,11 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   /** As the owner: someone asked for a session, or you hand it over. Stop it once idle, upload a fresh snapshot, say ready. */
   async function prepare(circleId, sessionId, { offerTo = null } = {}) {
     if (preparing.has(sessionId)) return;
-    // Claude Desktop keeps its sessions, and Roost cannot stop one there: it would run on in two places.
-    if (isDesktop(sessionId)) {
+    // Claude Desktop and T3 Code keep their sessions, and Roost cannot stop one there: it would run on in two places.
+    const app = keptBy(sessionId);
+    if (app) {
       await api('POST', `circles/${circleId}/handoffs/${sessionId}`, { body: { action: 'cancel' } }).catch(() => {});
-      throw Object.assign(new Error('A Claude Desktop session cannot be handed over.'), { status: 409 });
+      throw Object.assign(new Error(`A ${app} session cannot be handed over.`), { status: 409 });
     }
     const { live } = await actions.liveSessions();
     const running = live.find(({ id }) => id === sessionId);
@@ -460,8 +463,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       for (const item of circle.items.values()) {
         if (item.kind !== 'session' || item.owner === me()) continue;
         const saved = store.get(item.id);
-        // Only a session this computer published and still holds; that survives a restart of Roost. Never Desktop's.
-        if (!saved.publishedPid || saved.handedOff || isDesktop(item.id)) continue;
+        // Only a session this computer published and still holds; that survives a restart of Roost. Never Desktop's or T3's.
+        if (!saved.publishedPid || saved.handedOff || keptBy(item.id)) continue;
         // Only the process this Mac published: the taker's resumed copy has the same session id.
         const running = live.find(({ id, file }) => id === item.id && file.pid === saved.publishedPid);
         if (running) await actions.stopForHandoff(running).catch((error) => log(`stop ${item.id}: ${error.message}`));
@@ -517,7 +520,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
    */
   async function backups() {
     for (const tile of local.sessions) {
-      if (tile.remote || tile.via === 'desktop' || !tile.cwd || !tile.repo || tile.awakeStatus === 'working' || tile.status === 'working') continue;
+      if (tile.remote || KEEPERS[tile.via] || !tile.cwd || !tile.repo || tile.awakeStatus === 'working' || tile.status === 'working') continue;
       const saved = store.get(tile.id);
       if (saved.handedOff || preparing.has(tile.id) || Date.now() - (saved.backup?.at ?? 0) < BACKUP_EVERY_MS) continue;
       const circleIds = shareOf(tile.id, tile.cwd).filter((id) => circles.get(id)?.members?.some((member) => member.id !== me() && member.permission === 'takeover'));
