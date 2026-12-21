@@ -765,13 +765,14 @@ async function setBrief(id, body) {
 
 /**
  * What an orchestrator reads in one call: every running session on this Mac, with its notes and handoff brief, never a
- * transcript. A teammate's session of the circles is not in it.
+ * transcript. A teammate's session of the circles is not in it, and neither is a tile of the Roost connector: notes that
+ * come from the cloud never land on a session on the Mac, and the orchestrator types what it reads into them.
  */
 async function overview() {
   const { sessions } = await latestSnapshot();
   return {
     sessions: sessions
-      .filter((tile) => !tile.remote && !tile.parked)
+      .filter((tile) => !tile.remote && !tile.parked && tile.via !== 'mcp' && !store.state.mcp?.[tile.id])
       .map((tile) => {
         const brief = store.get(tile.id).brief ?? null;
         return {

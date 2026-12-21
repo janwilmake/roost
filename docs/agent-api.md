@@ -131,7 +131,7 @@ jq -n --arg text 'Run the tests and post your notes.' '{text: $text}' |
 
 ## Orchestrate
 
-`GET /api/overview` gives an orchestrator every running session on this Mac in one call, with its notes and brief and never a transcript: `{sessions: [{id, title, app, account, status, cwd, canSend, notes, notesAt, brief, briefAt, briefCurrent}]}`. A teammate's session of the circles is not in it. The orchestrator reads it, and uses Send to hand work to a session or to ask one for its brief.
+`GET /api/overview` gives an orchestrator every running session on this Mac in one call, with its notes and brief and never a transcript: `{sessions: [{id, title, app, account, status, cwd, canSend, notes, notesAt, brief, briefAt, briefCurrent}]}`. A teammate's session of the circles is not in it, and neither is a cloud chat's tile of the Roost connector: notes from the cloud never reach a session on the Mac. The orchestrator reads it, and uses Send to hand work to a session or to ask one for its brief.
 
 ```bash
 curl -s http://127.0.0.1:4777/api/overview | jq -r '.sessions[] | [.id, .app, .status, .title] | @tsv'
