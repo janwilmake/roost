@@ -24,12 +24,12 @@ const fail = (status, message) => {
   throw new HttpError(status, message);
 };
 
-async function sha256(text) {
+export async function sha256(text) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function randomToken() {
+export function randomToken() {
   return [...crypto.getRandomValues(new Uint8Array(24))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -287,7 +287,7 @@ async function route(request, env, url) {
   fail(404, 'Not found');
 }
 
-async function authenticate(request, db) {
+export async function authenticate(request, db) {
   const match = /^Bearer ([\w-]+)\.([0-9a-f]+)$/.exec(request.headers.get('authorization') ?? '');
   if (!match) fail(401, 'Sign in first.');
   const user = await db.prepare('SELECT * FROM users WHERE id = ?').bind(match[1]).first();
