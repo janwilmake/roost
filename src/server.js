@@ -702,7 +702,7 @@ async function startSession({ cwd, via, id, account }) {
   if (!(await goodFolder())) {
     return { status: 400, body: { error: 'Bad folder' } };
   }
-  if (account != null && typeof account !== 'string') return { status: 400, body: { error: 'Bad account' } };
+  if (account != null && (typeof account !== 'string' || !LOGIN_NAME.test(account))) return { status: 400, body: { error: 'Bad account' } };
   const { profile, error } = await profileFor(account, cwd);
   if (error) return { status: 409, body: { error } };
   flashWindow(await main.start(cwd, { configDir: profile.dir }));

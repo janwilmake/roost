@@ -16,9 +16,9 @@ import { readSessionFiles } from './sessions.js';
 
 export const PERSONAL = 'personal';
 const DPA_PLANS = new Set(['team', 'enterprise']);
-const PROFILE_FOLDER = /^\.claude-([A-Za-z0-9_-]+)$/;
 /** A name for `claude login <name>`: claude-team-proxy takes lowercase letters, digits and `-`. */
-export const LOGIN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const LOGIN_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const PROFILE_FOLDER = /^\.claude-([a-z0-9][a-z0-9-]{0,63})$/;
 const CLAUDE_ON = fileURLToPath(new URL('../bin/claude-on.sh', import.meta.url));
 const CACHE_MS = 5000;
 

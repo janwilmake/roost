@@ -92,6 +92,8 @@ before(async () => {
   mkdirSync(join(home, '.claude-empty'));
   writeFileSync(join(home, '.claude-file'), '');
   writeFileSync(join(home, '.claude.json'), '{}');
+  // A name claude-team-proxy would not take is no profile either.
+  mkdirSync(join(home, '.claude-Odd_Name', 'sessions'), { recursive: true });
 
   session(join(home, '.claude'), MINE);
   session(join(home, '.claude-team'), TEAM);
@@ -181,7 +183,7 @@ test('a start on an account runs claude with that profile; no account is persona
   const unknown = await api('/api/start', { cwd: work, account: 'nope' });
   assert.equal(unknown.status, 409);
   assert.match(unknown.body.error, /no Claude account called nope/);
-  assert.equal((await api('/api/start', { cwd: work, account: 7 })).status, 400);
+  for (const account of [7, 'Team', '../team', "team'; x", '']) assert.equal((await api('/api/start', { cwd: work, account })).status, 400, account);
 });
 
 test('a folder that requires a DPA refuses an account without one, and its folders inside too', async () => {
@@ -287,30 +289,42 @@ test('a start through another spelling of a marked folder is refused; the mark i
   assert.equal((await api('/api/dpa-folder', { path: join(dir, 'gone'), on: true })).status, 400);
 });
 
-test('claude-on.sh starts claude on the profile without the variables that would replace its login', () => {
+test('claude-on.sh starts claude on the profile without the variables that would replace its login, and only on a profile', () => {
   const fake = join(dir, 'fake-claude');
   mkdirSync(fake, { recursive: true });
   writeFileSync(join(fake, 'claude'), '#!/bin/sh\necho "args: $*"\nenv | sort\n');
   chmodSync(join(fake, 'claude'), 0o755);
-  const [bash, script, folder] = claudeCommand('/p/.claude-team');
-  assert.deepEqual([bash, script, folder], ['/bin/bash', `'${CLAUDE_ON}'`, `'/p/.claude-team'`]);
+  const team = join(home, '.claude-team');
+  const [bash, script, folder] = claudeCommand(team);
+  assert.deepEqual([bash, script, folder], ['/bin/bash', `'${CLAUDE_ON}'`, `'${team}'`]);
   assert.deepEqual(claudeCommand(null), ['claude']);
-  const output = execFileSync('/bin/bash', [CLAUDE_ON, '/p/.claude-team', '--resume', 'abc'], {
-    env: {
-      PATH: `${fake}:/usr/bin:/bin`,
-      KEEP_ME: '1',
-      ANTHROPIC_API_KEY: 'k',
-      ANTHROPIC_BASE_URL: 'http://x',
-      CLAUDE_CODE_OAUTH_TOKEN: 't',
-      CLAUDE_CODE_USE_BEDROCK: '1',
-      CLAUDE_CONFIG_DIR: '/elsewhere',
-    },
-  }).toString();
+  const env = {
+    PATH: `${fake}:/usr/bin:/bin`,
+    KEEP_ME: '1',
+    ANTHROPIC_API_KEY: 'k',
+    ANTHROPIC_BASE_URL: 'http://x',
+    CLAUDE_CODE_OAUTH_TOKEN: 't',
+    CLAUDE_CODE_USE_BEDROCK: '1',
+    CLAUDE_SECURESTORAGE_CONFIG_DIR: '/s',
+    CLAUDE_CONFIG_DIR: '/elsewhere',
+  };
+  const output = execFileSync('/bin/bash', [CLAUDE_ON, team, '--resume', 'abc'], { env }).toString();
   assert.match(output, /^args: --resume abc$/m);
-  assert.match(output, /^CLAUDE_CONFIG_DIR=\/p\/\.claude-team$/m);
+  assert.equal(output.match(/^CLAUDE_CONFIG_DIR=.*$/m)[0], `CLAUDE_CONFIG_DIR=${team}`);
   assert.match(output, /^KEEP_ME=1$/m);
   assert.match(output, /^DISABLE_FEEDBACK_COMMAND=1$/m);
-  assert.doesNotMatch(output, /ANTHROPIC_|CLAUDE_CODE_OAUTH_|CLAUDE_CODE_USE_/);
+  assert.doesNotMatch(output, /ANTHROPIC_|CLAUDE_CODE_OAUTH_|CLAUDE_CODE_USE_|CLAUDE_SECURESTORAGE_CONFIG_DIR/);
+
+  // Started from inside a session on another login, as claude-team-proxy does: the session's own variables go too.
+  const nested = execFileSync('/bin/bash', [CLAUDE_ON, team], { env: { ...env, CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli' } }).toString();
+  assert.doesNotMatch(nested, /CLAUDECODE|CLAUDE_CODE_ENTRYPOINT/);
+
+  // No fallback: a folder that is no profile starts nothing.
+  for (const bad of [join(home, '.claude-nope'), join(home, '.claude'), join(home, '.claude-personal'), join(home, '.claude-Team'), work, '']) {
+    if (bad.endsWith('.claude-personal')) mkdirSync(bad, { recursive: true });
+    assert.throws(() => execFileSync('/bin/bash', [CLAUDE_ON, bad, '-p', 'x'], { env, stdio: 'pipe' }), (error) => error.status === 1 && /is no Claude profile/.test(error.stderr) && !/args:/.test(error.stdout), bad);
+  }
+  assert.throws(() => execFileSync('/bin/bash', [CLAUDE_ON], { env, stdio: 'pipe' }), (error) => error.status === 1);
 });
 
 test('install-hooks adds Roost’s hook to every profile but personal, once, keeps the rest, and uninstall takes only it out', async () => {
