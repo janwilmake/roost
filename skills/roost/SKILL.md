@@ -102,7 +102,7 @@ When the user asks to snooze this session, or another one, send `snoozeUntil` (m
 
 ## The handoff brief
 
-When the user or Roost asks for it ("write your handoff brief"), write a short state of this session's work, so that any session can pick it up: another model, another app, another account, a teammate. It has exactly these headings, each with a few plain lines, under 8 KB in all:
+When the user or Roost asks for it ("write your handoff brief"), write a short state of this session's work, so that any session on this Mac can pick it up: another model, another app, another account. It has exactly these headings, each with a few plain lines, at most 8,192 characters in all:
 
 ```markdown
 ## Goal
@@ -113,13 +113,14 @@ When the user or Roost asks for it ("write your handoff brief"), write a short s
 ## Next step
 ```
 
-Write what someone without this conversation needs, and no secrets. Post it, then end the turn:
+Write what someone without this conversation needs, and no secrets. Post it in a quoted heredoc, so the shell runs nothing in it, then end the turn:
 
 ```bash
 id=$(jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json")
-jq -n --arg brief "$BRIEF" '{brief: $brief}' |
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- \
-  "http://127.0.0.1:4777/api/sessions/$id/brief"
+jq -Rs '{brief: .}' <<'BRIEF' | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- "http://127.0.0.1:4777/api/sessions/$id/brief"
+## Goal
+...
+BRIEF
 ```
 
 ## Orchestrate

@@ -110,10 +110,14 @@ curl -s http://127.0.0.1:4777/api/sessions |
 
 A session writes its handoff brief when the user or Roost asks for it ("write your handoff brief"): a short state of its work that any session can start from, whatever its model, app or account. Markdown of at most 8,192 characters, with exactly these headings: `Goal`, `Done`, `Decisions`, `Open items`, `Branch and files`, `Next step`. Each brief replaces the one before; `null` removes it.
 
+In a quoted heredoc, the shell runs nothing in the brief, such as a command in backticks:
+
 ```bash
 id=$(jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json")
-jq -n --arg brief "$BRIEF" '{brief: $brief}' |
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- "http://127.0.0.1:4777/api/sessions/$id/brief"
+jq -Rs '{brief: .}' <<'BRIEF' | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- "http://127.0.0.1:4777/api/sessions/$id/brief"
+## Goal
+...
+BRIEF
 ```
 
 `GET /api/sessions/<id>/brief` answers `{brief, at}`, or 404. Roost keeps it in `~/.roost/state.json`, next to the notes, and never sends it to a circle. A tile's tooltip shows its age. A brief is current while the session's last turn ended at most 2 minutes after it was written.
