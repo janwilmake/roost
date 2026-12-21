@@ -1,5 +1,7 @@
 #!/bin/bash
-# Claude Code hook, while Roost runs. Register it on both UserPromptSubmit and Stop.
+# Claude Code hook, while Roost runs. Register it on UserPromptSubmit, Stop and StopFailure.
+# - A turn that ends on the account's usage limit (StopFailure, rate_limit): the tile shows it, so the user can
+#   Continue On another account.
 # - No picture, color or notes yet: give Claude the one command that sets them. On Stop, block the
 #   end of the turn until they are set. A reminder alone was skipped turn after turn, because
 #   skipping it cost nothing and nobody saw it.
@@ -9,13 +11,21 @@
 # A customer header ("Late: N · …") is written by a tool, not by hand, so those notes stay quiet.
 # It prints nothing in every other case.
 input=$(cat)
+roost="http://127.0.0.1:${ROOST_PORT:-4777}"
 id=$(jq -r '.session_id // empty' <<<"$input")
 [ -n "$id" ] || exit 0
 event=$(jq -r '.hook_event_name // "UserPromptSubmit"' <<<"$input")
+if [ "$event" = StopFailure ]; then
+  # Claude Code ignores what this event's hook prints and how it exits; the message goes to Roost on this Mac only.
+  [ "$(jq -r '.error // empty' <<<"$input")" = rate_limit ] && [[ $id =~ ^[0-9a-fA-F-]{36}$ ]] &&
+    jq -c '{message: ([.last_assistant_message, .error_details] | map(strings | select(. != "")) | join("\n"))}' <<<"$input" |
+    curl -s -o /dev/null --max-time 1 -X POST -H 'content-type: application/json' --data-binary @- "$roost/api/sessions/$id/limit"
+  exit 0
+fi
 # Claude Code sets stop_hook_active when the turn already continues because of a Stop hook.
 # One block per turn: a failed set must not keep the session from stopping.
 [ "$event" = Stop ] && [ "$(jq -r '.stop_hook_active // false' <<<"$input")" = true ] && exit 0
-session=$(curl -s --max-time 1 http://127.0.0.1:4777/api/sessions | jq -c --arg id "$id" '.sessions[]? | select(.id == $id)')
+session=$(curl -s --max-time 1 "$roost/api/sessions" | jq -c --arg id "$id" '.sessions[]? | select(.id == $id)')
 [ -n "$session" ] || exit 0
 
 missing=$(jq -r '[if .pictureSet then empty else "picture" end, if .color then empty else "color" end, if .notes then empty else "notes" end] | join(" and ")' <<<"$session")
@@ -28,7 +38,7 @@ if [ -n "$missing" ]; then
     ] | join(", ")' <<<"$session")
   message="Roost (the strip of session tiles) has no $missing for this session yet. Set them in this turn with this one command. Fill in each <…>, and write \\n for a new line in the notes. If the subject is not clear yet, pick an emoji for what the user asked; you can change it later. For one person or one organization, a photo or logo is better: see the roost skill.
 
-curl -s -o /dev/null -w '%{http_code}\\n' -X POST -H 'content-type: application/json' --data-binary @- http://127.0.0.1:4777/api/sessions/$id <<'JSON'
+curl -s -o /dev/null -w '%{http_code}\\n' -X POST -H 'content-type: application/json' --data-binary @- $roost/api/sessions/$id <<'JSON'
 {$fields}
 JSON
 

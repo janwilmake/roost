@@ -36,6 +36,12 @@ export function resumeCandidates(sessions, liveIds, now) {
 }
 
 /**
+ * Whether a live session that has a parked record came back: it runs in another process than the one Roost stopped. A
+ * poll that listed the session just before Roost stopped it still shows that process, which is no return.
+ */
+export const backFromPark = (parked, file) => parked.pid == null || parked.pid !== file.pid;
+
+/**
  * The sessions that ended since the last poll without Roost closing them: the user quit Claude or closed its window.
  * Each keeps its tile, snoozed until the user opens it again. A session in a `screen` or a background job is not one.
  */

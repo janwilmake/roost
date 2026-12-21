@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { closedSessions, isSnoozed, parkCandidates, RESUME_RETRY_MS, resumeCandidates, sameOpenSessions } from '../src/park.js';
+import { backFromPark, closedSessions, isSnoozed, parkCandidates, RESUME_RETRY_MS, resumeCandidates, sameOpenSessions } from '../src/park.js';
 
 const NOW = Date.UTC(2026, 11, 3, 12);
 const session = (id, status = 'idle', extra = {}) => ({ id, adapter: 'terminal', file: { sessionId: id, pid: 1, status }, parkable: true, ...extra });
@@ -48,4 +48,14 @@ test('open sessions: a session saved as open that is gone when Roost starts agai
   const saved = JSON.parse(JSON.stringify({ open: Object.fromEntries([['gone', { cwd: '/x' }], ['back', { cwd: '/y' }]]) }));
   const before = new Map(Object.entries(saved.open));
   assert.deepEqual(closedSessions(before, new Set(['back']), () => ({}), new Set()), [{ id: 'gone', cwd: '/x' }]);
+});
+
+test('back from park: a poll that listed the session just before Roost stopped it keeps the parked record', () => {
+  // Roost parked it from process 41: a listing that still shows 41 is from before the stop.
+  assert.equal(backFromPark({ cwd: '/x', pid: 41 }, { pid: 41 }), false);
+  // A resume, or the user's own `claude --resume`, runs in another process.
+  assert.equal(backFromPark({ cwd: '/x', pid: 41 }, { pid: 42 }), true);
+  // A record of a session that closed by itself, or from before Roost saved the pid, ends as before.
+  assert.equal(backFromPark({ cwd: '/x' }, { pid: 42 }), true);
+  assert.equal(backFromPark({ cwd: '/x', closed: true }, { pid: null }), true);
 });

@@ -25,10 +25,11 @@ import {
   restartArgs,
   forgotten,
 } from './sessions.js';
-import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
+import { backFromPark, closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal } from './accounts.js';
 import { shellChildren, stopSession } from './restart.js';
+import { configDirOf, continuePrompt, copySession, findTranscript, limitHolds, limitMark } from './continue-on.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses } from './adapters/shell.js';
@@ -132,25 +133,31 @@ const PARK_RETRY_MS = 10 * 60_000;
 const SEEN_EVERY_MS = 3600_000;
 let prunedAt = 0;
 
-/** Closes a snoozed, idle session and its window. The tile stays, and the session resumes when the snooze ends. */
-async function park(session, processes) {
+/**
+ * Closes a snoozed, idle session and its window. The tile stays, and the session resumes when the snooze ends. `extra`
+ * goes into the parked record, such as Continue On's resumedAt. Returns whether it stopped.
+ */
+async function park(session, processes, extra = null) {
   const { id, file } = session;
   parking.add(id);
   try {
     const shells = shellChildren(file.pid, processes);
     // A session snoozed while Claude works stops mid-turn, so it resumes with the prompt to start that work again.
     const rearm = hadWork(file, processes) || file.status !== 'idle';
-    const parked = { cwd: file.cwd, account: file.roostAccount, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now() };
+    // `pid`: a poll that listed the session just before the stop still shows this process live, which is not a return.
+    const parked = { cwd: file.cwd, account: file.roostAccount, pid: file.pid, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now(), ...extra };
     store.update(id, { parked });
     await store.save();
     if (!(await stopSession(file.pid, shells))) {
       parkFailedAt.set(id, Date.now());
       store.update(id, { parked: null });
       await store.save();
-      return;
+      return false;
     }
-    await adapterOf(session).close?.(session);
+    // The session has stopped: a window that does not close leaves its parked record as it is.
+    await Promise.resolve(adapterOf(session).close?.(session)).catch((error) => console.error(`park: close: ${error.message}`));
     cached = null;
+    return true;
   } finally {
     parking.delete(id);
   }
@@ -207,7 +214,9 @@ async function startParked(id) {
   }
   await store.save();
   // Without saved flags (a session restored after a crash), it starts with the flags of the + tile.
-  return main.resume(id, saved.parked.cwd, { args: saved.parked.args ?? undefined, prompt: saved.parked.rearm ? RESUME_PROMPT : '', timeout: 30_000, configDir: profile.dir });
+  const { from, rearm } = saved.parked;
+  const prompt = rearm ? (from ? continuePrompt(from, profile.name) : RESUME_PROMPT) : '';
+  return main.resume(id, saved.parked.cwd, { args: saved.parked.args ?? undefined, prompt, timeout: 30_000, configDir: profile.dir });
 }
 
 /**
@@ -240,6 +249,91 @@ async function quitSession(id) {
   }
   cached = null;
   return { status: 200, body: await freshSnapshotAfterWrite() };
+}
+
+// Sessions that Continue On moves now: one move at a time.
+const moving = new Set();
+
+/**
+ * Continue On: ends the session on its account and resumes the same conversation on another one, in the same folder.
+ * Its transcript is copied into the other profile first; the original stays. A folder that requires a DPA takes no
+ * account without one, and a move from an account with a DPA to one without needs `confirmDpaDowngrade: true`.
+ */
+async function continueOn(id, body) {
+  const { account, confirmDpaDowngrade } = body ?? {};
+  if (!SESSION_ID.test(id)) return { status: 404, body: { error: 'Not found' } };
+  if (typeof account !== 'string' || !LOGIN_NAME.test(account)) return { status: 400, body: { error: 'Bad account' } };
+  if (moving.has(id) || parking.has(id) || resuming.has(id)) return { status: 409, body: { error: 'Roost is closing, opening or moving this session already.' } };
+  moving.add(id);
+  try {
+    return await moveSession(id, account, confirmDpaDowngrade === true);
+  } finally {
+    moving.delete(id);
+  }
+}
+
+async function moveSession(id, account, confirmed) {
+  // The pins as they are now: a login can have moved to another plan.
+  const profiles = await listProfiles();
+  const target = profiles.find(({ name }) => name === account);
+  if (!target) return { status: 400, body: { error: `There is no Claude account called ${account} on this Mac.` } };
+  const { live, processes } = await loadLive({ fresh: true });
+  const running = live.find((session) => session.id === id);
+  const saved = store.get(id);
+  const parked = !running && saved.parked ? saved.parked : null;
+  if (!parked && (!running || running.adapter !== main.name || running.file.pid == null)) return { status: 404, body: { error: 'Only a Claude Code session in a Terminal window, tmux or a screen can continue on another account.' } };
+  if (running?.handle?.jobId) return { status: 409, body: { error: 'A background session cannot continue on another account: attach to it, or stop it and resume it there.' } };
+  // A stop mid-turn would lose the turn: the user ends it first.
+  if (running && ['busy', 'waiting'].includes(running.file.status)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session. Continue On once the turn has ended, or press Esc in the session first.' } };
+  const from = (running ? running.file.roostAccount : parked.account) ?? PERSONAL;
+  const cwd = running ? running.file.cwd : parked.cwd;
+  if (from === account) return { status: 400, body: { error: `This session runs on ${account} already.` } };
+  const source = profiles.find(({ name }) => name === from);
+  if (!source) return { status: 409, body: { error: `The account this session ran on, ${from}, is no longer on this Mac.` } };
+  if (!(await isFolder(cwd))) return { status: 409, body: { error: `The session's folder ${cwd} is not there.` } };
+  // The folder rule first: no confirmation overrides it.
+  const why = await refusal(target, cwd, store.state.dpaFolders);
+  if (why) return { status: 409, body: { error: why } };
+  if (source.dpa && !target.dpa && !confirmed) {
+    return { status: 409, body: { confirm: 'dpa', error: `${from} has a DPA and ${account} has none. Confirm that this conversation, with the files Claude read in it, moves from ${from} to ${account}.` } };
+  }
+  const folder = await findTranscript(configDirOf(source), id, cwd);
+  if (!folder) return { status: 409, body: { error: `Roost found no transcript of this session in ${join(configDirOf(source), 'projects')}, so it cannot move it.` } };
+
+  // Parked on its own account until the copy is there, so a crash in between brings it back where it was; `resumedAt`
+  // keeps the poll from resuming it during the copy.
+  if (running) {
+    if (!(await park(running, processes, { resumedAt: Date.now() }))) return { status: 409, body: { error: 'Claude did not stop, so the session stays on its account.' } };
+  } else {
+    store.update(id, { parked: { ...parked, resumedAt: Date.now(), attempts: 0 } });
+  }
+  // It moves to be used: a snooze ends, as with Open.
+  store.update(id, { limit: null, snoozeUntil: null, awakeUntil: ruleSnoozeEnd(saved.snoozeRules, new Date()) });
+  await store.save();
+  const copyError = await copySession(configDirOf(source), configDirOf(target), folder, id).then(() => null, (error) => error);
+  if (copyError) {
+    await resumeParked(id);
+    cached = null;
+    return { status: 500, body: { error: `Roost could not copy the session to ${account} (${copyError.message}), so it resumed it on ${from}.` } };
+  }
+  store.update(id, { parked: { ...store.get(id).parked, account, from, attempts: 0 } });
+  await store.save();
+  const bounds = await resumeParked(id);
+  cached = null;
+  if (bounds?.refused) return { status: 409, body: { error: bounds.refused } };
+  if (Array.isArray(bounds)) flashWindow(bounds);
+  return { status: 200, body: await freshSnapshotAfterWrite() };
+}
+
+/** A turn that ended on a usage limit, from Roost's StopFailure hook: the tile shows it until the session works again. */
+async function markLimit(id, body) {
+  const message = body?.message;
+  if (!SESSION_ID.test(id)) return { status: 404, body: { error: 'Not found' } };
+  if (message != null && typeof message !== 'string') return { status: 400, body: { error: 'Bad message' } };
+  store.update(id, { limit: limitMark(message, Date.now()) });
+  await store.save();
+  cached = null;
+  return { status: 200, body: { ok: true } };
 }
 
 // A click may have resumed the session while it waited in the queue.
@@ -281,9 +375,9 @@ async function snapshot() {
     if (old.sessions.length) store.setOrder(store.state.order.filter((id) => !old.sessions.includes(id)));
     changed ||= old.sessions.length + old.bridges.length > 0;
   }
-  for (const id of liveIds) {
+  for (const { id, file } of live) {
     const saved = store.get(id);
-    if (saved.parked) {
+    if (saved.parked && backFromPark(saved.parked, file)) {
       // A session that ended by itself waits for the user, and its coming back is that reopening.
       store.update(id, { parked: null, ...(saved.parked.closed && saved.snoozeUntil === UNTIL_REOPENED ? { snoozeUntil: null } : {}) });
       changed = true;
@@ -353,6 +447,11 @@ async function snapshot() {
         saved = store.get(id);
         changed = true;
       }
+      if (saved.limit && !limitHolds(saved.limit, file, now)) {
+        store.update(id, { limit: null });
+        saved = store.get(id);
+        changed = true;
+      }
       const wipUpdate = parked ? null : wipChange(saved, file, now);
       if (wipUpdate) {
         store.update(id, wipUpdate);
@@ -414,6 +513,10 @@ async function snapshot() {
         topic: topicIds.has(saved.topic) ? saved.topic : null,
         // The Claude account whose profile runs it: { name, dpa }. Null for a session of no profile, such as a browser tab.
         account: accountOf(file.roostAccount, profiles),
+        // A Claude Code session that Roost can end and resume: POST /api/sessions/<id>/continue-on moves it to another account.
+        canContinueOn: Boolean(file.roostAccount) && (parked || (adapter === main.name && !session.handle?.jobId)),
+        // The last turn ended on the account's usage limit: { at, resets, resetsAt }, until the session works again.
+        limit: saved.limit ?? null,
         // The adapter that shows the session, such as terminal, screen or browser.
         via: adapter,
         // Other adapters that show it too, such as the browser for a session that Remote Control shows on claude.ai.
@@ -908,12 +1011,14 @@ async function handleApi(req, url) {
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
 
-  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide|remote-control|remove))?$/.exec(url.pathname);
+  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide|remote-control|remove|continue-on|limit))?$/.exec(url.pathname);
   if (!route) return { status: 404, body: { error: 'Not found' } };
   const [, id, action] = route;
   const now = Date.now();
   const wake = () => ({ snoozeUntil: null, awakeUntil: ruleSnoozeEnd(store.get(id).snoozeRules, new Date(now)) });
   if (action === 'quit') return quitSession(id);
+  if (action === 'continue-on') return continueOn(id, body);
+  if (action === 'limit') return markLimit(id, body);
   if (action === 'remove') {
     // A tile of the Roost connector leaves until the chat or session sets it again.
     if (!forgetTile(store, id)) return { status: 404, body: { error: 'Only a tile that a chat or cloud session set can be removed.' } };
@@ -946,6 +1051,8 @@ async function handleApi(req, url) {
       await store.save();
     }
     if (store.get(id).parked && !(await liveSessionIds()).has(id)) {
+      // Continue On resumes it on the other account once the copy is there.
+      if (moving.has(id)) return { status: 202, body: { ok: true, starting: true } };
       const bounds = await resumeParked(id);
       cached = null;
       if (bounds?.refused) return { status: 409, body: { error: bounds.refused } };

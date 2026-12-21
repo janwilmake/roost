@@ -1,10 +1,10 @@
 // Accounts: the Claude Code profiles in a temporary home, end to end through a headless server on a spare port. The
 // home has personal (~/.claude), a Team profile, a Max profile, a profile with only a sessions folder, and folders that
-// are no profile. Sessions are `sleep` processes that fake session files name. A fake `screen` first on PATH records
-// what the server would start, so no Claude starts.
+// are no profile, and an Enterprise profile for Continue On. Sessions are `sleep` processes that fake session files name,
+// some with made-up transcripts. A fake `screen` first on PATH records what the server would start, so no Claude starts.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { loginCommand } from '../src/adapters/terminal-app.js';
 import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, refusal, uninstallHooks } from '../src/accounts.js';
+import { copySession, findTranscript, limitHolds, limitMark, projectFolder, resetTime } from '../src/continue-on.js';
 
 const MINE = '11111111-aaaa-4333-8444-555555555555';
 const TEAM = '22222222-aaaa-4333-8444-555555555555';
@@ -21,6 +22,18 @@ const PARKED_MAX = '55555555-aaaa-4333-8444-555555555555';
 const TEAM_ORG = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
 const MAX_ORG = 'abcdef01-2345-6789-abcd-ef0123456789';
 const CLAUDE_ON = fileURLToPath(new URL('../bin/claude-on.sh', import.meta.url));
+const HOOK = fileURLToPath(new URL('../bin/picture-hook.sh', import.meta.url));
+// Continue On.
+const MAX_LIVE = '11111111-cccc-4333-8444-555555555555';
+const TEAM_LIVE = '22222222-cccc-4333-8444-555555555555';
+const TEAM_TO_MAX = '33333333-cccc-4333-8444-555555555555';
+const TEAM_IN_DPA = '44444444-cccc-4333-8444-555555555555';
+const NO_TRANSCRIPT = '55555555-cccc-4333-8444-555555555555';
+const PARKED = '66666666-cccc-4333-8444-555555555555';
+const LIMITED = '77777777-cccc-4333-8444-555555555555';
+const BUSY = 'aaaaaaaa-cccc-4333-8444-555555555555';
+const TWICE = 'bbbbbbbb-cccc-4333-8444-555555555555';
+const LINKED = 'cccccccc-cccc-4333-8444-555555555555';
 
 let dir;
 let home;
@@ -30,6 +43,8 @@ let port;
 let server;
 let screenLog;
 const sleepers = [];
+// Each session's sleep process, by session id.
+const sleeperOf = new Map();
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const freePort = () =>
@@ -74,10 +89,24 @@ function profile(name, pin) {
   return folder;
 }
 
-function session(folder, sessionId, cwd = work) {
+function session(folder, sessionId, cwd = work, status = 'idle') {
   const sleeper = spawn('sleep', ['300'], { stdio: 'ignore' });
   sleepers.push(sleeper);
-  writeFileSync(join(folder, 'sessions', `${sleeper.pid}.json`), JSON.stringify({ pid: sleeper.pid, sessionId, cwd, status: 'idle', statusUpdatedAt: Date.now(), kind: 'interactive', entrypoint: 'cli' }));
+  sleeperOf.set(sessionId, sleeper);
+  writeFileSync(join(folder, 'sessions', `${sleeper.pid}.json`), JSON.stringify({ pid: sleeper.pid, sessionId, cwd, status, statusUpdatedAt: Date.now(), kind: 'interactive', entrypoint: 'cli' }));
+}
+
+const configOf = (name) => join(home, name === 'personal' ? '.claude' : `.claude-${name}`);
+const transcriptOf = (name, id, cwd = work) => join(configOf(name), 'projects', projectFolder(cwd), `${id}.jsonl`);
+
+/** A session with a made-up transcript, a subagent and a file history. */
+function sessionWithTranscript(name, id, cwd = work, status = 'idle') {
+  session(configOf(name), id, cwd, status);
+  mkdirSync(join(configOf(name), 'projects', projectFolder(cwd), id, 'subagents'), { recursive: true });
+  writeFileSync(transcriptOf(name, id, cwd), `{"type":"user","sessionId":"${id}","message":{"role":"user","content":"made up"}}\n`);
+  writeFileSync(join(configOf(name), 'projects', projectFolder(cwd), id, 'subagents', 'agent-a1.jsonl'), '{"type":"user"}\n');
+  mkdirSync(join(configOf(name), 'file-history', id), { recursive: true });
+  writeFileSync(join(configOf(name), 'file-history', id, 'abc@v1'), 'before\n');
 }
 
 before(async () => {
@@ -89,6 +118,7 @@ before(async () => {
   profile('team', `${TEAM_ORG} team\n`);
   profile('max', `${MAX_ORG} max\n`);
   profile('agents');
+  profile('ent', 'org-ent enterprise\n');
   // No pin and no sessions folder, a file, and Claude's own .claude.json: none is a profile.
   mkdirSync(join(home, '.claude-empty'));
   writeFileSync(join(home, '.claude-file'), '');
@@ -99,10 +129,25 @@ before(async () => {
   session(join(home, '.claude'), MINE);
   session(join(home, '.claude-team'), TEAM);
   session(join(home, '.claude-max'), MAX);
+  sessionWithTranscript('max', MAX_LIVE);
+  sessionWithTranscript('team', TEAM_LIVE);
+  sessionWithTranscript('team', TEAM_TO_MAX);
+  sessionWithTranscript('team', TEAM_IN_DPA, join(dpa, 'repo'));
+  session(configOf('max'), NO_TRANSCRIPT);
+  sessionWithTranscript('max', BUSY, work, 'busy');
+  sessionWithTranscript('max', TWICE);
+  // A session whose subagent folder holds a link: Roost does not copy it.
+  sessionWithTranscript('max', LINKED);
+  symlinkSync(join(dir, 'outside'), join(configOf('max'), 'projects', projectFolder(work), LINKED, 'subagents', 'agent-link.jsonl'));
+  session(configOf('max'), LIMITED);
+  // A personal session that Roost parked, snoozed until it is opened.
+  mkdirSync(join(configOf('personal'), 'projects', projectFolder(work)), { recursive: true });
+  writeFileSync(transcriptOf('personal', PARKED), '{"type":"user","message":{"role":"user","content":"parked"}}\n');
 
   // A Team session and a Max one that Roost parked; the Max one is in a folder that requires a DPA.
   const parked = (cwd, account) => ({ parked: { cwd, account, args: [], rearm: false, since: Date.now(), at: Date.now() }, seenTitle: account });
-  writeFileSync(join(dir, 'roost', 'state.json'), JSON.stringify({ order: [], topics: [], sessions: { [PARKED_TEAM]: parked(work, 'team'), [PARKED_MAX]: parked(join(dpa, 'repo'), 'max') }, dpaFolders: [dpa] }));
+  const snoozed = { ...parked(work, 'personal'), snoozeUntil: 8_640_000_000_000_000 };
+  writeFileSync(join(dir, 'roost', 'state.json'), JSON.stringify({ order: [], topics: [], sessions: { [PARKED_TEAM]: parked(work, 'team'), [PARKED_MAX]: parked(join(dpa, 'repo'), 'max'), [PARKED]: snoozed }, dpaFolders: [dpa] }));
 
   screenLog = join(dir, 'screen.log');
   writeFileSync(join(dir, 'bin', 'screen'), `#!/bin/sh\n'${process.execPath}' -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "$@" >> '${screenLog}'\n`);
@@ -124,6 +169,7 @@ before(async () => {
       ROOST_CLOUD: 'http://127.0.0.1:9',
       ROOST_DESKTOP_DIR: join(dir, 'no-desktop'),
       ROOST_T3_DIR: join(dir, 'no-t3'),
+      ROOST_CODEX: '0',
     },
     stdio: 'ignore',
   });
@@ -151,6 +197,7 @@ test('the profiles are personal and every ~/.claude-<name> with a login-pin or a
     [
       { name: 'personal', folder: null, org: null, plan: null, dpa: false },
       { name: 'agents', folder: join(home, '.claude-agents'), org: null, plan: null, dpa: false },
+      { name: 'ent', folder: join(home, '.claude-ent'), org: 'org-ent', plan: 'enterprise', dpa: true },
       { name: 'max', folder: join(home, '.claude-max'), org: MAX_ORG, plan: 'max', dpa: false },
       { name: 'team', folder: join(home, '.claude-team'), org: TEAM_ORG, plan: 'team', dpa: true },
     ],
@@ -168,6 +215,7 @@ test('every tile names its account, from the profile whose sessions folder holds
   assert.deepEqual(snapshot.accounts, [
     { name: 'personal', org: null, plan: null, dpa: false },
     { name: 'agents', org: null, plan: null, dpa: false },
+    { name: 'ent', org: 'org-ent', plan: 'enterprise', dpa: true },
     { name: 'max', org: 'abcdef01', plan: 'max', dpa: false },
     { name: 'team', org: '0f1e2d3c', plan: 'team', dpa: true },
   ]);
@@ -383,6 +431,7 @@ test('install-hooks adds Roost’s hook to every profile but personal, once, kee
   assert.equal(command, `'/Apps/Roost'\\''s server/bin/picture-hook.sh'`);
   assert.equal(execFileSync('/bin/sh', ['-c', `printf %s ${command}`]).toString(), "/Apps/Roost's server/bin/picture-hook.sh");
   assert.equal(hooked.hooks.UserPromptSubmit.length, 1);
+  assert.equal(hooked.hooks.StopFailure.length, 1);
   assert.deepEqual(JSON.parse(readFileSync(join(team, 'settings.json.before-roost'), 'utf8')), teamSettings);
   assert.ok(!existsSync(join(hooksHome, '.claude', 'settings.json')));
   assert.ok(!existsSync(join(max, 'settings.json.before-roost')));
@@ -409,4 +458,252 @@ test('install-hooks adds Roost’s hook to every profile but personal, once, kee
   assert.deepEqual(read(max), {});
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'shared-settings.json'), 'utf8')), {});
   assert.deepEqual((await uninstallHooks(profiles)).slice(2).map(({ text }) => text), [`max: ${join(max, 'settings.json')} has no Roost hook.`, `team: ${join(team, 'settings.json')} has no Roost hook.`]);
+});
+
+const alive = (id) => sleeperOf.get(id).exitCode === null && sleeperOf.get(id).signalCode === null;
+/** True once the session's process has ended, as this test process hears of it. */
+async function stopped(id) {
+  for (let tries = 0; alive(id) && tries < 50; tries += 1) await wait(100);
+  return !alive(id);
+}
+
+test('a Claude Code tile can continue on another account; a parked one too', async () => {
+  const snapshot = await snapshotWhen((body) => tile(body, MAX_LIVE) && tile(body, TEAM_LIVE) && tile(body, PARKED));
+  assert.equal(tile(snapshot, MAX_LIVE).canContinueOn, true);
+  assert.equal(tile(snapshot, PARKED).canContinueOn, true);
+  assert.equal(tile(snapshot, MAX_LIVE).limit, null);
+});
+
+test('an unknown account, a bad name, the same account or an unknown session is refused, and nothing stops', async () => {
+  for (const account of [undefined, 7, 'Max', '../max', "max'; x"]) assert.equal((await api(`/api/sessions/${MAX_LIVE}/continue-on`, { account })).status, 400, String(account));
+  const unknown = await api(`/api/sessions/${MAX_LIVE}/continue-on`, { account: 'nope' });
+  assert.equal(unknown.status, 400);
+  assert.match(unknown.body.error, /no Claude account called nope/);
+  const same = await api(`/api/sessions/${MAX_LIVE}/continue-on`, { account: 'max' });
+  assert.equal(same.status, 400);
+  assert.match(same.body.error, /runs on max already/);
+  assert.equal((await api('/api/sessions/99999999-cccc-4333-8444-555555555555/continue-on', { account: 'personal' })).status, 404);
+  assert.ok(alive(MAX_LIVE));
+});
+
+test('a session moves: Roost stops it, copies its transcript into the same project folder, and resumes the same id there', async () => {
+  const source = transcriptOf('max', MAX_LIVE);
+  const before = { text: readFileSync(source, 'utf8'), mtime: statSync(source).mtimeMs };
+  const moved = await api(`/api/sessions/${MAX_LIVE}/continue-on`, { account: 'personal' });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.ok(await stopped(MAX_LIVE));
+  // Personal starts plain claude, with the same id.
+  await startedWhen((commands) => commands.includes(`cd '${work}' && exec claude --resume '${MAX_LIVE}'`));
+  assert.equal(readFileSync(transcriptOf('personal', MAX_LIVE), 'utf8'), before.text);
+  assert.equal(readFileSync(join(configOf('personal'), 'projects', projectFolder(work), MAX_LIVE, 'subagents', 'agent-a1.jsonl'), 'utf8'), '{"type":"user"}\n');
+  assert.equal(readFileSync(join(configOf('personal'), 'file-history', MAX_LIVE, 'abc@v1'), 'utf8'), 'before\n');
+  // The original stays as it was.
+  assert.equal(readFileSync(source, 'utf8'), before.text);
+  assert.equal(statSync(source).mtimeMs, before.mtime);
+  // Until it shows as live there, its tile waits on the new account.
+  const snapshot = await snapshotWhen((body) => tile(body, MAX_LIVE)?.parked);
+  assert.deepEqual(tile(snapshot, MAX_LIVE).account, { name: 'personal', dpa: false });
+});
+
+test('from a DPA account to one without needs the confirmation; DPA to DPA does not', async () => {
+  const refused = await api(`/api/sessions/${TEAM_TO_MAX}/continue-on`, { account: 'max' });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.confirm, 'dpa');
+  assert.match(refused.body.error, /team has a DPA and max has none/);
+  assert.ok(alive(TEAM_TO_MAX));
+  assert.ok(!existsSync(transcriptOf('max', TEAM_TO_MAX)));
+
+  assert.equal((await api(`/api/sessions/${TEAM_TO_MAX}/continue-on`, { account: 'max', confirmDpaDowngrade: true })).status, 200);
+  await startedWhen((commands) => commands.includes(`cd '${work}' && exec /bin/bash '${CLAUDE_ON}' '${configOf('max')}' --resume '${TEAM_TO_MAX}'`));
+  assert.ok(existsSync(transcriptOf('max', TEAM_TO_MAX)));
+
+  assert.equal((await api(`/api/sessions/${TEAM_LIVE}/continue-on`, { account: 'ent' })).status, 200);
+  await startedWhen((commands) => commands.includes(`cd '${work}' && exec /bin/bash '${CLAUDE_ON}' '${configOf('ent')}' --resume '${TEAM_LIVE}'`));
+  assert.ok(existsSync(transcriptOf('ent', TEAM_LIVE)));
+});
+
+test('a folder that requires a DPA takes no account without one, confirmed or not', async () => {
+  // The folder rule comes first: no confirmation is asked for a move that it refuses anyway.
+  const unconfirmed = await api(`/api/sessions/${TEAM_IN_DPA}/continue-on`, { account: 'max' });
+  assert.equal(unconfirmed.status, 409);
+  assert.equal(unconfirmed.body.confirm, undefined);
+  assert.match(unconfirmed.body.error, /requires an account with a DPA/);
+  for (const confirmDpaDowngrade of ['true', 1, 'yes']) {
+    const loose = await api(`/api/sessions/${PARKED_TEAM}/continue-on`, { account: 'agents', confirmDpaDowngrade });
+    assert.equal(loose.body.confirm, 'dpa', String(confirmDpaDowngrade));
+  }
+  const refused = await api(`/api/sessions/${TEAM_IN_DPA}/continue-on`, { account: 'max', confirmDpaDowngrade: true });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /requires an account with a DPA/);
+  assert.ok(alive(TEAM_IN_DPA));
+  assert.ok(!existsSync(transcriptOf('max', TEAM_IN_DPA, join(dpa, 'repo'))));
+});
+
+test('a session without a transcript stays where it is', async () => {
+  const refused = await api(`/api/sessions/${NO_TRANSCRIPT}/continue-on`, { account: 'personal' });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /no transcript of this session/);
+  assert.ok(alive(NO_TRANSCRIPT));
+});
+
+test('a parked session moves too, and wakes', async () => {
+  assert.equal((await api(`/api/sessions/${PARKED}/continue-on`, { account: 'team' })).status, 200);
+  await startedWhen((commands) => commands.includes(`cd '${work}' && exec /bin/bash '${CLAUDE_ON}' '${configOf('team')}' --resume '${PARKED}'`));
+  assert.ok(existsSync(transcriptOf('team', PARKED)));
+  const snapshot = await snapshotWhen((body) => tile(body, PARKED)?.account?.name === 'team');
+  assert.notEqual(tile(snapshot, PARKED).status, 'snoozed');
+});
+
+test('the StopFailure hook marks a usage limit on the tile, with its reset time, until the session works again', async () => {
+  const hook = (input) => spawnSync('/bin/bash', [HOOK], { input: JSON.stringify(input), env: { ...process.env, ROOST_PORT: String(port) }, encoding: 'utf8', timeout: 10_000 });
+  const other = hook({ session_id: LIMITED, hook_event_name: 'StopFailure', error: 'server_error', last_assistant_message: 'API Error: 500' });
+  assert.deepEqual([other.status, other.stdout], [0, '']);
+  assert.equal(tile((await api('/api/sessions?fresh')).body, LIMITED).limit, null);
+
+  const limited = hook({ session_id: LIMITED, hook_event_name: 'StopFailure', error: 'rate_limit', last_assistant_message: "You've hit your limit · resets 3pm (Europe/Amsterdam)" });
+  assert.deepEqual([limited.status, limited.stdout], [0, '']);
+  let snapshot = await snapshotWhen((body) => tile(body, LIMITED)?.limit);
+  assert.equal(tile(snapshot, LIMITED).limit.resets, '3pm (Europe/Amsterdam)');
+
+  // A new turn on the session clears it.
+  await wait(5);
+  const sleeper = sleeperOf.get(LIMITED);
+  writeFileSync(join(configOf('max'), 'sessions', `${sleeper.pid}.json`), JSON.stringify({ pid: sleeper.pid, sessionId: LIMITED, cwd: work, status: 'busy', statusUpdatedAt: Date.now(), kind: 'interactive', entrypoint: 'cli' }));
+  snapshot = await snapshotWhen((body) => tile(body, LIMITED) && tile(body, LIMITED).limit === null);
+  assert.equal(tile(snapshot, LIMITED).status, 'working');
+});
+
+test('the limit mark reads the reset time in either form Claude Code writes, and ends with it', () => {
+  assert.deepEqual(limitMark("You've hit your limit · resets 3pm", 1, 'Europe/Amsterdam'), { at: 1, resets: '3pm', resetsAt: Date.parse('1970-01-01T14:00:00Z') });
+  assert.deepEqual(limitMark('Claude AI usage limit reached|1767000000', 1), { at: 1, resets: null, resetsAt: 1_767_000_000_000 });
+  assert.deepEqual(limitMark('API Error: Rate limit reached', 1), { at: 1, resets: null, resetsAt: null });
+  assert.deepEqual(limitMark(undefined, 1), { at: 1, resets: null, resetsAt: null });
+  const mark = { at: 100, resets: null, resetsAt: 500 };
+  assert.equal(limitHolds(mark, { status: 'idle', statusUpdatedAt: 200 }, 300), true);
+  assert.equal(limitHolds(mark, { status: 'busy', statusUpdatedAt: 50 }, 300), true);
+  assert.equal(limitHolds(mark, { status: 'busy', statusUpdatedAt: 200 }, 300), false);
+  assert.equal(limitHolds(mark, { status: 'idle', statusUpdatedAt: 200 }, 500), false);
+});
+
+test('a copy finds a transcript under a shortened folder name, replaces an older copy, and leaves the source alone', async () => {
+  const from = join(dir, 'copy-from');
+  const to = join(dir, 'copy-to');
+  const id = '88888888-cccc-4333-8444-555555555555';
+  // Claude Code shortens the folder of a long path: the transcript is found by its id.
+  mkdirSync(join(from, 'projects', '-short-name-abc123'), { recursive: true });
+  writeFileSync(join(from, 'projects', '-short-name-abc123', `${id}.jsonl`), 'now\n');
+  assert.equal(await findTranscript(from, id, `/${'x'.repeat(300)}`), '-short-name-abc123');
+  assert.equal(await findTranscript(from, '99999999-cccc-4333-8444-555555555555', work), null);
+  mkdirSync(join(to, 'projects', '-short-name-abc123'), { recursive: true });
+  writeFileSync(join(to, 'projects', '-short-name-abc123', `${id}.jsonl`), 'older\n');
+  await copySession(from, to, '-short-name-abc123', id);
+  assert.equal(readFileSync(join(to, 'projects', '-short-name-abc123', `${id}.jsonl`), 'utf8'), 'now\n');
+  assert.equal(readFileSync(join(from, 'projects', '-short-name-abc123', `${id}.jsonl`), 'utf8'), 'now\n');
+});
+
+/** A source profile with one session's transcript, subagent and file history, under `name` in the test folder. */
+function copySource(name, id, folder = '-work') {
+  const from = join(dir, name);
+  mkdirSync(join(from, 'projects', folder, id, 'subagents'), { recursive: true });
+  writeFileSync(join(from, 'projects', folder, `${id}.jsonl`), 'now\n');
+  writeFileSync(join(from, 'projects', folder, id, 'subagents', 'agent-a1.jsonl'), 'sub\n');
+  mkdirSync(join(from, 'file-history', id), { recursive: true });
+  writeFileSync(join(from, 'file-history', id, 'abc@v1'), 'before\n');
+  return from;
+}
+
+test('a copy replaces only the session’s own older copy, and nothing else in the target', async () => {
+  const id = '88888888-dddd-4333-8444-555555555555';
+  const other = '99999999-dddd-4333-8444-555555555555';
+  const from = copySource('replace-from', id);
+  const to = join(dir, 'replace-to');
+  mkdirSync(join(to, 'projects', '-work', id, 'subagents'), { recursive: true });
+  writeFileSync(join(to, 'projects', '-work', `${id}.jsonl`), 'older\n');
+  writeFileSync(join(to, 'projects', '-work', id, 'subagents', 'agent-old.jsonl'), 'old\n');
+  writeFileSync(join(to, 'projects', '-work', `${other}.jsonl`), 'another session\n');
+  mkdirSync(join(to, 'file-history', other), { recursive: true });
+  writeFileSync(join(to, 'file-history', other, 'x@v1'), 'theirs\n');
+  await copySession(from, to, '-work', id);
+  assert.equal(readFileSync(join(to, 'projects', '-work', `${id}.jsonl`), 'utf8'), 'now\n');
+  // The older copy's subagent is gone: the folder is the source's as it is now.
+  assert.deepEqual(execFileSync('ls', [join(to, 'projects', '-work', id, 'subagents')]).toString().trim().split('\n'), ['agent-a1.jsonl']);
+  assert.equal(readFileSync(join(to, 'file-history', id, 'abc@v1'), 'utf8'), 'before\n');
+  assert.equal(readFileSync(join(to, 'projects', '-work', `${other}.jsonl`), 'utf8'), 'another session\n');
+  assert.equal(readFileSync(join(to, 'file-history', other, 'x@v1'), 'utf8'), 'theirs\n');
+  // No temporary name is left.
+  assert.deepEqual(execFileSync('ls', ['-A', join(to, 'projects', '-work')]).toString().trim().split('\n').sort(), [id, `${id}.jsonl`, `${other}.jsonl`].sort());
+});
+
+test('a link in the source stops the copy before the target gets a transcript', async () => {
+  const outside = join(dir, 'outside.txt');
+  writeFileSync(outside, 'not the profile\n');
+  for (const [name, plant] of [
+    ['link-sub', (from, id) => symlinkSync(outside, join(from, 'projects', '-work', id, 'subagents', 'agent-link.jsonl'))],
+    ['link-history', (from, id) => symlinkSync(join(dir), join(from, 'file-history', id, 'dir-link'))],
+    ['link-transcript', (from, id) => { rmSync(join(from, 'projects', '-work', `${id}.jsonl`)); symlinkSync(outside, join(from, 'projects', '-work', `${id}.jsonl`)); }],
+    ['link-folder', (from, id) => { rmSync(join(from, 'file-history', id), { recursive: true }); symlinkSync(join(dir), join(from, 'file-history', id)); }],
+  ]) {
+    const id = '88888888-eeee-4333-8444-555555555555';
+    const from = copySource(`${name}-from`, id);
+    plant(from, id);
+    const to = join(dir, `${name}-to`);
+    await assert.rejects(copySession(from, to, '-work', id), /is a link/, name);
+    assert.ok(!existsSync(join(to, 'projects', '-work', `${id}.jsonl`)), name);
+    assert.ok(!existsSync(join(to, 'projects', '-work', id)), name);
+    // Nothing is left under a temporary name either.
+    assert.deepEqual(existsSync(join(to, 'projects', '-work')) ? execFileSync('ls', ['-A', join(to, 'projects', '-work')]).toString().trim() : '', '', name);
+  }
+});
+
+test('a copy takes only a session id and a project folder name, never a path', async () => {
+  const from = copySource('path-from', '88888888-ffff-4333-8444-555555555555');
+  await assert.rejects(copySession(from, join(dir, 'path-to'), '-work', '../../x'), /not a session id/);
+  await assert.rejects(copySession(from, join(dir, 'path-to'), '../-work', '88888888-ffff-4333-8444-555555555555'), /not a session id/);
+  assert.equal(await findTranscript(from, '../x', work), null);
+});
+
+test('a reset time in Claude Code’s words is a moment in its zone, Amsterdam in winter and summer', () => {
+  const iso = (at) => at && new Date(at).toISOString();
+  const winter = Date.parse('2026-12-21T10:00:00Z');
+  assert.equal(iso(resetTime('3pm (Europe/Amsterdam)', winter)), '2026-12-21T14:00:00.000Z');
+  assert.equal(iso(resetTime('3pm (Europe/Amsterdam)', Date.parse('2026-07-01T10:00:00Z'))), '2026-07-01T13:00:00.000Z');
+  // A time that has passed today is tomorrow's.
+  assert.equal(iso(resetTime('9:30am (Europe/Amsterdam)', winter)), '2026-12-22T08:30:00.000Z');
+  assert.equal(iso(resetTime('12am (Europe/Amsterdam)', winter)), '2026-12-21T23:00:00.000Z');
+  assert.equal(iso(resetTime('Dec 24, 5pm (Europe/Amsterdam)', winter)), '2026-12-24T16:00:00.000Z');
+  assert.equal(iso(resetTime('Jan 2 at 5pm (America/New_York)', Date.parse('2026-12-30T10:00:00Z'))), '2027-01-02T22:00:00.000Z');
+  // Without a zone, the Mac's.
+  assert.equal(iso(resetTime('3pm', winter, 'Europe/Amsterdam')), '2026-12-21T14:00:00.000Z');
+  for (const words of ['3pm (Mars/Base)', 'soon', '13pm', 'Foo 3, 3pm']) assert.equal(resetTime(words, winter), null, words);
+  assert.equal(limitMark("You've hit your limit · resets 3pm (Europe/Amsterdam)", winter).resetsAt, Date.parse('2026-12-21T14:00:00Z'));
+});
+
+test('a session in the middle of a turn is not stopped: the user ends the turn first', async () => {
+  const refused = await api(`/api/sessions/${BUSY}/continue-on`, { account: 'personal' });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /middle of a turn/);
+  assert.ok(alive(BUSY));
+  assert.ok(!existsSync(transcriptOf('personal', BUSY)));
+});
+
+test('two moves of one session at once: one moves it, the other is refused', async () => {
+  const answers = await Promise.all([api(`/api/sessions/${TWICE}/continue-on`, { account: 'personal' }), api(`/api/sessions/${TWICE}/continue-on`, { account: 'agents' })]);
+  assert.deepEqual(answers.map(({ status }) => status).sort(), [200, 409], JSON.stringify(answers.map(({ body }) => body.error)));
+  const [moved] = answers.filter(({ status }) => status === 200);
+  assert.ok(await stopped(TWICE));
+  const to = moved === answers[0] ? 'personal' : 'agents';
+  assert.ok(existsSync(transcriptOf(to, TWICE)));
+  assert.ok(!existsSync(transcriptOf(to === 'personal' ? 'agents' : 'personal', TWICE)));
+});
+
+test('a copy that fails brings the session back on its own account, and the target has no transcript', async () => {
+  const failed = await api(`/api/sessions/${LINKED}/continue-on`, { account: 'personal' });
+  assert.equal(failed.status, 500);
+  assert.match(failed.body.error, /is a link .*so it resumed it on max/);
+  assert.ok(await stopped(LINKED));
+  await startedWhen((commands) => commands.includes(`cd '${work}' && exec /bin/bash '${CLAUDE_ON}' '${configOf('max')}' --resume '${LINKED}'`));
+  assert.ok(!existsSync(transcriptOf('personal', LINKED)));
+  assert.ok(!existsSync(join(configOf('personal'), 'projects', projectFolder(work), LINKED)));
+  const snapshot = await snapshotWhen((body) => tile(body, LINKED)?.parked);
+  assert.equal(tile(snapshot, LINKED).account.name, 'max');
 });

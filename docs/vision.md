@@ -35,7 +35,7 @@ Roost becomes one overview of all your AI work, whatever the model, the app, the
 5. The Roost MCP: the worker on roostmac.com, then the Mac side.
 6. The T3 Code adapter, which brings every model T3 runs.
 7. Accounts: several Claude logins, the Team/DPA label, the folder rule. Built.
-8. Continue On, in a tile's right-click menu: the same session under another account. A tile shows when a subscription hit its limit.
+8. Continue On, in a tile's right-click menu: the same session under another account. A tile shows when a subscription hit its limit. Built.
 9. Send and the handoff brief: Continue On to another provider, Hand To beyond Claude, and an orchestrator that reads every session's notes and brief.
 
 ## Rules
