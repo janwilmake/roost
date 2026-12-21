@@ -93,13 +93,56 @@ export const continuePrompt = (from, to) =>
 
 /**
  * The limit mark from the message of a StopFailure hook: { at, resets, resetsAt }. `resets` is Claude Code's own words
- * after "resets", such as "3pm (Europe/Amsterdam)"; `resetsAt` the time when the message carries one ("…|<seconds>").
+ * after "resets", such as "3pm (Europe/Amsterdam)"; `resetsAt` the time they name, or the one in the older "…|<seconds>".
  */
-export function limitMark(message, now) {
+export function limitMark(message, now, zone = undefined) {
   const text = typeof message === 'string' ? message.slice(0, 1000) : '';
   const resets = /\bresets?\s+(?:at\s+)?([^\n·|]{1,60})/i.exec(text)?.[1].trim() || null;
   const epoch = /\|(\d{10})\b/.exec(text)?.[1];
-  return { at: now, resets, resetsAt: epoch ? Number(epoch) * 1000 : null };
+  return { at: now, resets, resetsAt: epoch ? Number(epoch) * 1000 : resets ? resetTime(resets, now, zone) : null };
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * The moment of a reset time in Claude Code's words: "3pm", "3:30pm (Europe/Amsterdam)", "Dec 24, 5pm (Europe/Amsterdam)".
+ * Without a zone it is the Mac's own, as Claude Code writes it. A time without a date is the next one after now. Null when
+ * the words are not such a time.
+ */
+export function resetTime(words, now, zone = undefined) {
+  const match = /^(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b\s*(?:\(([^()]+)\))?/i.exec(words);
+  if (!match) return null;
+  const [, monthName, day, hourText, minute = '0', half, named] = match;
+  const month = monthName ? MONTHS.indexOf(monthName.toLowerCase()) : -1;
+  if (monthName && month < 0) return null;
+  if (Number(hourText) < 1 || Number(hourText) > 12 || Number(minute) > 59) return null;
+  const hour = (Number(hourText) % 12) + (half.toLowerCase() === 'pm' ? 12 : 0);
+  let parts;
+  try {
+    // A zone Intl does not know (RangeError) is no time.
+    parts = new Intl.DateTimeFormat('en-US', { timeZone: named?.trim() ?? zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+  } catch {
+    return null;
+  }
+  const wall = (at) => {
+    const value = Object.fromEntries(parts.formatToParts(new Date(at)).map(({ type, value: text }) => [type, Number(text)]));
+    return Date.UTC(value.year, value.month - 1, value.day, value.hour, value.minute, value.second);
+  };
+  // The moment whose wall-clock time in the zone is this one: twice, for a change to or from summer time in between.
+  const at = (year, monthIndex, date) => {
+    const target = Date.UTC(year, monthIndex, date, hour, Number(minute));
+    let guess = target - (wall(target) - target);
+    guess += target - wall(guess);
+    return guess;
+  };
+  const today = new Date(wall(now));
+  if (monthName) {
+    const candidate = at(today.getUTCFullYear(), month, Number(day));
+    // "Jan 2" written on Dec 30 is next year's.
+    return candidate < now - 86_400_000 ? at(today.getUTCFullYear() + 1, month, Number(day)) : candidate;
+  }
+  const candidate = at(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  return candidate > now ? candidate : at(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 1);
 }
 
 /** True while the mark holds: until the session works again after it, or the time it resets has passed. */

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { loginCommand } from '../src/adapters/terminal-app.js';
 import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, refusal, uninstallHooks } from '../src/accounts.js';
-import { copySession, findTranscript, limitHolds, limitMark, projectFolder } from '../src/continue-on.js';
+import { copySession, findTranscript, limitHolds, limitMark, projectFolder, resetTime } from '../src/continue-on.js';
 
 const MINE = '11111111-aaaa-4333-8444-555555555555';
 const TEAM = '22222222-aaaa-4333-8444-555555555555';
@@ -557,7 +557,7 @@ test('the StopFailure hook marks a usage limit on the tile, with its reset time,
 });
 
 test('the limit mark reads the reset time in either form Claude Code writes, and ends with it', () => {
-  assert.deepEqual(limitMark("You've hit your limit · resets 3pm (Europe/Amsterdam)", 1), { at: 1, resets: '3pm (Europe/Amsterdam)', resetsAt: null });
+  assert.deepEqual(limitMark("You've hit your limit · resets 3pm", 1, 'Europe/Amsterdam'), { at: 1, resets: '3pm', resetsAt: Date.parse('1970-01-01T14:00:00Z') });
   assert.deepEqual(limitMark('Claude AI usage limit reached|1767000000', 1), { at: 1, resets: null, resetsAt: 1_767_000_000_000 });
   assert.deepEqual(limitMark('API Error: Rate limit reached', 1), { at: 1, resets: null, resetsAt: null });
   assert.deepEqual(limitMark(undefined, 1), { at: 1, resets: null, resetsAt: null });
@@ -643,4 +643,20 @@ test('a copy takes only a session id and a project folder name, never a path', a
   await assert.rejects(copySession(from, join(dir, 'path-to'), '-work', '../../x'), /not a session id/);
   await assert.rejects(copySession(from, join(dir, 'path-to'), '../-work', '88888888-ffff-4333-8444-555555555555'), /not a session id/);
   assert.equal(await findTranscript(from, '../x', work), null);
+});
+
+test('a reset time in Claude Code’s words is a moment in its zone, Amsterdam in winter and summer', () => {
+  const iso = (at) => at && new Date(at).toISOString();
+  const winter = Date.parse('2026-12-21T10:00:00Z');
+  assert.equal(iso(resetTime('3pm (Europe/Amsterdam)', winter)), '2026-12-21T14:00:00.000Z');
+  assert.equal(iso(resetTime('3pm (Europe/Amsterdam)', Date.parse('2026-07-01T10:00:00Z'))), '2026-07-01T13:00:00.000Z');
+  // A time that has passed today is tomorrow's.
+  assert.equal(iso(resetTime('9:30am (Europe/Amsterdam)', winter)), '2026-12-22T08:30:00.000Z');
+  assert.equal(iso(resetTime('12am (Europe/Amsterdam)', winter)), '2026-12-21T23:00:00.000Z');
+  assert.equal(iso(resetTime('Dec 24, 5pm (Europe/Amsterdam)', winter)), '2026-12-24T16:00:00.000Z');
+  assert.equal(iso(resetTime('Jan 2 at 5pm (America/New_York)', Date.parse('2026-12-30T10:00:00Z'))), '2027-01-02T22:00:00.000Z');
+  // Without a zone, the Mac's.
+  assert.equal(iso(resetTime('3pm', winter, 'Europe/Amsterdam')), '2026-12-21T14:00:00.000Z');
+  for (const words of ['3pm (Mars/Base)', 'soon', '13pm', 'Foo 3, 3pm']) assert.equal(resetTime(words, winter), null, words);
+  assert.equal(limitMark("You've hit your limit · resets 3pm (Europe/Amsterdam)", winter).resetsAt, Date.parse('2026-12-21T14:00:00Z'));
 });

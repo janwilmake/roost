@@ -16,8 +16,9 @@ id=$(jq -r '.session_id // empty' <<<"$input")
 [ -n "$id" ] || exit 0
 event=$(jq -r '.hook_event_name // "UserPromptSubmit"' <<<"$input")
 if [ "$event" = StopFailure ]; then
-  [ "$(jq -r '.error // empty' <<<"$input")" = rate_limit ] &&
-    jq -c '{message: (.last_assistant_message // .error_details // "")}' <<<"$input" |
+  # Claude Code ignores what this event's hook prints and how it exits; the message goes to Roost on this Mac only.
+  [ "$(jq -r '.error // empty' <<<"$input")" = rate_limit ] && [[ $id =~ ^[0-9a-fA-F-]{36}$ ]] &&
+    jq -c '{message: ([.last_assistant_message, .error_details] | map(strings | select(. != "")) | join("\n"))}' <<<"$input" |
     curl -s -o /dev/null --max-time 1 -X POST -H 'content-type: application/json' --data-binary @- "$roost/api/sessions/$id/limit"
   exit 0
 fi
