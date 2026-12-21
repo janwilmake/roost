@@ -25,7 +25,7 @@ import {
   restartArgs,
   forgotten,
 } from './sessions.js';
-import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
+import { backFromPark, closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal } from './accounts.js';
 import { shellChildren, stopSession } from './restart.js';
@@ -358,7 +358,7 @@ async function snapshot() {
   }
   for (const { id, file } of live) {
     const saved = store.get(id);
-    if (saved.parked && saved.parked.pid !== file.pid) {
+    if (saved.parked && backFromPark(saved.parked, file)) {
       // A session that ended by itself waits for the user, and its coming back is that reopening.
       store.update(id, { parked: null, ...(saved.parked.closed && saved.snoozeUntil === UNTIL_REOPENED ? { snoozeUntil: null } : {}) });
       changed = true;
