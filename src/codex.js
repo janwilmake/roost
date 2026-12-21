@@ -3,9 +3,10 @@
 // The Codex adapter (src/adapters/codex.js) reads those files. Codex runs a hook as `$SHELL -lc <command>` in a session of
 // its own, so the hook finds its Codex process among its ancestors.
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { copyFile, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { isSameProcess, parseProcesses } from './sessions.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -153,34 +154,64 @@ export async function runHook(text, { dir = codexDir(), hookPid = process.ppid, 
 /** The hook events Roost installs, each with its timeout in seconds. SessionEnd and Interrupt allow 3 at most. */
 export const HOOK_EVENTS = { SessionStart: 10, UserPromptSubmit: 10, PermissionRequest: 10, PostToolUse: 10, Stop: 10, Interrupt: 3, SessionEnd: 3 };
 
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRoost = (hook) => /codex-hook\.js/.test(hook?.command ?? '');
+const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/**
+ * <CODEX_HOME>/hooks.json, read: its path (through a symlink), its text (null when there is none) and its config. A file
+ * that is no JSON, or not in the shape Codex reads, throws, so Roost never writes over it.
+ */
+async function readHooksFile(env, home) {
+  const path = join(codexHome(env, home), 'hooks.json');
+  const file = await realpath(path).catch(() => path);
+  const text = await readFile(file, 'utf8').catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+  if (text === null) return { path, file, text, config: {} };
+  let config;
+  try {
+    config = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${path} is not valid JSON (${error.message}). Roost left it as it is: fix it, then run this again.`);
+  }
+  const groups = (event) => config.hooks[event] === undefined || (Array.isArray(config.hooks[event]) && config.hooks[event].every((group) => isObject(group) && (group.hooks === undefined || Array.isArray(group.hooks))));
+  if (!isObject(config) || (config.hooks !== undefined && !isObject(config.hooks)) || (config.hooks && !Object.keys(config.hooks).every(groups))) {
+    throw new Error(`${path} is not in the shape Codex reads ({ "hooks": { "<event>": [{ "hooks": [...] }] } }). Roost left it as it is.`);
+  }
+  return { path, file, text, config };
+}
+
+/** Writes hooks.json in one step: a temporary file next to it, then a rename. */
+async function writeHooksFile(file, config) {
+  await mkdir(dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`);
+  await rename(temporary, file);
+}
+
 /**
  * Adds Roost's hook to each event in <CODEX_HOME>/hooks.json, and keeps everything else in it. A Roost hook that is there
- * already gets the current command. Safe to run again. Says what it did, and that Codex runs the hooks only once the user
- * trusts them in /hooks.
+ * already gets the current command. Safe to run again. The first change keeps the file as it was in
+ * hooks.json.before-roost. Says what it did, and that Codex runs the hooks only once the user trusts them in /hooks.
  */
 export async function installCodexHooks(root, node = process.execPath, { home = homedir(), env = process.env } = {}) {
   const folder = codexHome(env, home);
-  const hooksFile = join(folder, 'hooks.json');
-  const text = await readFile(hooksFile, 'utf8').catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  const config = text === null ? {} : JSON.parse(text);
-  const command = `"${node}" "${join(root, 'bin', 'codex-hook.js')}"`;
+  const { path: hooksFile, file, text, config } = await readHooksFile(env, home);
+  const command = `${shellQuote(node)} ${shellQuote(join(root, 'bin', 'codex-hook.js'))}`;
   const hooks = (config.hooks ??= {});
   for (const [event, timeout] of Object.entries(HOOK_EVENTS)) {
     const groups = (hooks[event] ??= []);
-    const ours = groups.flatMap((group) => group.hooks ?? []).find((hook) => /codex-hook\.js/.test(hook.command ?? ''));
+    const ours = groups.flatMap((group) => group.hooks ?? []).find(isRoost);
     if (ours) Object.assign(ours, { type: 'command', command, timeout });
     else groups.push({ hooks: [{ type: 'command', command, timeout }] });
   }
   const done = [];
-  const after = `${JSON.stringify(config, null, 2)}\n`;
-  if (after === text) {
+  if (`${JSON.stringify(config, null, 2)}\n` === text) {
     done.push(`Kept Roost's hooks in ${hooksFile}.`);
   } else {
-    await mkdir(folder, { recursive: true });
-    if (text !== null) await copyFile(hooksFile, `${hooksFile}.before-roost`);
-    await writeFile(`${hooksFile}.tmp`, after);
-    await rename(`${hooksFile}.tmp`, hooksFile);
-    done.push(`Added Roost's hooks to ${hooksFile}${text !== null ? ' (the old file is hooks.json.before-roost)' : ''}.`);
+    // Only the file as it was before Roost: a later run does not overwrite it.
+    const backup = text !== null && (await copyFile(file, `${file}.before-roost`, fsConstants.COPYFILE_EXCL).then(() => true, () => false));
+    await writeHooksFile(file, config);
+    done.push(`Added Roost's hooks to ${hooksFile}${backup ? ' (the old file is hooks.json.before-roost)' : ''}. roost codex uninstall-hooks removes them.`);
   }
   await mkdir(codexDir(env), { recursive: true });
   const toml = await readFile(join(folder, 'config.toml'), 'utf8').catch(() => '');
@@ -188,4 +219,26 @@ export async function installCodexHooks(root, node = process.execPath, { home = 
   if (/^\s*\[\[?hooks\.(?!state)/m.test(toml)) done.push('config.toml has hooks too: Codex loads both files and warns about it at startup.');
   done.push('Codex runs a new hook only once you trust it: start codex, type /hooks and trust the Roost hooks (in the Codex app: Settings › Hooks). Threads that start after that show their status in Roost.');
   return done;
+}
+
+/** Removes Roost's hooks from <CODEX_HOME>/hooks.json, and keeps everything else in it. Says what it did. */
+export async function uninstallCodexHooks({ home = homedir(), env = process.env } = {}) {
+  const { path, file, text, config } = await readHooksFile(env, home);
+  if (text === null) return [`There is no ${path}: nothing to remove.`];
+  let removed = 0;
+  for (const [event, groups] of Object.entries(config.hooks ?? {})) {
+    const kept = [];
+    for (const group of groups) {
+      const left = (group.hooks ?? []).filter((hook) => !isRoost(hook));
+      removed += (group.hooks ?? []).length - left.length;
+      // A group that held only Roost's hook goes with it.
+      if (left.length === (group.hooks ?? []).length) kept.push(group);
+      else if (left.length) kept.push({ ...group, hooks: left });
+    }
+    if (kept.length) config.hooks[event] = kept;
+    else if (groups.length) delete config.hooks[event];
+  }
+  if (!removed) return [`${path} has no Roost hooks.`];
+  await writeHooksFile(file, config);
+  return [`Removed Roost's hooks from ${path}.`];
 }

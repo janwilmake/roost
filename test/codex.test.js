@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { codexProcess, entrypointOf, HOOK_EVENTS, installCodexHooks, nextFile, runHook } from '../src/codex.js';
+import { codexProcess, entrypointOf, HOOK_EVENTS, installCodexHooks, nextFile, runHook, uninstallCodexHooks } from '../src/codex.js';
 import { appEntry, createCodex, parseThread, readThreads, RECENT_MS, threadUrl } from '../src/adapters/codex.js';
 import { parseProcesses } from '../src/sessions.js';
 
@@ -128,7 +128,7 @@ test('install-hooks adds one Roost hook per event, keeps the rest, and is safe t
     writeFileSync(join(codex, 'config.toml'), 'model = "o3"\n');
     const first = await installCodexHooks('/Applications/Roost.app/Contents/Resources/server', '/node', { home, env });
     const again = await installCodexHooks('/Applications/Roost.app/Contents/Resources/server', '/node', { home, env });
-    assert.match(first[0], /^Added Roost's hooks to .*hooks\.json \(the old file is hooks\.json\.before-roost\)\.$/);
+    assert.match(first[0], /^Added Roost's hooks to .*hooks\.json \(the old file is hooks\.json\.before-roost\)\. roost codex uninstall-hooks removes them\.$/);
     assert.match(again[0], /^Kept Roost's hooks/);
     assert.match(first.at(-1), /\/hooks/);
     const config = JSON.parse(readFileSync(join(codex, 'hooks.json'), 'utf8'));
@@ -137,7 +137,7 @@ test('install-hooks adds one Roost hook per event, keeps the rest, and is safe t
     assert.deepEqual(Object.keys(config.hooks).sort(), ['PreToolUse', ...Object.keys(HOOK_EVENTS)].sort());
     for (const [event, timeout] of Object.entries(HOOK_EVENTS)) {
       const ours = config.hooks[event].flatMap(({ hooks }) => hooks).filter(({ command }) => command.includes('codex-hook.js'));
-      assert.deepEqual(ours, [{ type: 'command', command: '"/node" "/Applications/Roost.app/Contents/Resources/server/bin/codex-hook.js"', timeout }], event);
+      assert.deepEqual(ours, [{ type: 'command', command: "'/node' '/Applications/Roost.app/Contents/Resources/server/bin/codex-hook.js'", timeout }], event);
     }
     assert.equal(config.hooks.Stop[0].hooks[0].command, 'say done');
     assert.equal(JSON.parse(readFileSync(join(codex, 'hooks.json.before-roost'), 'utf8')).description, 'mine');
@@ -147,7 +147,9 @@ test('install-hooks adds one Roost hook per event, keeps the rest, and is safe t
     await installCodexHooks('/Users/me/roost', '/opt/node', { home, env });
     const moved = JSON.parse(readFileSync(join(codex, 'hooks.json'), 'utf8'));
     assert.equal(moved.hooks.SessionStart.length, 1);
-    assert.equal(moved.hooks.SessionStart[0].hooks[0].command, '"/opt/node" "/Users/me/roost/bin/codex-hook.js"');
+    assert.equal(moved.hooks.SessionStart[0].hooks[0].command, "'/opt/node' '/Users/me/roost/bin/codex-hook.js'");
+    // The backup is still the file from before Roost.
+    assert.equal(JSON.parse(readFileSync(join(codex, 'hooks.json.before-roost'), 'utf8')).hooks.SessionStart, undefined);
     // Hooks turned off, or hooks in config.toml too: it says so.
     writeFileSync(join(codex, 'config.toml'), '[features]\nhooks = false\n\n[[hooks.Stop]]\n');
     const warned = await installCodexHooks('/Users/me/roost', '/opt/node', { home, env });
@@ -162,9 +164,70 @@ test('install-hooks makes hooks.json in a new CODEX_HOME', async () => {
   const home = mkdtempSync(join(tmpdir(), 'roost-codex-home-'));
   try {
     const done = await installCodexHooks('/r', '/node', { home, env: { CODEX_HOME: join(home, 'elsewhere'), ROOST_CODEX_DIR: join(home, 'sessions') } });
-    assert.match(done[0], /^Added Roost's hooks to .*elsewhere\/hooks\.json\.$/);
+    assert.match(done[0], /^Added Roost's hooks to .*elsewhere\/hooks\.json\. roost codex uninstall-hooks removes them\.$/);
     assert.equal(Object.keys(JSON.parse(readFileSync(join(home, 'elsewhere', 'hooks.json'), 'utf8')).hooks).length, Object.keys(HOOK_EVENTS).length);
     assert.ok(existsSync(join(home, 'sessions')));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('install-hooks quotes a path with spaces, quotes and $(), and writes through a symlinked hooks.json', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-codex-home-'));
+  try {
+    const env = { ROOST_HOME: join(home, '.roost') };
+    mkdirSync(join(home, '.codex'));
+    mkdirSync(join(home, 'dotfiles'));
+    writeFileSync(join(home, 'dotfiles', 'hooks.json'), '{"hooks":{}}');
+    symlinkSync(join(home, 'dotfiles', 'hooks.json'), join(home, '.codex', 'hooks.json'));
+    const root = join(home, "it's $(touch pwned) `x` \\ here");
+    await installCodexHooks(root, '/node', { home, env });
+    const { command } = JSON.parse(readFileSync(join(home, 'dotfiles', 'hooks.json'), 'utf8')).hooks.Stop[0].hooks[0];
+    // The shell reads back exactly the two paths, and runs nothing else.
+    const words = execFileSync('/bin/sh', ['-c', `printf '%s\\n' ${command}`], { cwd: home, encoding: 'utf8' }).split('\n');
+    assert.deepEqual(words.slice(0, 2), ['/node', join(root, 'bin', 'codex-hook.js')]);
+    assert.equal(existsSync(join(home, 'pwned')), false);
+    assert.ok(readdirSync(join(home, '.codex')).includes('hooks.json'));
+    assert.equal(realpathSync(join(home, '.codex', 'hooks.json')), realpathSync(join(home, 'dotfiles', 'hooks.json')));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('install-hooks refuses a hooks.json that is no JSON or not in Codex\'s shape, and leaves it as it is', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-codex-home-'));
+  try {
+    const env = { ROOST_HOME: join(home, '.roost') };
+    mkdirSync(join(home, '.codex'));
+    for (const bad of ['{"hooks": {', 'null', '[]', '{"hooks": []}', '{"hooks": {"Stop": {"hooks": []}}}', '{"hooks": {"Stop": ["x"]}}']) {
+      writeFileSync(join(home, '.codex', 'hooks.json'), bad);
+      await assert.rejects(installCodexHooks('/r', '/node', { home, env }), /Roost left it as it is/, bad);
+      await assert.rejects(uninstallCodexHooks({ home, env }), /Roost left it as it is/, bad);
+      assert.equal(readFileSync(join(home, '.codex', 'hooks.json'), 'utf8'), bad);
+    }
+    assert.deepEqual(readdirSync(join(home, '.codex')), ['hooks.json']);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('uninstall-hooks removes only Roost\'s hooks, and install then uninstall gives back the user\'s hooks', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-codex-home-'));
+  try {
+    const env = { ROOST_HOME: join(home, '.roost') };
+    mkdirSync(join(home, '.codex'));
+    const file = join(home, '.codex', 'hooks.json');
+    const user = { description: 'mine', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'my-policy.sh' }] }], Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] } };
+    writeFileSync(file, JSON.stringify(user));
+    await installCodexHooks('/r', '/node', { home, env });
+    // A Roost hook that shares a group with the user's hook.
+    const installed = JSON.parse(readFileSync(file, 'utf8'));
+    installed.hooks.Stop[0].hooks.push({ type: 'command', command: "'/node' '/old/bin/codex-hook.js'" });
+    writeFileSync(file, JSON.stringify(installed));
+    assert.deepEqual(await uninstallCodexHooks({ home, env }), [`Removed Roost's hooks from ${file}.`]);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), user);
+    assert.deepEqual(await uninstallCodexHooks({ home, env }), [`${file} has no Roost hooks.`]);
+    assert.match((await uninstallCodexHooks({ home, env: { CODEX_HOME: join(home, 'none') } }))[0], /nothing to remove/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
