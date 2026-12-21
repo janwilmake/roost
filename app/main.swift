@@ -203,6 +203,11 @@ struct Face {
     let accountDpa: Bool
     /// The tile shows its account once the Mac has more than one.
     var showsAccount: Bool
+    /// A Claude Code session that Roost can end and resume on another account: Continue On.
+    let canContinueOn: Bool
+    /// The last turn ended on the account's usage limit, and when it resets, in Claude Code's words or as a time.
+    let limited: Bool
+    let limitResets: String?
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
@@ -257,11 +262,19 @@ struct Face {
         self.account = account?["name"] as? String
         accountDpa = account?["dpa"] as? Bool ?? false
         showsAccount = json["showsAccount"] as? Bool ?? false
+        canContinueOn = json["canContinueOn"] as? Bool ?? false
+        let limit = json["limit"] as? [String: Any]
+        limited = limit != nil
+        limitResets = limit?["resets"] as? String ?? (limit?["resetsAt"] as? Double).map { at in
+            let formatter = DateFormatter()
+            formatter.dateFormat = "EEE HH:mm"
+            return formatter.string(from: Date(timeIntervalSince1970: at / 1000))
+        }
     }
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountDpa)|\(showsAccount)" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountDpa)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -279,7 +292,8 @@ struct Face {
         let suggested = suggestions.isEmpty ? "" : "suggestions: \(suggestions.count)"
         let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
         let accountText = showsAccount ? account.map { "account \($0)" + (accountDpa ? " (DPA)" : "") } ?? "" : ""
-        return [ownerText, status, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, rcOff ?? ""]
+        let limitText = limited ? "usage limit reached" + (limitResets.map { ", resets \($0)" } ?? "") : ""
+        return [ownerText, status, limitText, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, rcOff ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -1244,6 +1258,19 @@ final class FaceView: TileView {
         }
         if let owner = face.owner { drawOwner(owner) }
         if face.showsAccount, let account = face.account { drawAccount(account, dpa: face.accountDpa) }
+        if face.limited { drawLimit() }
+    }
+
+    /// "limit" in an orange pill at the top left: the last turn ended on the account's usage limit. Continue On moves it.
+    private func drawLimit() {
+        let height = bounds.width * 0.3
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: height * 0.62, weight: .semibold), .foregroundColor: NSColor.white]
+        let text = "limit" as NSString
+        let size = text.size(withAttributes: attributes)
+        let badge = NSRect(x: bounds.minX, y: bounds.maxY - height, width: size.width + height * 0.55, height: height)
+        NSColor.systemOrange.setFill()
+        NSBezierPath(roundedRect: badge, xRadius: height / 2, yRadius: height / 2).fill()
+        text.draw(at: NSPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2), withAttributes: attributes)
     }
 
     /// The account's name in a small dark label at the bottom left, after a green shield when the account has a DPA.
@@ -2271,11 +2298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let name = account["name"] as? String else { continue }
             let dpa = account["dpa"] as? Bool ?? false
             if dpaOnly && !dpa {
-                let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-                let title = NSMutableAttributedString(string: name, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.disabledControlTextColor])
-                title.append(NSAttributedString(string: "  no DPA: this folder requires one", attributes: [.font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.disabledControlTextColor]))
-                item.attributedTitle = title
-                menu.addItem(item)
+                menu.addItem(noDpaItem(name))
             } else {
                 menu.addItem(menuItem(name, note: dpa ? "DPA" : "") { [weak self] in self?.start(in: path, account: name) })
             }
@@ -2283,6 +2306,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(dpaItem(for: path))
         return menu
+    }
+
+    /// An account a folder that requires a DPA does not take: disabled, and why.
+    private func noDpaItem(_ name: String) -> NSMenuItem {
+        let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+        let title = NSMutableAttributedString(string: name, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.disabledControlTextColor])
+        title.append(NSAttributedString(string: "  no DPA: this folder requires one", attributes: [.font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.disabledControlTextColor]))
+        item.attributedTitle = title
+        return item
+    }
+
+    /// Continue On ▸ <account>: the same conversation on another Claude account, in the same folder. A folder that
+    /// requires a DPA shows the accounts without one disabled.
+    private func continueOnItem(_ face: Face, from: String) -> NSMenuItem {
+        let item = NSMenuItem(title: "Continue On", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        let dpaOnly = face.cwd.map(requiresDpa) ?? false
+        for account in accounts {
+            guard let name = account["name"] as? String, name != from else { continue }
+            let dpa = account["dpa"] as? Bool ?? false
+            menu.addItem(dpaOnly && !dpa ? noDpaItem(name) : menuItem(name, note: dpa ? "DPA" : "") { [weak self] in self?.continueOn(face, to: name, dpa: dpa) })
+        }
+        item.submenu = menu
+        return item
+    }
+
+    /// Asks before Roost ends the session; a move from an account with a DPA to one without asks a second time, and says
+    /// what moves where. The server refuses a folder that requires a DPA, and says why.
+    private func continueOn(_ face: Face, to account: String, dpa: Bool) {
+        guard let from = face.account else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let ask = NSAlert()
+        ask.messageText = "Continue “\(face.title)” on \(account)?"
+        ask.informativeText = "Roost ends this session on \(from) and resumes the same conversation on \(account), in the same folder. It copies the conversation to \(account); the original stays on \(from). Claude Code can ask once in the session whether to continue it as \(account)."
+        ask.addButton(withTitle: "Continue on \(account)")
+        ask.addButton(withTitle: "Cancel")
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        var body: [String: Any] = ["account": account]
+        if face.accountDpa && !dpa {
+            let warn = NSAlert()
+            warn.alertStyle = .warning
+            warn.messageText = "Move this conversation out of an account with a DPA?"
+            warn.informativeText = "“\(face.title)” moves from \(from), which has a DPA (Team or Enterprise), to \(account), which has none (Consumer Terms). Its conversation, with the files Claude read in it, is copied to \(account) and sent with \(account)'s login from now on. Do this only when it holds no customer data."
+            // Cancel is the default: the move takes a click of its own.
+            warn.addButton(withTitle: "Cancel")
+            warn.addButton(withTitle: "Move to \(account)")
+            guard warn.runModal() == .alertSecondButtonReturn else { return }
+            body["confirmDpaDowngrade"] = true
+        }
+        call("api/sessions/\(face.id)/continue-on", body)
     }
 
     /// Marks the folder "DPA required", or takes the mark off. A folder inside a marked one shows the mark it inherits.
@@ -2444,6 +2517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         })
         if let cwd = face.cwd, face.account != nil, accounts.count > 1 || requiresDpa(cwd) { menu.addItem(dpaItem(for: cwd)) }
+        if face.canContinueOn, accounts.count > 1, let account = face.account { menu.addItem(continueOnItem(face, from: account)) }
         menu.addItem(.separator())
         if face.status == "needs-me" && face.waitingFor == nil {
             menu.addItem(ActionItem("Mark as Seen") { [weak self] in self?.post("\(path)/seen") })

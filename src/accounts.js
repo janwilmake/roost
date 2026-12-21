@@ -149,7 +149,7 @@ export function claudeCommand(configDir) {
 
 // Roost's own hook, the one src/setup.js adds to ~/.claude/settings.json, for each other profile. It is installed and
 // removed the way `roost codex install-hooks` does it for Codex.
-const HOOK_EVENTS = ['UserPromptSubmit', 'Stop'];
+const HOOK_EVENTS = ['UserPromptSubmit', 'Stop', 'StopFailure'];
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isRoostHook = (hook) => /picture-hook\.sh/.test(hook?.command ?? '');
 

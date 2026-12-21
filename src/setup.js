@@ -26,7 +26,7 @@ export async function setup(root, node = process.execPath, home = homedir()) {
   const settings = JSON.parse(text);
   const command = `"${join(root, 'bin', 'picture-hook.sh')}"`;
   let added = 0;
-  for (const event of ['UserPromptSubmit', 'Stop']) {
+  for (const event of ['UserPromptSubmit', 'Stop', 'StopFailure']) {
     const groups = (settings.hooks ??= {})[event] ??= [];
     if (groups.some((group) => group.hooks?.some((hook) => /picture-hook\.sh/.test(hook.command ?? '')))) continue;
     groups.push({ hooks: [{ type: 'command', command, timeout: 5 }] });
