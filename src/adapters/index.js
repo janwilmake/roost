@@ -61,14 +61,14 @@ export function desktopOn() {
   return process.env.ROOST_DESKTOP !== '0' && existsSync(DESKTOP_DIR);
 }
 
-/**
- * Every adapter, most specific first: a session shows through the first adapter that lists it. Desktop comes before main,
- * because a running Desktop session also has a Claude session file.
- */
-export const adapters = [createDesktop({ dir: DESKTOP_DIR }), main, createBrowser()];
+/** Every adapter, most specific first: a session shows through the first adapter that lists it. */
+export const adapters = [main, createDesktop({ dir: DESKTOP_DIR }), createBrowser()];
 
-/** The pictures an entry's `icon` names, served at /api/icons/<key>. */
-export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url), 'claude-desktop': new URL('./claude-desktop-icon.png', import.meta.url) };
+/**
+ * The pictures an entry's `icon` names, served at /api/icons/<key>. A Desktop tile shows the Claude mark (simple-icons
+ * 16.41.0, in Claude's color), not the app's own icon.
+ */
+export const ICONS = { claude: new URL('./claude-icon.png', import.meta.url), 'claude-desktop': new URL('./claude-mark.png', import.meta.url) };
 
 export function adapterOf(session) {
   return adapters.find((adapter) => adapter.name === session.adapter);

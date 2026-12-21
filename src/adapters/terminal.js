@@ -111,6 +111,8 @@ export function createTerminal(app = terminalApp) {
       adapter.failed = Boolean(tabOutput.failed);
       const bySession = new Map();
       for (const file of claude) {
+        // Claude Desktop's own process: Desktop shows it, never a Terminal tab.
+        if (file.entrypoint === 'claude-desktop') continue;
         const found = entry(file, locate(file.pid, processes, tabs, file.kind === 'bg' ? file.jobId : null), terminalFront);
         const kept = bySession.get(found.id);
         if (!kept || (!kept.handle.tab && found.handle.tab)) bySession.set(found.id, found);

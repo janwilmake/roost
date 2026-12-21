@@ -1,7 +1,8 @@
 // The Claude Desktop adapter: each Code session in the Claude desktop app is a tile. Desktop saves each one as
 // <account>/<org>/local_<uuid>.json in its claude-code-sessions folder, and runs Claude Code for it only while you use it.
 // That Claude Code writes a session file with entrypoint "claude-desktop" and hostSessionId local_<uuid>: the session
-// is this adapter's, and it lists it before main, so it never gets a Terminal tile too.
+// is this adapter's, and main skips it. The app where the process runs owns the tile, so a Desktop conversation that
+// runs in a Terminal (`claude --resume`) is main's.
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import * as desktopApp from './desktop-app.js';
@@ -37,21 +38,19 @@ export function parseSession(json) {
     createdAt: time(json.createdAt),
     // Last used: a turn, or the user opening it in Desktop.
     usedAt: Math.max(0, ...[json.lastActivityAt, json.lastTurnEdgeAt, json.lastFocusedAt, json.createdAt].map(time).filter(Boolean)),
-    turnAt: time(json.lastTurnEdgeAt) ?? time(json.lastActivityAt),
+    // The end of the last turn, also of one that Desktop cut short when it quit.
+    turnAt: Math.max(0, ...[json.lastTurnEdgeAt, json.interruptedByQuitAt].map(time).filter(Boolean)) || time(json.lastActivityAt),
     seenAt: time(json.lastFocusedAt),
-    // Desktop quit mid-turn, and the session waits for the user to go on.
-    interrupted: json.interruptedAwaitingPerson === true,
     bridges,
   };
 }
 
 /**
  * The status fields of a Desktop session. While it runs, its Claude session file says; else nothing runs, so it is idle
- * since its last turn, or waiting when Desktop cut that turn short.
+ * since its last turn, as any idle tile: it needs you until you open it in Roost or Desktop, or mark it as seen.
  */
 export function desktopStatus(session, live) {
   if (live) return { status: live.status, statusUpdatedAt: live.statusUpdatedAt ?? null, waitingFor: live.waitingFor ?? null };
-  if (session?.interrupted) return { status: 'waiting', statusUpdatedAt: session.turnAt, waitingFor: 'an interrupted turn' };
   return { status: 'idle', statusUpdatedAt: session?.turnAt ?? null, waitingFor: null };
 }
 
@@ -118,7 +117,8 @@ export function createDesktop({ dir, app = desktopApp }) {
 
   async function readSessions() {
     const paths = await sessionPaths(dir);
-    for (const path of parsed.keys()) if (!paths.includes(path)) parsed.delete(path);
+    const current = new Set(paths);
+    for (const path of parsed.keys()) if (!current.has(path)) parsed.delete(path);
     const sessions = await Promise.all(
       paths.map(async (path) => {
         const info = await stat(path).catch(() => null);
@@ -140,7 +140,10 @@ export function createDesktop({ dir, app = desktopApp }) {
     name: 'desktop',
     failed: false,
 
-    /** Every running Desktop session, then every other one used in the last 7 days that is not archived. */
+    /**
+     * Every running Desktop session, then every other one used in the last 7 days that is not archived. A saved session
+     * whose conversation runs outside Desktop, such as in a Terminal, is left to the adapter that shows that process.
+     */
     async list(shared) {
       const [{ claude }, sessions] = await Promise.all([shared, readSessions()]);
       const byLocalId = new Map(sessions.map((session) => [session.localId, session]));
@@ -152,9 +155,10 @@ export function createDesktop({ dir, app = desktopApp }) {
         if (session) running.add(session.localId);
         add(desktopEntry(session, live, scratch));
       }
+      const elsewhere = new Set(claude.filter((file) => file.entrypoint !== 'claude-desktop').map((file) => file.sessionId));
       const now = Date.now();
       for (const session of sessions) {
-        if (running.has(session.localId) || session.archived || !(now - session.usedAt < RECENT_MS)) continue;
+        if (running.has(session.localId) || elsewhere.has(session.cliSessionId) || session.archived || !(now - session.usedAt < RECENT_MS)) continue;
         add(desktopEntry(session, null, scratch));
       }
       return { entries: [...entries.values()] };

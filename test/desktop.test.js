@@ -1,9 +1,11 @@
 // The Claude Desktop adapter: its parts, then the server end to end, headless, on a spare port, with a temporary
-// ROOST_HOME, a fake sessions folder, a fake Desktop folder, a fake `open` and browser (test/fixtures), and a fake
-// roostmac.com with one strip circle. The running Desktop session is a `sleep` process that a fake session file names.
+// HOME and ROOST_HOME, a fake sessions folder, a fake Desktop folder, a fake `open` and browser (test/fixtures), and a
+// fake roostmac.com with one strip circle and a teammate who may take over. Desktop's running Claude Codes are `sleep`
+// processes that fake session files name. One Desktop session is in a git repo with a transcript, which a Terminal
+// session there could be taken over from.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,7 +15,7 @@ import { mergeLists } from '../src/adapters/index.js';
 import { screen } from '../src/adapters/screen.js';
 import { continueUrl, createDesktop, desktopEntry, desktopStatus, newSessionUrl, parseSession, RECENT_MS } from '../src/adapters/desktop.js';
 import { parseProcesses } from '../src/sessions.js';
-import { newKey } from '../src/seal.js';
+import { newKey, seal, unseal } from '../src/seal.js';
 
 const local = (digit) => `local_${digit.repeat(8)}-1111-4111-8111-111111111111`;
 const cli = (digit) => `${digit.repeat(8)}-2222-4222-8222-222222222222`;
@@ -54,16 +56,17 @@ test('parseSession reads what Roost needs from a Desktop Code session file', () 
     usedAt: 5,
     turnAt: 3,
     seenAt: 5,
-    interrupted: false,
     bridges: ['session_01Desk'],
   });
   assert.equal(parseSession({ ...file, sessionId: 'cse_01Chp4h8' }), null);
   assert.equal(parseSession({ ...file, sessionId: undefined }), null);
   assert.equal(parseSession(null), null);
   assert.deepEqual(
-    (({ cliSessionId, cwd, bridges, interrupted }) => ({ cliSessionId, cwd, bridges, interrupted }))(parseSession({ ...file, cliSessionId: '../x', cwd: 'relative', bridgeSessionIds: 'session_01Desk', interruptedAwaitingPerson: true })),
-    { cliSessionId: null, cwd: null, bridges: [], interrupted: true },
+    (({ cliSessionId, cwd, bridges }) => ({ cliSessionId, cwd, bridges }))(parseSession({ ...file, cliSessionId: '../x', cwd: 'relative', bridgeSessionIds: 'session_01Desk' })),
+    { cliSessionId: null, cwd: null, bridges: [] },
   );
+  // A turn Desktop cut short when it quit ended then.
+  assert.equal(parseSession({ ...file, interruptedAwaitingPerson: true, interruptedByQuitAt: 9 }).turnAt, 9);
 });
 
 test('only a local_<uuid> id makes a link to open; a new session takes its folder', () => {
@@ -73,12 +76,11 @@ test('only a local_<uuid> id makes a link to open; a new session takes its folde
   assert.equal(newSessionUrl('/Users/me/my work&x'), 'claude://code/new?folder=%2FUsers%2Fme%2Fmy%20work%26x');
 });
 
-test('status: the running session file says; else idle since the last turn, or waiting after a turn Desktop cut short', () => {
+test('status: the running session file says; else idle since the last turn, also one Desktop cut short', () => {
   const session = parseSession(desktopFile('a', { lastTurnEdgeAt: 50 }));
   assert.deepEqual(desktopStatus(session, { status: 'busy', statusUpdatedAt: 99 }), { status: 'busy', statusUpdatedAt: 99, waitingFor: null });
   assert.deepEqual(desktopStatus(session, { status: 'waiting', statusUpdatedAt: 99, waitingFor: 'permission' }), { status: 'waiting', statusUpdatedAt: 99, waitingFor: 'permission' });
   assert.deepEqual(desktopStatus(session, null), { status: 'idle', statusUpdatedAt: 50, waitingFor: null });
-  assert.deepEqual(desktopStatus({ ...session, interrupted: true }, null), { status: 'waiting', statusUpdatedAt: 50, waitingFor: 'an interrupted turn' });
 });
 
 test('a session in Desktop\'s scratch folder has no folder; one in a real folder keeps it', () => {
@@ -122,12 +124,26 @@ test('desktop list: running sessions, then the recent ones that are not archived
     assert.deepEqual(entries.map(({ id }) => id), [cli('d'), cli('a')]);
     assert.deepEqual([entries[0].file.pid, entries[0].file.status, entries[0].title], [4242, 'busy', 'Session d']);
 
-    const merged = mergeLists([await desktop.list(shared), await screen.list(shared)]);
-    assert.deepEqual(merged.map(({ id, adapter }) => [id, adapter]), [[cli('d'), 'desktop'], [cli('a'), 'desktop'], [cli('e'), 'screen']]);
+    const merged = mergeLists([await screen.list(shared), await desktop.list(shared)]);
+    assert.deepEqual(merged.map(({ id, adapter }) => [id, adapter]), [[cli('e'), 'screen'], [cli('d'), 'desktop'], [cli('a'), 'desktop']]);
 
     // Running without a saved file Roost can read: still Desktop's, by its session file alone.
     const { entries: alone } = await desktop.list(Promise.resolve({ claude: [{ ...running, hostSessionId: local('f'), sessionId: cli('f') }], processes: new Map() }));
     assert.deepEqual(alone.find(({ id }) => id === cli('f')).handle, { localId: local('f') });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('desktop list: a Desktop conversation resumed in a Terminal is the Terminal\'s tile', async () => {
+  const { root, dir } = fakeDesktop([desktopFile('a', { cwd: '/tmp' })]);
+  try {
+    const terminal = { pid: 4343, sessionId: cli('a'), cwd: '/tmp', status: 'busy', statusUpdatedAt: Date.now(), kind: 'interactive', entrypoint: 'cli' };
+    const shared = Promise.resolve({ claude: [terminal], processes: parseProcesses('') });
+    const desktop = createDesktop({ dir, app: { openUrl: async () => {} } });
+    assert.deepEqual((await desktop.list(shared)).entries, []);
+    const merged = mergeLists([await screen.list(shared), await desktop.list(shared)]);
+    assert.deepEqual(merged.map(({ id, adapter, file: { pid, status } }) => [id, adapter, pid, status]), [[cli('a'), 'screen', 4343, 'busy']]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -165,11 +181,18 @@ let port;
 let server;
 let cloud;
 let sleeper;
+// Desktop's Claude Code for the session in the project folder.
+let projectSleeper;
 let opened;
 let browserFile;
 let project;
 let scratch;
 const puts = [];
+const sent = [];
+const key = newKey();
+let syncs = 0;
+// Set when the circle shows the project session as the teammate's, as after a take-over while this Mac slept.
+let takenOver = false;
 const RUNNING = cli('1');
 const PROJECT = cli('2');
 const INTERRUPTED = cli('3');
@@ -204,7 +227,7 @@ const tile = (snapshot, id) => snapshot.sessions.find((session) => session.id ==
 const links = () => (existsSync(opened) ? readFileSync(opened, 'utf8').trim().split('\n') : []);
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'roost-desktop-test-'));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'roost-desktop-test-')));
   mkdirSync(join(dir, 'sessions'));
   mkdirSync(join(dir, 'home'));
   const support = join(dir, 'Claude');
@@ -214,6 +237,14 @@ before(async () => {
   mkdirSync(scratch, { recursive: true });
   project = join(dir, 'project');
   mkdirSync(project);
+  execFileSync('git', ['-C', project, 'init', '-q']);
+  writeFileSync(join(project, 'a.txt'), 'a');
+  execFileSync('git', ['-C', project, 'add', '.']);
+  execFileSync('git', ['-C', project, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'a']);
+  execFileSync('git', ['-C', project, 'remote', 'add', 'origin', 'https://github.com/example/repo.git']);
+  const transcripts = join(dir, 'fakehome', '.claude', 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(transcripts, { recursive: true });
+  writeFileSync(join(transcripts, `${PROJECT}.jsonl`), '{"type":"user","message":{"role":"user","content":"hi"}}\n');
   opened = join(dir, 'opened.txt');
   browserFile = join(dir, 'browser.json');
   writeFileSync(browserFile, JSON.stringify({ tabs: [{ browser: 'Safari', windowId: 1, index: 1, url: 'https://claude.ai/code/session_01Desk', title: 'Project work - Claude' }], failed: [] }));
@@ -233,24 +264,38 @@ before(async () => {
     join(dir, 'sessions', `${sleeper.pid}.json`),
     JSON.stringify({ pid: sleeper.pid, sessionId: RUNNING, cwd: scratch, status: 'busy', statusUpdatedAt: now, kind: 'interactive', entrypoint: 'claude-desktop', hostSessionId: local('1'), name: 'Running one' }),
   );
+  projectSleeper = spawn('sleep', ['301'], { stdio: 'ignore' });
+  writeFileSync(
+    join(dir, 'sessions', `${projectSleeper.pid}.json`),
+    JSON.stringify({ pid: projectSleeper.pid, sessionId: PROJECT, cwd: project, status: 'idle', statusUpdatedAt: now - 60_000, kind: 'interactive', entrypoint: 'claude-desktop', hostSessionId: local('2') }),
+  );
 
   // roostmac.com with a strip circle, which would show every session of the strip that has a folder.
   const me = { id: 'u1', name: 'Me' };
   const mate = { id: 'u3', name: 'Mate', permission: 'takeover' };
   const cloudPort = await freePort();
+  const theirs = { kind: 'session', id: PROJECT, owner: 'u3', seq: 2, data: await seal(key, { v: 1, id: PROJECT, title: 'taken', live: true }) };
   cloud = createHttpServer(async (req, res) => {
-    for await (const chunk of req) void chunk;
-    if (req.method === 'PUT') puts.push(req.url);
-    const circles = [{ id: 'c1', name: 'c1', role: 'admin', permission: 'takeover', members: [me, mate], items: [], handoffs: [], snapshots: [], cursor: 1 }];
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.method === 'PUT') {
+      puts.push(req.url);
+      const body = Buffer.concat(chunks).toString('utf8');
+      sent.push({ url: req.url, data: body.startsWith('{') ? (JSON.parse(body).data ?? null) : null });
+    }
+    const sync = req.url.startsWith('/api/cloud/sync');
+    if (sync) syncs += 1;
+    const circles = [{ id: 'c1', name: 'c1', role: 'admin', permission: 'takeover', members: [me, mate], items: takenOver ? [theirs] : [], handoffs: [], snapshots: [], cursor: takenOver ? 2 : 1 }];
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(req.url.startsWith('/api/cloud/sync') ? { circles, suggestions: [], user: me } : { ok: true }));
+    res.end(JSON.stringify(sync ? { circles, suggestions: [], user: me } : { ok: true }));
   }).listen(cloudPort, '127.0.0.1');
-  writeFileSync(join(dir, 'home', 'cloud.json'), JSON.stringify({ user: me, token: 't', circles: { c1: { key: newKey(), name: 'c1', strip: true, transcripts: false } }, rules: [] }));
+  writeFileSync(join(dir, 'home', 'cloud.json'), JSON.stringify({ user: me, token: 't', circles: { c1: { key, name: 'c1', strip: true, transcripts: false } }, rules: [] }));
 
   port = await freePort();
   server = spawn(process.execPath, ['--import', new URL('./fixtures/fake-browser.js', import.meta.url).href, new URL('../src/server.js', import.meta.url).pathname], {
     env: {
       ...process.env,
+      HOME: join(dir, 'fakehome'),
       ROOST_HOME: join(dir, 'home'),
       ROOST_SESSIONS_DIR: join(dir, 'sessions'),
       ROOST_HISTORY_FILE: join(dir, 'history.jsonl'),
@@ -274,6 +319,7 @@ before(async () => {
 
 after(async () => {
   sleeper?.kill();
+  projectSleeper?.kill();
   if (server && server.exitCode === null) {
     const exited = new Promise((resolve) => server.once('exit', resolve));
     server.kill();
@@ -285,12 +331,18 @@ after(async () => {
 
 test('server: Desktop sessions are tiles with their title, folder, status and the Desktop icon; a running one is one tile', async () => {
   const snapshot = await snapshotWhen((body) => tile(body, RUNNING) && tile(body, PROJECT)?.alsoOpenIn.length);
-  assert.deepEqual(snapshot.adapters.map(({ name }) => name), ['desktop', 'screen', 'browser']);
+  assert.deepEqual(snapshot.adapters.map(({ name }) => name), ['screen', 'desktop', 'browser']);
+  assert.equal(snapshot.sessions.filter(({ id }) => id === PROJECT).length, 1);
   assert.equal(snapshot.sessions.filter(({ id }) => id === RUNNING).length, 1);
   const pick = ({ via, pid, title, cwd, folder, status, waitingFor, icon, openable, alsoOpenIn }) => ({ via, pid, title, cwd, folder, status, waitingFor, icon, openable, alsoOpenIn });
   assert.deepEqual(pick(tile(snapshot, RUNNING)), { via: 'desktop', pid: sleeper.pid, title: 'Running one', cwd: null, folder: '', status: 'working', waitingFor: null, icon: 'claude-desktop', openable: true, alsoOpenIn: [] });
-  assert.deepEqual(pick(tile(snapshot, PROJECT)), { via: 'desktop', pid: null, title: 'Project work', cwd: project, folder: 'project', status: 'needs-me', waitingFor: null, icon: 'claude-desktop', openable: true, alsoOpenIn: ['browser'] });
-  assert.deepEqual([tile(snapshot, INTERRUPTED).status, tile(snapshot, INTERRUPTED).waitingFor], ['needs-me', 'an interrupted turn']);
+  assert.deepEqual(pick(tile(snapshot, PROJECT)), { via: 'desktop', pid: projectSleeper.pid, title: 'Project work', cwd: project, folder: 'project', status: 'needs-me', waitingFor: null, icon: 'claude-desktop', openable: true, alsoOpenIn: ['browser'] });
+  // A turn Desktop cut short needs you as any idle tile does, until you look.
+  const interrupted = tile(snapshot, INTERRUPTED);
+  assert.deepEqual([interrupted.status, interrupted.waitingFor], ['needs-me', null]);
+  assert.equal(interrupted.since, JSON.parse(readFileSync(join(dir, 'Claude', 'claude-code-sessions', 'account', 'org', `${local('3')}.json`), 'utf8')).interruptedByQuitAt);
+  assert.equal((await api(`/api/sessions/${INTERRUPTED}/seen`, {})).status, 200);
+  assert.equal(tile((await api('/api/sessions?fresh')).body, INTERRUPTED).status, 'quiet');
   // Opened in Desktop after its last turn.
   assert.equal(tile(snapshot, SEEN).status, 'quiet');
   assert.equal(tile(snapshot, OLD), undefined);
@@ -331,4 +383,21 @@ test('server: a Desktop tile in a real folder goes to a circle; one in Desktop\'
   for (const id of [RUNNING, INTERRUPTED, SEEN, 'session_01Desk']) assert.deepEqual(puts.filter((url) => url.includes(id)), [], id);
   const { status, body } = await api(`/api/sessions/${PROJECT}/handto`, { userId: 'u3' });
   assert.deepEqual([status, body.error], [409, 'A Claude Desktop session cannot be handed over.']);
+});
+
+test('server: a teammate never gets Take Over or a backup of a Desktop session, and Roost never stops Desktop\'s process', async () => {
+  const lastSent = () => sent.filter(({ url }) => url === `/api/cloud/circles/c1/items/session/${PROJECT}` && url).at(-1);
+  for (let tries = 0; !lastSent() && tries < 100; tries += 1) await wait(100);
+  assert.equal((await unseal(key, lastSent().data)).repo, null);
+  // A full tick more, with its backups.
+  const after = syncs;
+  for (let tries = 0; syncs < after + 2 && tries < 100; tries += 1) await wait(100);
+  assert.deepEqual(puts.filter((url) => url.includes('/snapshots/')), []);
+
+  takenOver = true;
+  const seen = syncs;
+  for (let tries = 0; syncs < seen + 2 && tries < 100; tries += 1) await wait(100);
+  await wait(500);
+  assert.equal(projectSleeper.exitCode, null);
+  assert.doesNotThrow(() => process.kill(projectSleeper.pid, 0));
 });

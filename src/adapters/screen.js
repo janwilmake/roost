@@ -24,7 +24,8 @@ export const screen = {
     const { claude, processes } = await shared;
     const bySession = new Map();
     for (const file of claude) {
-      if (bySession.has(file.sessionId)) continue;
+      // Claude Desktop's own process: Desktop shows it, never a screen.
+      if (bySession.has(file.sessionId) || file.entrypoint === 'claude-desktop') continue;
       const jobId = file.kind === 'bg' ? file.jobId : null;
       const screenName = jobId ? null : findScreenName(file.pid, processes);
       bySession.set(file.sessionId, {
