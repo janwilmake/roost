@@ -5,6 +5,7 @@ import { createTerminal, locate } from '../src/adapters/terminal.js';
 import * as terminalApp from '../src/adapters/terminal-app.js';
 import { cleanTitle, parseBounds, parseTabs, workingTabCount } from '../src/adapters/terminal-app.js';
 import { screen } from '../src/adapters/screen.js';
+import { mergeLists } from '../src/adapters/index.js';
 
 const STARTED = 'Tue Nov 10 10:42:38 2026';
 
@@ -237,4 +238,45 @@ test('screen open: refuses, since there is no screen to show a window on', async
 test('screen refresh: nothing to restart', () => {
   assert.deepEqual(screen.refreshPlan({ sessions: [] }), { running: false, sessions: 0, rearm: 0, busy: [], others: [], viewers: 0 });
   assert.deepEqual(screen.refresh({ sessions: [] }, {}), { status: 409, body: { error: 'No Claude session runs in a Terminal tab.' } });
+});
+
+test('terminal refresh: plans from the tabs in `held`, and lists again through `again`', async () => {
+  const rows = [[10, 1, 'ttys005', 'claude'], [20, 19, 'ttys006', '-zsh'], [21, 20, 'ttys006', 'npm run dev']];
+  const output = tabOutput(true, [
+    [1, 1, '/dev/ttys005', 'true', 'true', '✳ Roost'],
+    [2, 1, '/dev/ttys006', 'false', 'false', 'dev'],
+  ]);
+  const terminal = terminalWith(output);
+  const loaded = shared(rows, [file('a', 10)]);
+  const { entries, windows } = await terminal.list(loaded, { fresh: true });
+  const held = { sessions: entries, windows, processes: (await loaded).processes, order: ['a'], titleOf: () => 'Roost', hadWork: () => false };
+
+  assert.deepEqual(terminal.refreshPlan(held), { running: false, sessions: 1, rearm: 0, busy: [], others: ['npm run dev'], viewers: 0 });
+
+  // `again` fails, so the restart ends at its first step, before it stops anything.
+  let asked = 0;
+  const again = async () => {
+    asked += 1;
+    throw new Error('test: stop before anything stops');
+  };
+  const started = terminal.refresh(held, { again, logFile: '/nonexistent-roost-test/restart.log' });
+  assert.equal(started.status, 202);
+  // The restart is over once another one may start.
+  for (let tries = 0; screen.refresh({ sessions: [] }, {}).body.error === 'A restart is already running.' && tries < 100; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(asked, 1);
+  assert.deepEqual(screen.refresh({ sessions: [] }, {}).body, { error: 'No Claude session runs in a Terminal tab.' });
+});
+
+// --- every adapter ---
+
+test('the adapters\' lists merge into one entry per session: the first adapter that lists it wins', () => {
+  const entry = (id, adapter) => ({ id, adapter });
+  const lists = [
+    { entries: [entry('a', 'terminal'), entry('b', 'terminal')], windows: [] },
+    { entries: [entry('b', 'browser'), entry('c', 'browser')] },
+    { entries: [] },
+  ];
+  assert.deepEqual(mergeLists(lists), [entry('a', 'terminal'), entry('b', 'terminal'), entry('c', 'browser')]);
 });

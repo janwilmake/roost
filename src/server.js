@@ -28,7 +28,7 @@ import {
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { shellChildren, stopSession } from './restart.js';
-import { adapterOf, adapters, isHeadless, main } from './adapters/index.js';
+import { adapterOf, adapters, isHeadless, main, mergeLists } from './adapters/index.js';
 import { listProcesses } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
 import { execFile } from 'node:child_process';
@@ -64,9 +64,7 @@ async function loadLive({ fresh = false } = {}) {
     return { claude: files.filter((file) => isSameProcess(file, processes)), processes };
   });
   const [lists, { processes }] = await Promise.all([Promise.all(adapters.map((adapter) => adapter.list(shared, { fresh }))), shared]);
-  // One tile per session: the first adapter that lists it.
-  const seen = new Set();
-  const live = lists.flatMap(({ entries }) => entries).filter(({ id }) => !seen.has(id) && seen.add(id));
+  const live = mergeLists(lists);
   known = new Map(live.map((session) => [session.id, session]));
   // `windows`: main's own window list, which its refresh reads.
   return { live, processes, windows: lists[adapters.indexOf(main)].windows, terminalFailed: main.failed };

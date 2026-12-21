@@ -35,3 +35,8 @@ export function adapterOf(session) {
   return adapters.find((adapter) => adapter.name === session.adapter);
 }
 
+/** One entry per session from the adapters' lists, given in adapter order: the first adapter that lists a session wins. */
+export function mergeLists(lists) {
+  const seen = new Set();
+  return lists.flatMap(({ entries }) => entries).filter(({ id }) => !seen.has(id) && seen.add(id));
+}
