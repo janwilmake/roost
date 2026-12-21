@@ -47,7 +47,7 @@ A session handed to the host starts there at once only when a trusted member han
 | `src/seal.js` | AES-256-GCM with the circle key; the same file runs in Node and the browser (`site/public/seal.js`) |
 | `src/cloud.js` | sync in the Roost server: publish shared tiles, topics and layout; pull the circles; serve handoffs and suggestions |
 | `src/handoff.js` | build and restore a snapshot |
-| `src/platform.js` | Terminal.app on a Mac; detached `screen` on a server (`ROOST_HEADLESS=1`) |
+| `src/adapters/` | where a session is shown: Terminal.app on a Mac (`terminal.js`), a detached `screen` on a server or with `ROOST_HEADLESS=1` (`screen.js`) |
 | `bin/roost-host.js` | Roost without a strip, for Linux: `join`, `repo`, `share`, `status`, `run`, `unit` |
 | `site/public/watch.html`, `app.html` | Watch, and the strip in a browser |
 | `app/main.swift` | owner initials, grey count, Circles and Show menus, Shared With, Hand To, Take Over, Suggest |

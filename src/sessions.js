@@ -70,81 +70,11 @@ export function parseProcesses(psOutput) {
   return processes;
 }
 
-/** Reads AppleScript's "left, top, right, bottom". Returns null for anything else. */
-export function parseBounds(output) {
-  const bounds = output.trim().split(/,\s*/).map(Number);
-  return bounds.length === 4 && bounds.every(Number.isFinite) ? bounds : null;
-}
-
 export function isSameProcess(file, processes) {
   const process = processes.get(file.pid);
   if (!process) return false;
   // A stale file can name a pid that the system has given to a process started after it.
   return !file.startedAt || process.startedMs <= file.startedAt + CLOCK_MARGIN_MS;
-}
-
-export function parseTabs(output) {
-  const [frontmostLine, ...rows] = output.split('\n');
-  const tabs = rows
-    .map((row) => row.split('\t'))
-    .filter((cols) => cols.length >= 5)
-    .map(([windowId, index, tty, selected, windowFront, ...title]) => ({
-      windowId: Number(windowId),
-      index: Number(index),
-      tty: tty.replace('/dev/', ''),
-      selected: selected === 'true',
-      windowFront: windowFront === 'true',
-      title: cleanTitle(title.join('\t')),
-    }));
-  return { terminalFront: frontmostLine.trim() === 'true', tabs };
-}
-
-// Claude Code prefixes the tab title with a spinner glyph that changes every frame.
-export function cleanTitle(title) {
-  return title.replace(/^[^\p{L}\p{N}]+/u, '').trim();
-}
-
-/** Finds where a session is shown: its own tab, the viewer of its detached `screen`, or the tab that attaches to its background job. */
-export function locate(pid, processes, tabs, jobId = null) {
-  const process = processes.get(pid);
-  if (!process) return { tab: null, screenName: null, jobId: null };
-  const tab = tabs.find((candidate) => candidate.tty === process.tty);
-  if (tab) return { tab, screenName: null, jobId: null };
-  if (jobId) return { tab: findAttachTab(jobId, processes, tabs), screenName: null, jobId };
-  const screenName = findScreenName(pid, processes);
-  if (!screenName) return { tab: null, screenName: null, jobId: null };
-  return { tab: findViewerTab(screenName, processes, tabs), screenName, jobId: null };
-}
-
-function findAttachTab(jobId, processes, tabs) {
-  const attach = new RegExp(`(?:^|/)claude\\s+attach\\s+${jobId.replace(/[.-]/g, '\\$&')}(?:\\s|$)`);
-  for (const process of processes.values()) {
-    if (!attach.test(process.command)) continue;
-    const tab = tabs.find((candidate) => candidate.tty === process.tty);
-    if (tab) return tab;
-  }
-  return null;
-}
-
-function findScreenName(pid, processes) {
-  const seen = new Set();
-  for (let current = processes.get(pid); current && !seen.has(current.pid); current = processes.get(current.ppid)) {
-    seen.add(current.pid);
-    // Anchored to the executable: a parent shell can mention `screen` in its own arguments.
-    const match = /^(?:\S*\/)?screen\s+(?:.*?\s)?-[a-z]*S\s+([\w.-]+)/i.exec(current.command);
-    if (match) return match[1];
-  }
-  return null;
-}
-
-function findViewerTab(screenName, processes, tabs) {
-  const attach = new RegExp(`^(?:\\S*/)?screen\\s+(?:-\\S+\\s+)*-[a-z]*r\\s+${screenName.replace(/[.-]/g, '\\$&')}(?:\\s|$)`, 'i');
-  for (const process of processes.values()) {
-    if (!attach.test(process.command)) continue;
-    const tab = tabs.find((candidate) => candidate.tty === process.tty);
-    if (tab) return tab;
-  }
-  return null;
 }
 
 export function defaultAvatar(sessionId) {
@@ -369,14 +299,6 @@ export function restartArgs(command) {
     else if (KEPT_VALUE_FLAGS.has(flag) && i + 1 < words.length && !words[i + 1].startsWith('-')) args.push(words[i], words[++i]);
   }
   return args;
-}
-
-// Claude Code starts the tab title with ✳ while idle, and with a turning half circle while it works.
-const WORKING_TITLE = /^[◐◓◑◒]/u;
-
-/** How many Terminal tabs show a Claude session that works now, from the raw tab list. */
-export function workingTabCount(tabOutput) {
-  return tabOutput.split('\n').slice(1).filter((row) => WORKING_TITLE.test(row.split('\t').slice(5).join('\t'))).length;
 }
 
 /** The light-mode version of a session's dark color: the same hue, pale enough for black text. A gray stays gray. */
