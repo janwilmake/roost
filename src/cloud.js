@@ -36,6 +36,8 @@ const WATCH_FIRST_ENTRIES = 300;
 const CHUNK_MAX = 180_000;
 const TEXT_MAX = 4000;
 const VIEWS = new Set(['all', 'mine-waiting', 'mine']);
+// How often a Mac whose connector is on asks for the tiles that chats and cloud sessions set.
+const TILES_EVERY_MS = Number(process.env.ROOST_TILES_EVERY_MS) || 10_000;
 
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => [...word][0].toUpperCase()).join('') || '?';
@@ -121,7 +123,8 @@ export function effectiveOrder(order, layout, follow) {
 
 export async function createCloud({ home, store, projectsDir = join(homedir(), '.claude', 'projects'), actions, log = console.error }) {
   const file = join(home, 'cloud.json');
-  let config = { server: process.env.ROOST_CLOUD ?? DEFAULT_SERVER, user: null, token: null, circles: {}, rules: [], repos: {}, view: 'all', follow: true, autoAccept: false, acceptFrom: [], mine: [] };
+  // mcp: the user approved the Roost connector here at least once, so this Mac picks up its tiles from mcpCursor on.
+  let config = { server: process.env.ROOST_CLOUD ?? DEFAULT_SERVER, user: null, token: null, circles: {}, rules: [], repos: {}, view: 'all', follow: true, autoAccept: false, acceptFrom: [], mine: [], mcp: false, mcpCursor: 0 };
   try {
     config = { ...config, ...JSON.parse(await readFile(file, 'utf8')) };
   } catch (error) {
@@ -153,6 +156,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   const repoNames = new Map();
   let lastError = null;
   let ticking = null;
+  let pickingTiles = null;
+  let tilesAt = 0;
 
   async function api(method, path, { body, raw, binary = false } = {}) {
     const headers = {};
@@ -535,6 +540,13 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   async function tick() {
     if (!signedIn()) return;
+    // Its own loop: a slow picture download never holds up the circles.
+    if (!pickingTiles && config.mcp && !(Date.now() - tilesAt < TILES_EVERY_MS)) {
+      tilesAt = Date.now();
+      pickingTiles = pickTiles()
+        .catch((error) => log(`connector: ${error.message}`))
+        .finally(() => (pickingTiles = null));
+    }
     if (ticking) return ticking;
     ticking = (async () => {
       try {
@@ -551,6 +563,54 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       }
     })().finally(() => (ticking = null));
     return ticking;
+  }
+
+  // --- the Roost connector ---
+
+  /**
+   * Picks up the tiles that chats and cloud sessions set, and acks them on the next pick-up, once they are saved. A
+   * lost answer comes again, and applying it twice does no harm.
+   */
+  async function pickTiles() {
+    const { tiles, cursor } = await api('GET', `tiles?ack=${config.mcpCursor}`);
+    // Disconnected while this pick-up ran: nothing more lands.
+    if (!Array.isArray(tiles) || !config.mcp) return;
+    await actions.applyTiles(tiles);
+    if (Number.isSafeInteger(cursor) && cursor !== config.mcpCursor) {
+      config.mcpCursor = cursor;
+      await save();
+    }
+  }
+
+  /** What asks to connect: { client, redirectHost, approved, expiresAt }. */
+  async function mcpRequest(request) {
+    if (!signedIn()) throw Object.assign(new Error('Not signed in.'), { status: 401 });
+    return api('POST', 'mcp/request', { body: { request } });
+  }
+
+  /**
+   * Approves a sign-in for this user. Returns the continue URL, which carries a one-time secret: it goes to the browser
+   * in a redirect, and is never logged, shown or kept.
+   */
+  async function mcpApprove(request) {
+    if (!signedIn()) throw Object.assign(new Error('Not signed in.'), { status: 401 });
+    const result = await api('POST', 'mcp/approve', { body: { request } });
+    const next = typeof result.continue === 'string' ? result.continue : '';
+    if (!next.startsWith(`${config.server}/mcp/authorize/continue?`)) throw Object.assign(new Error(`${config.server} sent an answer Roost does not know.`), { status: 502 });
+    if (!config.mcp) {
+      config.mcp = true;
+      await save();
+    }
+    return next;
+  }
+
+  /** Ends every sign-in of the connector for this user. The server drops its tiles from the strip. */
+  async function mcpDisconnect() {
+    if (!signedIn()) throw Object.assign(new Error('Sign in first.'), { status: 409 });
+    await api('DELETE', 'mcp/tokens');
+    config.mcp = false;
+    await save();
+    return status();
   }
 
   // --- what the strip shows ---
@@ -922,6 +982,9 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       mine: config.mine.map((id) => ({ id, name: [...circles.values()].map((circle) => circle.members?.find((member) => member.id === id)?.name).find(Boolean) ?? id })),
       members: [...new Map([...circles.values()].flatMap((circle) => circle.members ?? []).map((member) => [member.id, member.name])).entries()].map(([id, name]) => ({ id, name })),
       hidden: (store.state.hidden ?? []).length,
+      // The Roost connector: on once approved here; the URL to add in claude.ai, Settings > Connectors.
+      mcp: config.mcp,
+      connector: `${config.server}/mcp`,
       error: lastError,
     };
   }
@@ -931,5 +994,5 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   /** Your sessions on other machines that have Remote Control on: session id -> its Remote Control id. */
   const remoteBridges = () => new Map([...remoteTiles().values()].filter((tile) => tile.rcUrl).map((tile) => [tile.id, tile.rcUrl.split('/').pop()]));
 
-  return { tick, decorate, status, signUp, previewInvite, setName, setPhoto, createCircle, shareStrip, setTranscripts, removeMember, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, remoteBridges, signedIn, circlesForFolder };
+  return { tick, decorate, status, signUp, previewInvite, setName, setPhoto, createCircle, shareStrip, setTranscripts, removeMember, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, remoteBridges, signedIn, circlesForFolder, mcpRequest, mcpApprove, mcpDisconnect };
 }

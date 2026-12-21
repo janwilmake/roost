@@ -191,6 +191,8 @@ struct Face {
     let rcOff: String?
     /// Roost can type /remote-control into it.
     let rcCanStart: Bool
+    /// Set by a chat or a cloud session through the Roost connector: Remove drops it.
+    let mcp: Bool
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
@@ -238,6 +240,7 @@ struct Face {
         rcUrl = json["rcUrl"] as? String
         rcOff = json["rcOff"] as? String
         rcCanStart = json["rcCanStart"] as? Bool ?? false
+        mcp = json["mcp"] as? Bool ?? false
     }
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
@@ -2234,8 +2237,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(item)
         }
         if !face.suggestions.isEmpty { menu.addItem(.separator()) }
-        // Quit ends the session and removes its tile; closing its Terminal window only snoozes it.
-        menu.addItem(ActionItem("Quit") { [weak self] in self?.call("\(path)/quit") })
+        if face.mcp {
+            // A tile of the Roost connector has no process to quit: it comes back when the chat or session sets it again.
+            menu.addItem(ActionItem("Remove") { [weak self] in self?.call("\(path)/remove") })
+        } else {
+            // Quit ends the session and removes its tile; closing its Terminal window only snoozes it.
+            menu.addItem(ActionItem("Quit") { [weak self] in self?.call("\(path)/quit") })
+        }
         let untilReopened = ActionItem("Snooze") { [weak self] in self?.post(path, ["snoozeUntil": Face.untilReopened]) }
         untilReopened.state = (face.snoozeUntil ?? 0) >= Face.untilReopened ? .on : .off
         menu.addItem(untilReopened)
@@ -2481,6 +2489,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         accept.state = cloud["autoAccept"] as? Bool == true ? .on : .off
         menu.addItem(accept)
+        menu.addItem(.separator())
+        // The Roost connector: chats and cloud sessions on claude.ai set their own tiles.
+        menu.addItem(ActionItem("Connect Claude.ai…") { [weak self] in
+            let url = self?.cloud["connector"] as? String ?? "https://roostmac.com/mcp"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url, forType: .string)
+            self?.tell("Connector URL copied", "In claude.ai, open Settings › Connectors, add a custom connector named Roost, and paste \(url). Claude then opens a page here in Roost: check it and click Approve. Chats and cloud sessions then set their own tiles on this strip.")
+        })
+        if cloud["mcp"] as? Bool == true {
+            menu.addItem(ActionItem("Disconnect Claude.ai") { [weak self] in self?.call("api/cloud/mcp/disconnect") })
+        }
         return item
     }
 

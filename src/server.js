@@ -33,7 +33,10 @@ import { adapterOf, adapters, browserOn, desktopOn, ICONS, isHeadless, main, mer
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
+import { applyTiles, approvePage, createMcp, forgetTile, page, PAGE_HEADERS } from './mcp.js';
+import { photoDataUrl } from './photo.js';
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 
 const PORT = Number(process.env.ROOST_PORT ?? 4777);
 const HOME = process.env.ROOST_HOME ?? join(homedir(), '.roost');
@@ -64,8 +67,25 @@ let styled = [];
  */
 /** The adapters that list sessions now: the browser only once the user turned it on, Claude Desktop once it is there. */
 function activeAdapters() {
-  return adapters.filter((adapter) => (adapter.name !== 'browser' || browserOn(store.state.browser)) && (adapter.name !== 'desktop' || desktopOn()));
+  return adapters.filter(
+    (adapter) =>
+      (adapter.name !== 'browser' || browserOn(store.state.browser)) && (adapter.name !== 'desktop' || desktopOn()) && (adapter.name !== 'mcp' || Object.keys(store.state.mcp ?? {}).length > 0),
+  );
 }
+
+/**
+ * Whether an id is the Remote Control id of a session on a Mac: one Roost remembers (also of your other machines), or
+ * one that the last list shows, also a Desktop session's. Notes from the Roost connector never land on such a session.
+ */
+function isBridge(id) {
+  if (store.state.bridges?.[id]) return true;
+  for (const session of known.values()) if (session.file.bridgeSessionId === id || session.bridges?.includes(id)) return true;
+  return false;
+}
+
+// The tiles that chats and cloud sessions set through the Roost connector, after the browser: an open tab of the
+// session is its tile.
+adapters.push(createMcp({ store, isBridge, openUrl: (url) => openInBrowser(url) }));
 
 async function loadLive({ fresh = false } = {}) {
   const shared = Promise.all([readSessionFiles(SESSIONS_DIR), listProcesses()]).then(([files, psOutput]) => {
@@ -203,7 +223,9 @@ async function quitSession(id) {
 const queueResume = resumeQueue((id) => (resumeCandidates({ [id]: store.get(id) }, new Set(), Date.now()).length ? resumeParked(id) : null));
 
 async function snapshot() {
-  const { live, processes, terminalFailed } = await loadLive();
+  const { live: listed, processes, terminalFailed } = await loadLive();
+  // A connector tile removed or expired while the list ran is gone: nothing of it is written back.
+  const live = listed.filter((session) => session.adapter !== 'mcp' || store.state.mcp?.[session.id]);
   const now = Date.now();
   let changed = false;
 
@@ -370,6 +392,8 @@ async function snapshot() {
         via: adapter,
         // Other adapters that show it too, such as the browser for a session that Remote Control shows on claude.ai.
         alsoOpenIn: (session.alsoOpenIn ?? []).map((place) => place.adapter),
+        // Set by a chat or a cloud session through the Roost connector: the menu has Remove.
+        mcp: Boolean(store.state.mcp?.[id]),
         rcUrl,
         // Roost can type /remote-control into it: POST /api/sessions/<id>/remote-control.
         rcCanStart: !parked && !rcUrl && canTypeRemoteControl(session, now),
@@ -563,6 +587,11 @@ const cloud = await createCloud({
       const adapter = adapterOf(session);
       if (!adapter.sendText) throw Object.assign(new Error('This session cannot take a prompt from Roost.'), { status: 409 });
       await adapter.sendText(session, text);
+    },
+    /** Stores the tiles the connector picked up; the next poll shows them. */
+    async applyTiles(tiles) {
+      await applyTiles(store, tiles, { isBridge, photo: (url) => photoDataUrl(url) });
+      cached = null;
     },
     async historyFolders() {
       const folders = new Set((await readHistory()).locations);
@@ -796,12 +825,18 @@ async function handleApi(req, url) {
     return { status: 200, body: await freshSnapshotAfterWrite() };
   }
 
-  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide|remote-control))?$/.exec(url.pathname);
+  const route = /^\/api\/sessions\/([\w-]+)(?:\/(open|seen|wake|quit|takeover|takeover-cancel|handto|suggest|watch|hide|remote-control|remove))?$/.exec(url.pathname);
   if (!route) return { status: 404, body: { error: 'Not found' } };
   const [, id, action] = route;
   const now = Date.now();
   const wake = () => ({ snoozeUntil: null, awakeUntil: ruleSnoozeEnd(store.get(id).snoozeRules, new Date(now)) });
   if (action === 'quit') return quitSession(id);
+  if (action === 'remove') {
+    // A tile of the Roost connector leaves until the chat or session sets it again.
+    if (!forgetTile(store, id)) return { status: 404, body: { error: 'Only a tile that a chat or cloud session set can be removed.' } };
+    await store.save();
+    return { status: 200, body: await freshSnapshotAfterWrite() };
+  }
   if (action === 'remote-control') return turnOnRemoteControl(id);
   const remote = cloud.remoteIds().includes(id);
   if (action === 'takeover') return { status: 202, body: await cloud.takeOver(id) };
@@ -881,6 +916,13 @@ async function cloudRoute(path, body) {
   if (path === '/api/cloud/photo') return done(await cloud.setPhoto(body.photo ?? null));
   if (path === '/api/cloud/name') return done(await cloud.setName(String(body.name ?? '')));
   if (path === '/api/cloud/invite-preview') return done(await cloud.previewInvite(body.link));
+  if (path === '/api/cloud/mcp/disconnect') {
+    // The tiles on the strip go too.
+    const status = await cloud.mcpDisconnect();
+    for (const id of Object.keys(store.state.mcp ?? {})) forgetTile(store, id);
+    await store.save();
+    return done(status);
+  }
   if (path === '/api/cloud/folder-rule') {
     if (typeof body.prefix !== 'string' || !isAbsolute(body.prefix) || !Array.isArray(body.circles)) return { status: 400, body: { error: 'Bad rule' } };
     return done(await cloud.setFolderRule(body.prefix, body.circles.filter((id) => typeof id === 'string')));
@@ -902,12 +944,99 @@ async function cloudRoute(path, body) {
   return null;
 }
 
+// --- The approve page of the Roost connector ---
+// claude.ai's sign-in links here. Any site can send a browser to it, so loading it changes nothing: only Approve, posted
+// from the page itself with its one-time nonce and this origin, approves.
+
+// Each page shown: nonce -> { request, client, redirectHost, issuedAt, expires }.
+const approveNonces = new Map();
+const NONCE_MS = 10 * 60_000;
+// An Approve this soon after the page showed is a click meant for another page (double-clickjacking): ask again.
+const APPROVE_AFTER_MS = 1500;
+const REQUEST_ID = /^[0-9a-f]{48}$/;
+
+function sendPage(res, status, title, html, headers = {}) {
+  res.writeHead(status, { ...PAGE_HEADERS, ...headers });
+  res.end(page(title, html));
+}
+
+/** What a failed call to roostmac.com means for the person on the page. */
+function sendApproveError(res, error) {
+  if (error.status === 401) return sendPage(res, 401, 'Sign in first', "<p>Roost on this Mac is not signed in. Right-click the rooster, choose Circles › Sign In…, then open the link from Claude again.</p>");
+  if (error.status === 404) return sendPage(res, 404, 'Start again from Claude', '<p>This request is unknown or has expired.</p>');
+  if (error.status === 409) return sendPage(res, 409, 'Approved already', '<p>This request was approved already. If Claude does not show Roost as connected, start again from Claude.</p>');
+  return sendPage(res, 502, 'Roost could not reach roostmac.com', '<p>Check the connection, then open the link from Claude again.</p>');
+}
+
+async function readForm(req) {
+  let text = '';
+  for await (const chunk of req) {
+    text += chunk;
+    if (text.length > 4096) throw new Error('Body too large');
+  }
+  return new URLSearchParams(text);
+}
+
+/** The question, with a new one-time nonce. */
+function showApprovePage(res, { request, client, redirectHost }) {
+  const now = Date.now();
+  for (const [key, entry] of approveNonces) if (entry.expires < now || approveNonces.size > 100) approveNonces.delete(key);
+  const nonce = randomBytes(24).toString('hex');
+  approveNonces.set(nonce, { request, client, redirectHost, issuedAt: now, expires: now + NONCE_MS });
+  // same-origin, not no-referrer: with no-referrer the browser sends `Origin: null` with the form.
+  res.writeHead(200, { ...PAGE_HEADERS, 'referrer-policy': 'same-origin' });
+  return res.end(approvePage({ request, nonce, client, redirectHost }));
+}
+
+async function mcpApprove(req, res, url) {
+  if (req.method === 'GET') {
+    const request = url.searchParams.get('request') ?? '';
+    if (!REQUEST_ID.test(request)) return sendPage(res, 400, 'This link does not work', '<p>Start again from Claude.</p>');
+    let info;
+    try {
+      info = await cloud.mcpRequest(request);
+    } catch (error) {
+      return sendApproveError(res, error);
+    }
+    if (info.approved) return sendApproveError(res, { status: 409 });
+    return showApprovePage(res, { request, client: String(info.client ?? 'An app'), redirectHost: String(info.redirectHost ?? '') });
+  }
+  if (req.method !== 'POST') return sendPage(res, 405, 'Not here', '<p>Start again from Claude.</p>');
+  // Only this page may post: its origin, never another site's, and the nonce it carries, once.
+  const fetchSite = req.headers['sec-fetch-site'];
+  const sameOrigin = req.headers.origin === `http://${req.headers.host}` && (!fetchSite || fetchSite === 'same-origin');
+  if (!sameOrigin || !(req.headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')) {
+    return sendPage(res, 403, 'Not approved', '<p>Approve only on the page Roost shows. Start again from Claude.</p>');
+  }
+  const form = await readForm(req);
+  const request = form.get('request') ?? '';
+  const entry = approveNonces.get(form.get('nonce') ?? '');
+  approveNonces.delete(form.get('nonce') ?? '');
+  if (!entry || entry.request !== request || entry.expires < Date.now()) return sendPage(res, 403, 'This page has expired', '<p>Open the link from Claude again.</p>');
+  if (form.get('action') === 'deny') return sendPage(res, 200, 'Not connected', '<p>Nothing was approved. You can close this page.</p>');
+  if (form.get('action') !== 'approve') return sendPage(res, 400, 'Not approved', '<p>Start again from Claude.</p>');
+  if (Date.now() - entry.issuedAt < APPROVE_AFTER_MS) return showApprovePage(res, entry);
+  let next;
+  try {
+    next = await cloud.mcpApprove(request);
+  } catch (error) {
+    return sendApproveError(res, error);
+  }
+  // The continue URL carries a one-time secret: it goes to this browser and nowhere else, not even a log.
+  res.writeHead(303, { location: next, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+  return res.end();
+}
+
 const server = createServer(async (req, res) => {
   const send = (status, body) => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
   };
   try {
+    // The approve page is HTML and takes a form, so it has its own checks; the host check is the same.
+    if ([`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host) && /^\/mcp-approve(\?|$)/.test(req.url)) {
+      return await mcpApprove(req, res, new URL(req.url, `http://${req.headers.host}`));
+    }
     if (!isTrustedRequest(req)) return send(403, { error: 'Forbidden' });
     const url = new URL(req.url, `http://${req.headers.host}`);
     const icon = req.method === 'GET' && /^\/api\/icons\/([\w-]+)$/.exec(url.pathname);
