@@ -31,6 +31,9 @@ const TEAM_IN_DPA = '44444444-cccc-4333-8444-555555555555';
 const NO_TRANSCRIPT = '55555555-cccc-4333-8444-555555555555';
 const PARKED = '66666666-cccc-4333-8444-555555555555';
 const LIMITED = '77777777-cccc-4333-8444-555555555555';
+const BUSY = 'aaaaaaaa-cccc-4333-8444-555555555555';
+const TWICE = 'bbbbbbbb-cccc-4333-8444-555555555555';
+const LINKED = 'cccccccc-cccc-4333-8444-555555555555';
 
 let dir;
 let home;
@@ -86,19 +89,19 @@ function profile(name, pin) {
   return folder;
 }
 
-function session(folder, sessionId, cwd = work) {
+function session(folder, sessionId, cwd = work, status = 'idle') {
   const sleeper = spawn('sleep', ['300'], { stdio: 'ignore' });
   sleepers.push(sleeper);
   sleeperOf.set(sessionId, sleeper);
-  writeFileSync(join(folder, 'sessions', `${sleeper.pid}.json`), JSON.stringify({ pid: sleeper.pid, sessionId, cwd, status: 'idle', statusUpdatedAt: Date.now(), kind: 'interactive', entrypoint: 'cli' }));
+  writeFileSync(join(folder, 'sessions', `${sleeper.pid}.json`), JSON.stringify({ pid: sleeper.pid, sessionId, cwd, status, statusUpdatedAt: Date.now(), kind: 'interactive', entrypoint: 'cli' }));
 }
 
 const configOf = (name) => join(home, name === 'personal' ? '.claude' : `.claude-${name}`);
 const transcriptOf = (name, id, cwd = work) => join(configOf(name), 'projects', projectFolder(cwd), `${id}.jsonl`);
 
 /** A session with a made-up transcript, a subagent and a file history. */
-function sessionWithTranscript(name, id, cwd = work) {
-  session(configOf(name), id, cwd);
+function sessionWithTranscript(name, id, cwd = work, status = 'idle') {
+  session(configOf(name), id, cwd, status);
   mkdirSync(join(configOf(name), 'projects', projectFolder(cwd), id, 'subagents'), { recursive: true });
   writeFileSync(transcriptOf(name, id, cwd), `{"type":"user","sessionId":"${id}","message":{"role":"user","content":"made up"}}\n`);
   writeFileSync(join(configOf(name), 'projects', projectFolder(cwd), id, 'subagents', 'agent-a1.jsonl'), '{"type":"user"}\n');
@@ -131,6 +134,11 @@ before(async () => {
   sessionWithTranscript('team', TEAM_TO_MAX);
   sessionWithTranscript('team', TEAM_IN_DPA, join(dpa, 'repo'));
   session(configOf('max'), NO_TRANSCRIPT);
+  sessionWithTranscript('max', BUSY, work, 'busy');
+  sessionWithTranscript('max', TWICE);
+  // A session whose subagent folder holds a link: Roost does not copy it.
+  sessionWithTranscript('max', LINKED);
+  symlinkSync(join(dir, 'outside'), join(configOf('max'), 'projects', projectFolder(work), LINKED, 'subagents', 'agent-link.jsonl'));
   session(configOf('max'), LIMITED);
   // A personal session that Roost parked, snoozed until it is opened.
   mkdirSync(join(configOf('personal'), 'projects', projectFolder(work)), { recursive: true });
@@ -515,6 +523,15 @@ test('from a DPA account to one without needs the confirmation; DPA to DPA does 
 });
 
 test('a folder that requires a DPA takes no account without one, confirmed or not', async () => {
+  // The folder rule comes first: no confirmation is asked for a move that it refuses anyway.
+  const unconfirmed = await api(`/api/sessions/${TEAM_IN_DPA}/continue-on`, { account: 'max' });
+  assert.equal(unconfirmed.status, 409);
+  assert.equal(unconfirmed.body.confirm, undefined);
+  assert.match(unconfirmed.body.error, /requires an account with a DPA/);
+  for (const confirmDpaDowngrade of ['true', 1, 'yes']) {
+    const loose = await api(`/api/sessions/${PARKED_TEAM}/continue-on`, { account: 'agents', confirmDpaDowngrade });
+    assert.equal(loose.body.confirm, 'dpa', String(confirmDpaDowngrade));
+  }
   const refused = await api(`/api/sessions/${TEAM_IN_DPA}/continue-on`, { account: 'max', confirmDpaDowngrade: true });
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, /requires an account with a DPA/);
@@ -659,4 +676,34 @@ test('a reset time in Claude Code’s words is a moment in its zone, Amsterdam i
   assert.equal(iso(resetTime('3pm', winter, 'Europe/Amsterdam')), '2026-12-21T14:00:00.000Z');
   for (const words of ['3pm (Mars/Base)', 'soon', '13pm', 'Foo 3, 3pm']) assert.equal(resetTime(words, winter), null, words);
   assert.equal(limitMark("You've hit your limit · resets 3pm (Europe/Amsterdam)", winter).resetsAt, Date.parse('2026-12-21T14:00:00Z'));
+});
+
+test('a session in the middle of a turn is not stopped: the user ends the turn first', async () => {
+  const refused = await api(`/api/sessions/${BUSY}/continue-on`, { account: 'personal' });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /middle of a turn/);
+  assert.ok(alive(BUSY));
+  assert.ok(!existsSync(transcriptOf('personal', BUSY)));
+});
+
+test('two moves of one session at once: one moves it, the other is refused', async () => {
+  const answers = await Promise.all([api(`/api/sessions/${TWICE}/continue-on`, { account: 'personal' }), api(`/api/sessions/${TWICE}/continue-on`, { account: 'agents' })]);
+  assert.deepEqual(answers.map(({ status }) => status).sort(), [200, 409], JSON.stringify(answers.map(({ body }) => body.error)));
+  const [moved] = answers.filter(({ status }) => status === 200);
+  assert.ok(await stopped(TWICE));
+  const to = moved === answers[0] ? 'personal' : 'agents';
+  assert.ok(existsSync(transcriptOf(to, TWICE)));
+  assert.ok(!existsSync(transcriptOf(to === 'personal' ? 'agents' : 'personal', TWICE)));
+});
+
+test('a copy that fails brings the session back on its own account, and the target has no transcript', async () => {
+  const failed = await api(`/api/sessions/${LINKED}/continue-on`, { account: 'personal' });
+  assert.equal(failed.status, 500);
+  assert.match(failed.body.error, /is a link .*so it resumed it on max/);
+  assert.ok(await stopped(LINKED));
+  await startedWhen((commands) => commands.includes(`cd '${work}' && exec /bin/bash '${CLAUDE_ON}' '${configOf('max')}' --resume '${LINKED}'`));
+  assert.ok(!existsSync(transcriptOf('personal', LINKED)));
+  assert.ok(!existsSync(join(configOf('personal'), 'projects', projectFolder(work), LINKED)));
+  const snapshot = await snapshotWhen((body) => tile(body, LINKED)?.parked);
+  assert.equal(tile(snapshot, LINKED).account.name, 'max');
 });

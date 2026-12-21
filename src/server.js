@@ -134,10 +134,10 @@ const SEEN_EVERY_MS = 3600_000;
 let prunedAt = 0;
 
 /**
- * Closes a snoozed, idle session and its window. The tile stays, and the session resumes when the snooze ends. `move`
- * goes into the parked record: Continue On parks a session on the account it moves to. Returns whether it stopped.
+ * Closes a snoozed, idle session and its window. The tile stays, and the session resumes when the snooze ends. `extra`
+ * goes into the parked record, such as Continue On's resumedAt. Returns whether it stopped.
  */
-async function park(session, processes, move = null) {
+async function park(session, processes, extra = null) {
   const { id, file } = session;
   parking.add(id);
   try {
@@ -145,7 +145,7 @@ async function park(session, processes, move = null) {
     // A session snoozed while Claude works stops mid-turn, so it resumes with the prompt to start that work again.
     const rearm = hadWork(file, processes) || file.status !== 'idle';
     // `pid`: a poll that listed the session just before the stop still shows this process live, which is not a return.
-    const parked = { cwd: file.cwd, account: file.roostAccount, pid: file.pid, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now(), ...move };
+    const parked = { cwd: file.cwd, account: file.roostAccount, pid: file.pid, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now(), ...extra };
     store.update(id, { parked });
     await store.save();
     if (!(await stopSession(file.pid, shells))) {
@@ -154,7 +154,8 @@ async function park(session, processes, move = null) {
       await store.save();
       return false;
     }
-    await adapterOf(session).close?.(session);
+    // The session has stopped: a window that does not close leaves its parked record as it is.
+    await Promise.resolve(adapterOf(session).close?.(session)).catch((error) => console.error(`park: close: ${error.message}`));
     cached = null;
     return true;
   } finally {
@@ -250,13 +251,29 @@ async function quitSession(id) {
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
+// Sessions that Continue On moves now: one move at a time.
+const moving = new Set();
+
 /**
  * Continue On: ends the session on its account and resumes the same conversation on another one, in the same folder.
- * Its transcript is copied into the other profile first; the original stays. A move from an account with a DPA to one
- * without needs `confirmDpaDowngrade`, and a folder that requires a DPA takes no account without one, confirmed or not.
+ * Its transcript is copied into the other profile first; the original stays. A folder that requires a DPA takes no
+ * account without one, and a move from an account with a DPA to one without needs `confirmDpaDowngrade: true`.
  */
-async function continueOn(id, { account, confirmDpaDowngrade } = {}) {
+async function continueOn(id, body) {
+  const { account, confirmDpaDowngrade } = body ?? {};
+  if (!SESSION_ID.test(id)) return { status: 404, body: { error: 'Not found' } };
   if (typeof account !== 'string' || !LOGIN_NAME.test(account)) return { status: 400, body: { error: 'Bad account' } };
+  if (moving.has(id) || parking.has(id) || resuming.has(id)) return { status: 409, body: { error: 'Roost is closing, opening or moving this session already.' } };
+  moving.add(id);
+  try {
+    return await moveSession(id, account, confirmDpaDowngrade === true);
+  } finally {
+    moving.delete(id);
+  }
+}
+
+async function moveSession(id, account, confirmed) {
+  // The pins as they are now: a login can have moved to another plan.
   const profiles = await listProfiles();
   const target = profiles.find(({ name }) => name === account);
   if (!target) return { status: 400, body: { error: `There is no Claude account called ${account} on this Mac.` } };
@@ -266,40 +283,41 @@ async function continueOn(id, { account, confirmDpaDowngrade } = {}) {
   const parked = !running && saved.parked ? saved.parked : null;
   if (!parked && (!running || running.adapter !== main.name || running.file.pid == null)) return { status: 404, body: { error: 'Only a Claude Code session in a Terminal window, tmux or a screen can continue on another account.' } };
   if (running?.handle?.jobId) return { status: 409, body: { error: 'A background session cannot continue on another account: attach to it, or stop it and resume it there.' } };
+  // A stop mid-turn would lose the turn: the user ends it first.
+  if (running && ['busy', 'waiting'].includes(running.file.status)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session. Continue On once the turn has ended, or press Esc in the session first.' } };
   const from = (running ? running.file.roostAccount : parked.account) ?? PERSONAL;
   const cwd = running ? running.file.cwd : parked.cwd;
   if (from === account) return { status: 400, body: { error: `This session runs on ${account} already.` } };
   const source = profiles.find(({ name }) => name === from);
   if (!source) return { status: 409, body: { error: `The account this session ran on, ${from}, is no longer on this Mac.` } };
-  if (source.dpa && !target.dpa && confirmDpaDowngrade !== true) {
-    return { status: 409, body: { confirm: 'dpa', error: `${from} has a DPA and ${account} has none. Confirm that this conversation, with the files Claude read in it, moves from ${from} to ${account}.` } };
-  }
   if (!(await isFolder(cwd))) return { status: 409, body: { error: `The session's folder ${cwd} is not there.` } };
+  // The folder rule first: no confirmation overrides it.
   const why = await refusal(target, cwd, store.state.dpaFolders);
   if (why) return { status: 409, body: { error: why } };
+  if (source.dpa && !target.dpa && !confirmed) {
+    return { status: 409, body: { confirm: 'dpa', error: `${from} has a DPA and ${account} has none. Confirm that this conversation, with the files Claude read in it, moves from ${from} to ${account}.` } };
+  }
   const folder = await findTranscript(configDirOf(source), id, cwd);
   if (!folder) return { status: 409, body: { error: `Roost found no transcript of this session in ${join(configDirOf(source), 'projects')}, so it cannot move it.` } };
 
-  // The poll resumes a parked session by itself: not before the copy is there.
-  const move = { account, from, resumedAt: Date.now() };
+  // Parked on its own account until the copy is there, so a crash in between brings it back where it was; `resumedAt`
+  // keeps the poll from resuming it during the copy.
   if (running) {
-    if (!(await park(running, processes, move))) return { status: 409, body: { error: 'Claude did not stop, so the session stays on its account.' } };
+    if (!(await park(running, processes, { resumedAt: Date.now() }))) return { status: 409, body: { error: 'Claude did not stop, so the session stays on its account.' } };
   } else {
-    store.update(id, { parked: { ...parked, ...move, attempts: 0 } });
+    store.update(id, { parked: { ...parked, resumedAt: Date.now(), attempts: 0 } });
   }
   // It moves to be used: a snooze ends, as with Open.
   store.update(id, { limit: null, snoozeUntil: null, awakeUntil: ruleSnoozeEnd(saved.snoozeRules, new Date()) });
   await store.save();
-  let copyError = null;
-  await copySession(configDirOf(source), configDirOf(target), folder, id).catch((error) => (copyError = error));
+  const copyError = await copySession(configDirOf(source), configDirOf(target), folder, id).then(() => null, (error) => error);
   if (copyError) {
-    // It comes back where it was.
-    store.update(id, { parked: { ...store.get(id).parked, account: from, from: null, resumedAt: null } });
-    await store.save();
     await resumeParked(id);
     cached = null;
     return { status: 500, body: { error: `Roost could not copy the session to ${account} (${copyError.message}), so it resumed it on ${from}.` } };
   }
+  store.update(id, { parked: { ...store.get(id).parked, account, from, attempts: 0 } });
+  await store.save();
   const bounds = await resumeParked(id);
   cached = null;
   if (bounds?.refused) return { status: 409, body: { error: bounds.refused } };
@@ -308,7 +326,8 @@ async function continueOn(id, { account, confirmDpaDowngrade } = {}) {
 }
 
 /** A turn that ended on a usage limit, from Roost's StopFailure hook: the tile shows it until the session works again. */
-async function markLimit(id, { message }) {
+async function markLimit(id, body) {
+  const message = body?.message;
   if (!SESSION_ID.test(id)) return { status: 404, body: { error: 'Not found' } };
   if (message != null && typeof message !== 'string') return { status: 400, body: { error: 'Bad message' } };
   store.update(id, { limit: limitMark(message, Date.now()) });
