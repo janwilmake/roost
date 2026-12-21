@@ -2,7 +2,7 @@
 // A circle where one person shares sessions is free, whoever watches. Once a second person or server shares, the circle
 // is a team: it is free for 7 days from then. After that, with BILLING=on, an unpaid team circle is locked: its members
 // still see who is in it, can stop sharing and can subscribe, but nothing is shared until an admin pays.
-// Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Vars: BILLING, CURRENCY, TEAM_MONTH_CENTS, TEAM_YEAR_CENTS, STRIPE_TAX.
+// Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET (Roost's own Stripe), STRIPE_WEBHOOK_SIGNING_SECRET (Firmkit's). Vars: BILLING, CURRENCY, TEAM_MONTH_CENTS, TEAM_YEAR_CENTS, STRIPE_TAX.
 
 export const TRIAL_MS = 7 * 24 * 3600_000;
 const STRIPE = 'https://api.stripe.com/v1';
@@ -31,11 +31,17 @@ export const SHARERS = "(SELECT COUNT(DISTINCT i.owner_id) FROM items i WHERE i.
 
 export const isLocked = (env, circle) => billingOf(env, circle).status === 'locked';
 
+/** Firmkit gives the preview a test key for its own Stripe (STRIPE_KEY, STRIPE_API_HOST); live uses Roost's own account. */
+const account = (env) => (env.STRIPE_KEY?.startsWith('opsk_test_')
+  ? { api: `https://${env.STRIPE_API_HOST}/v1`, key: env.STRIPE_KEY }
+  : { api: STRIPE, key: env.STRIPE_SECRET_KEY });
+
 export async function stripe(env, method, path, params) {
-  if (!env.STRIPE_SECRET_KEY) throw Object.assign(new Error('Payments are not set up yet.'), { status: 503 });
-  const response = await fetch(`${STRIPE}${path}`, {
+  const { api, key } = account(env);
+  if (!key) throw Object.assign(new Error('Payments are not set up yet.'), { status: 503 });
+  const response = await fetch(`${api}${path}`, {
     method,
-    headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'content-type': 'application/x-www-form-urlencoded', 'stripe-version': '2024-06-20' },
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/x-www-form-urlencoded', 'stripe-version': '2024-06-20' },
     body: params ? form(params).toString() : undefined,
   });
   const body = await response.json();
@@ -98,7 +104,7 @@ export async function portal(env, circle, origin) {
 /** After someone joins or leaves: the subscription counts the members. */
 export async function syncSeats(env, db, circleId) {
   const circle = await db.prepare('SELECT stripe_subscription FROM circles WHERE id = ?').bind(circleId).first();
-  if (!circle?.stripe_subscription || !env.STRIPE_SECRET_KEY) return;
+  if (!circle?.stripe_subscription || !account(env).key) return;
   try {
     const subscription = await stripe(env, 'GET', `/subscriptions/${circle.stripe_subscription}`);
     const item = subscription.items.data[0];
@@ -113,7 +119,13 @@ export async function syncSeats(env, db, circleId) {
 /** Stripe's events about subscriptions, checked against the signing secret. */
 export async function webhook(request, env, db) {
   const payload = await request.text();
-  if (!env.STRIPE_WEBHOOK_SECRET || !(await verifySignature(payload, request.headers.get('stripe-signature') ?? '', env.STRIPE_WEBHOOK_SECRET))) {
+  // Events come from both Stripe accounts while subscriptions run on both
+  const signature = request.headers.get('stripe-signature') ?? '';
+  let valid = false;
+  for (const secret of [env.STRIPE_WEBHOOK_SIGNING_SECRET, env.STRIPE_WEBHOOK_SECRET]) {
+    if (secret) valid ||= await verifySignature(payload, signature, secret);
+  }
+  if (!valid) {
     throw Object.assign(new Error('Bad signature.'), { status: 400 });
   }
   const event = JSON.parse(payload);
