@@ -2366,7 +2366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let ask = NSAlert()
         ask.messageText = "Continue “\(face.title)” in \(app)?"
-        ask.informativeText = "Roost starts a new \(app) session in the same folder, with this session's handoff brief as its first prompt. Without a brief from after the last turn, Roost first asks this session to write one, and waits up to 3 minutes. This session keeps running."
+        ask.informativeText = "Roost starts a new \(app) session in the same folder, with this session's handoff brief as its first prompt. Without a brief from after the last turn, Roost first asks this session to write one, and waits up to a minute and a half for it. This session keeps running."
         ask.addButton(withTitle: "Continue in \(app)")
         ask.addButton(withTitle: "Cancel")
         guard ask.runModal() == .alertFirstButtonReturn else { return }
@@ -2381,8 +2381,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard warn.runModal() == .alertSecondButtonReturn else { return }
             body["confirmDpaDowngrade"] = true
         }
-        call("api/sessions/\(face.id)/continue-on", body, timeout: 240) { [weak self] root in
-            if let message = root["message"] as? String { self?.tell("\(app) started", message) }
+        // The server answers within 90 s: with no brief by then, it says to try again once the session has written it.
+        call("api/sessions/\(face.id)/continue-on", body, timeout: 120) { [weak self] root in
+            guard let message = root["message"] as? String else { return }
+            self?.tell(root["asked"] as? Bool == true ? "Roost asked for a handoff brief" : "\(app) started", message)
         }
     }
 

@@ -51,8 +51,8 @@ const TRANSCRIPT_TAIL = 256 * 1024;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY = 1024 * 1024;
 const FLASH_WAIT_MS = 25_000;
-// How long Continue On waits for a session to write the handoff brief it asked for.
-const BRIEF_WAIT_MS = Number(process.env.ROOST_BRIEF_WAIT_MS ?? 180_000);
+// How long Continue On waits for a session to write the handoff brief it asked for: well within the strip's 120 seconds.
+const BRIEF_WAIT_MS = Number(process.env.ROOST_BRIEF_WAIT_MS ?? 90_000);
 const flashWaiters = new Set();
 
 const store = await openStore(HOME);
@@ -279,8 +279,10 @@ async function continueOn(id, body) {
 
 /**
  * Continue On ▸ another app: a new session of that app in the same folder, which starts from this session's handoff
- * brief. A brief that is missing or older than the last turn is asked for first, through Send. The app counts as one
- * without a DPA. This session keeps running in its own app.
+ * brief. A brief that is missing or older than the last turn is asked for first, through Send; when none comes within
+ * BRIEF_WAIT_MS, it answers 202 with `asked`, and Continue On again takes the brief. The app counts as one without a
+ * DPA: a folder that requires one refuses it before anything else, and a session on an account with a DPA needs
+ * `confirmDpaDowngrade: true` once nothing else stands in the way. This session keeps running in its own app.
  */
 async function continueInApp(id, via, startId, confirmed) {
   if (typeof via !== 'string' || typeof startId !== 'string') return { status: 400, body: { error: 'Bad app' } };
@@ -299,19 +301,21 @@ async function continueInApp(id, via, startId, confirmed) {
     if (!file.cwd || !(await isFolder(file.cwd))) return { status: 409, body: { error: 'This session has no folder to continue in.' } };
     const refused = await otherAppRefusal(file.cwd);
     if (refused) return { status: 409, body: { error: refused } };
+    if (session && isWorking(session.file)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session. Continue once the turn has ended.' } };
+    let brief = saved.brief;
+    const current = briefIsCurrent(brief, file);
+    if (!current && !(session && canSend(session))) return { status: 409, body: { error: 'This session has no handoff brief from after its last turn, and Roost cannot ask it for one. Ask it to write its handoff brief, then try again.' } };
     const account = file.roostAccount ? accountOf(file.roostAccount, await listProfiles()) : null;
     if (account?.dpa && !confirmed) {
       return { status: 409, body: { confirm: 'dpa', error: `${account.name} has a DPA, and Roost cannot tell which account ${app} uses. Confirm that this session's handoff brief goes to ${app}.` } };
     }
-    if (session && isWorking(session.file)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session. Continue once the turn has ended.' } };
-    let brief = saved.brief;
-    if (!briefIsCurrent(brief, file)) {
-      if (!session || !canSend(session)) return { status: 409, body: { error: 'This session has no handoff brief from after its last turn, and Roost cannot ask it for one. Ask it to write its handoff brief, then try again.' } };
+    if (!current) {
       const asked = Date.now();
       const sendError = await adapterOf(session).sendText(session, BRIEF_PROMPT).then(() => null, (error) => error);
       if (sendError) return { status: 409, body: { error: sendError.message } };
       brief = await briefSince(id, asked);
-      if (!brief) return { status: 409, body: { error: `Roost asked this session for its handoff brief, and none came within ${Math.round(BRIEF_WAIT_MS / 1000)} seconds. Look at the session, then try again.` } };
+      // The strip waits 120 seconds for an answer: it gets one before that, and the session goes on writing.
+      if (!brief) return { status: 202, body: { asked: true, app, message: `Roost asked this session for its handoff brief, and it has not posted one yet. Continue On ▸ ${app} again once it has.` } };
     }
     const prompt = continueInPrompt(saved.title || saved.seenTitle || id.slice(0, 8), brief.text);
     // The file lets Codex read the prompt in its shell, without the prompt in the command.
@@ -323,10 +327,11 @@ async function continueInApp(id, via, startId, confirmed) {
       if (Array.isArray(bounds)) flashWindow(bounds);
       return { status: 200, body: { ok: true, app, clipboard: false } };
     }
-    const copied = await clipboard.copy(prompt).then(() => true, () => false);
+    // The app first: one that does not start leaves the clipboard as it was.
     const bounds = await start.run(file.cwd);
     if (Array.isArray(bounds)) flashWindow(bounds);
-    const where = copied ? 'so the brief is on the clipboard: paste it into the new session.' : `and Roost could not put the brief on the clipboard. It is in ${promptFile}.`;
+    const copied = await clipboard.copy(prompt).then(() => true, () => false);
+    const where = copied ? 'so Roost put the brief on the clipboard, in place of what was on it: paste it into the new session.' : `and Roost could not put the brief on the clipboard. It is in ${promptFile}.`;
     return { status: 200, body: { ok: true, app, clipboard: copied, message: `${app} takes no first prompt from Roost, ${where}` } };
   } finally {
     moving.delete(id);

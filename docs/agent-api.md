@@ -139,7 +139,7 @@ curl -s http://127.0.0.1:4777/api/overview | jq -r '.sessions[] | [.id, .app, .s
 
 ## Continue in another app
 
-`POST /api/sessions/<id>/continue-on` with `{"via": "<adapter>", "start": "<id>"}`, one of the `starts` of `GET /api/sessions` that has an `app`, starts a new session of that app in the session's folder, from its handoff brief. Without a current brief, Roost first asks the session for one and waits up to 3 minutes. Codex gets the brief as its first prompt, Claude Desktop in its prompt box, unsent; T3 Code takes none, so Roost puts it on the clipboard and says so in `message`. A folder that requires a DPA refuses every other app, and a session on an account with a DPA needs `"confirmDpaDowngrade": true`. The session itself keeps running.
+`POST /api/sessions/<id>/continue-on` with `{"via": "<adapter>", "start": "<id>"}`, one of the `starts` of `GET /api/sessions` that has an `app`, starts a new session of that app in the session's folder, from its handoff brief. Without a current brief, Roost first asks the session for one and waits up to 90 seconds; when none comes by then, it answers 202 with `asked: true`, and the same request again, once the session has posted its brief, starts the app. Codex gets the brief as its first prompt, Claude Desktop in its prompt box, unsent; T3 Code takes none, so Roost puts it on the clipboard, in place of what was on it, and says so in `message`. A folder that requires a DPA refuses every other app, and a session on an account with a DPA needs `"confirmDpaDowngrade": true`. The session itself keeps running.
 
 ## Set a session's picture
 

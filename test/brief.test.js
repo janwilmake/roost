@@ -422,7 +422,8 @@ test('Continue On ▸ another app: the app gets the brief as its first prompt, o
   // T3 Code takes no first prompt: it is on the clipboard, and the answer says so.
   const t3 = await api(`/api/sessions/${SCREENED}/continue-on`, { via: 't3', start: 'new' });
   assert.equal(t3.status, 200);
-  assert.deepEqual([t3.body.clipboard, /on the clipboard/.test(t3.body.message)], [true, true]);
+  // It says that the clipboard held something else before.
+  assert.deepEqual([t3.body.clipboard, /on the clipboard, in place of what was on it/.test(t3.body.message)], [true, true]);
   assert.equal(readFileSync(logs.clipboard, 'utf8'), prompt);
   assert.equal(JSON.parse(lines(logs.t3).at(-1))[2], work);
 
@@ -439,7 +440,15 @@ test('Continue On ▸ another app is refused in a folder that requires a DPA, an
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, /requires a Claude account with a DPA/);
 
+  // A folder that refuses the app anyway asks no confirmation first, and the confirmation is only a literal true.
+  const inDpa = await api(`/api/sessions/${IN_DPA}/continue-on`, { via: 'codex', start: 'new' });
+  assert.deepEqual([inDpa.status, inDpa.body.confirm], [409, undefined]);
+  // A session that cannot continue now, for another reason, asks none either.
+  assert.match((await api(`/api/sessions/${TEAM}/continue-on`, { via: 'desktop', start: 'new' })).body.error, /cannot ask it for one/);
   assert.equal((await api(`/api/sessions/${TEAM}/brief`, { brief: BRIEF })).status, 200);
+  for (const confirmDpaDowngrade of ['true', 1, {}, [true]]) {
+    assert.equal((await api(`/api/sessions/${TEAM}/continue-on`, { via: 'desktop', start: 'new', confirmDpaDowngrade })).body.confirm, 'dpa', JSON.stringify(confirmDpaDowngrade));
+  }
   const ask = await api(`/api/sessions/${TEAM}/continue-on`, { via: 'desktop', start: 'new' });
   assert.deepEqual([ask.status, ask.body.confirm], [409, 'dpa']);
   assert.deepEqual(lines(logs.desktop), []);
@@ -461,12 +470,18 @@ test('Continue On ▸ another app asks the session for its brief when it has non
   assert.equal(lines(logs.codex).length, 2);
   assert.ok(readFileSync(join(roostHome, 'briefs', `${SCREENED}.md`), 'utf8').endsWith('## Goal\nThe new one.'));
 
-  // No brief comes: the answer says so, and nothing starts.
+  // No brief comes in time: the answer comes well within the strip's 120 seconds, says to try again, and nothing starts.
   assert.equal((await api(`/api/sessions/${SCREENED}/brief`, { brief: null })).status, 200);
   const late = await api(`/api/sessions/${SCREENED}/continue-on`, { via: 'codex', start: 'new' });
-  assert.equal(late.status, 409);
-  assert.match(late.body.error, /none came within 2 seconds/);
+  assert.deepEqual([late.status, late.body.asked], [202, true]);
+  assert.match(late.body.message, /has not posted one yet\. Continue On ▸ Codex again once it has/);
+  assert.equal(lines(logs.codex).length, 2);
+  // Once the brief is there, Continue On again starts the app from it.
+  assert.equal((await api(`/api/sessions/${SCREENED}/brief`, { brief: '## Goal\nThe late one.' })).status, 200);
+  assert.equal((await api(`/api/sessions/${SCREENED}/continue-on`, { via: 'codex', start: 'new' })).status, 200);
+  assert.equal(lines(logs.codex).length, 3);
+  assert.ok(readFileSync(join(roostHome, 'briefs', `${SCREENED}.md`), 'utf8').endsWith('## Goal\nThe late one.'));
   // A session Roost cannot type into, without a brief: it says what to do.
   assert.match((await api(`/api/sessions/${PLAIN}/continue-on`, { via: 'codex', start: 'new' })).body.error, /cannot ask it for one/);
-  assert.equal(lines(logs.codex).length, 2);
+  assert.equal(lines(logs.codex).length, 3);
 });
