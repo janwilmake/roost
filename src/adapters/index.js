@@ -1,11 +1,12 @@
 // The adapters: each one shows sessions in one interface, and Roost talks to a session through the adapter that lists it.
 //
 // An adapter has a name and three jobs:
-// - list(shared, { fresh }): its live sessions. `shared` is a promise of { claude, processes }, the live Claude session
-//   files and the parsed `ps`, which Roost reads once for every adapter. `fresh` reads the windows again.
+// - list(shared, { fresh }): its live sessions, as { entries, windows }. `shared` is a promise of { claude, processes }, the
+//   live Claude session files and the parsed `ps`, which Roost reads once for every adapter. `fresh` reads the windows again.
+//   `windows` is optional and only the adapter reads it: Roost hands main's back to main in `held`.
 // - open(session, { quick }): brings the session to the front, or opens a window for it. Returns the window's bounds or null.
 // - refresh(held, options): restarts every session it holds (Terminal: Restart All Sessions). refreshPlan(held) says what
-//   that closes first. `held` is { sessions, processes, order, titleOf, hadWork }.
+//   that closes first. `held` is { sessions, windows, processes, order, titleOf, hadWork }.
 // And, where the interface allows it: paint, sendText, close, quit, start, resume, expire.
 //
 // A live entry is { id, adapter, file, handle, title, screenName, openable, front, ownWindow, parkable }. `id` is a Claude

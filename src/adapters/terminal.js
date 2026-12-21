@@ -66,8 +66,6 @@ export function createTerminal(app = terminalApp) {
   let tabList = null;
   let tabListAt = 0;
   let tabListLoading = null;
-  // The tabs of the last fresh list: a restart also closes the other tabs that run something.
-  let freshTabs = [];
   // What each tab was last painted, by tty.
   const painted = new Map();
 
@@ -94,7 +92,8 @@ export function createTerminal(app = terminalApp) {
     return Promise.race([refreshTabs(), new Promise((resolve) => setTimeout(() => resolve(last), TABS_WAIT_MS))]);
   }
 
-  const scene = ({ sessions, processes, order, titleOf, hadWork }) => restartScene({ live: sessions, processes, tabs: freshTabs }, order, titleOf, hadWork);
+  // A restart also closes the other tabs that run something: `windows` is the tab list that `list` returned.
+  const scene = ({ sessions, windows, processes, order, titleOf, hadWork }) => restartScene({ live: sessions, processes, tabs: windows }, order, titleOf, hadWork);
 
   const adapter = {
     name: 'terminal',
@@ -104,20 +103,19 @@ export function createTerminal(app = terminalApp) {
     /**
      * Every live Claude session in `shared` (a promise, so the tab list loads meanwhile), where Terminal shows it.
      * `fresh` asks Terminal again instead of serving a list up to a second old. Two processes can resume one session:
-     * the entry in a tab wins.
+     * the entry in a tab wins. `windows` is every tab, for Restart All Sessions.
      */
     async list(shared, { fresh = false } = {}) {
       const [tabOutput, { claude, processes }] = await Promise.all([fresh ? refreshTabs() : currentTabs(), shared]);
       const { terminalFront, tabs } = terminalApp.parseTabs(tabOutput.stdout);
       adapter.failed = Boolean(tabOutput.failed);
-      if (fresh) freshTabs = tabs;
       const bySession = new Map();
       for (const file of claude) {
         const found = entry(file, locate(file.pid, processes, tabs, file.kind === 'bg' ? file.jobId : null), terminalFront);
         const kept = bySession.get(found.id);
         if (!kept || (!kept.handle.tab && found.handle.tab)) bySession.set(found.id, found);
       }
-      return [...bySession.values()];
+      return { entries: [...bySession.values()], windows: tabs };
     },
 
     /**

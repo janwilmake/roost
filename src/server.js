@@ -66,9 +66,10 @@ async function loadLive({ fresh = false } = {}) {
   const [lists, { processes }] = await Promise.all([Promise.all(adapters.map((adapter) => adapter.list(shared, { fresh }))), shared]);
   // One tile per session: the first adapter that lists it.
   const seen = new Set();
-  const live = lists.flat().filter(({ id }) => !seen.has(id) && seen.add(id));
+  const live = lists.flatMap(({ entries }) => entries).filter(({ id }) => !seen.has(id) && seen.add(id));
   known = new Map(live.map((session) => [session.id, session]));
-  return { live, processes, terminalFailed: adapters.some((adapter) => adapter.failed) };
+  // `windows`: main's own window list, which its refresh reads.
+  return { live, processes, windows: lists[adapters.indexOf(main)].windows, terminalFailed: adapters.some((adapter) => adapter.failed) };
 }
 
 /** A session with work that a stop ends: background shells, a wip mark, or open items in its notes. */
@@ -558,9 +559,9 @@ async function createTopic(body) {
 
 /** The sessions that the main adapter holds now, with what its refresh reads: processes, strip order, titles and work. */
 async function heldSessions() {
-  const { live, processes } = await loadLive({ fresh: true });
+  const { live, processes, windows } = await loadLive({ fresh: true });
   const titleOf = (id) => store.get(id).seenTitle || id.slice(0, 8);
-  return { sessions: live.filter(({ adapter }) => adapter === main.name), processes, order: store.state.order, titleOf, hadWork: (file) => hadWork(file) };
+  return { sessions: live.filter(({ adapter }) => adapter === main.name), windows, processes, order: store.state.order, titleOf, hadWork: (file) => hadWork(file) };
 }
 
 async function liveSessionIds() {

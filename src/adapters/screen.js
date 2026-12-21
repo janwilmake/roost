@@ -41,7 +41,7 @@ export const screen = {
         quittable: Boolean(screenName),
       });
     }
-    return [...bySession.values()];
+    return { entries: [...bySession.values()] };
   },
 
   async open({ handle }, { quick = false } = {}) {

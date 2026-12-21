@@ -123,8 +123,9 @@ test('terminal list: each session where locate found it, with its id, title and 
   ]);
   const terminal = terminalWith(output);
   const files = [file('plain', 10), file('cca', 52), file('job', 80, { kind: 'bg', jobId: 'e5469e7e' }), file('loose', 41)];
-  const live = await terminal.list(shared(rows, files));
+  const { entries: live, windows } = await terminal.list(shared(rows, files));
   const tabs = parseTabs(output).tabs;
+  assert.deepEqual(windows, tabs);
 
   assert.deepEqual(live.map(({ id, adapter }) => [id, adapter]), [['plain', 'terminal'], ['cca', 'terminal'], ['job', 'terminal'], ['loose', 'terminal']]);
   assert.deepEqual(live.map(({ handle }) => handle), [
@@ -147,11 +148,11 @@ test('terminal list: each session where locate found it, with its id, title and 
 });
 
 test('terminal list: the front tab is last while another app is in front, and a failed tab list says so', async () => {
-  const front = await terminalWith(tabOutput(false, [[1, 1, '/dev/ttys005', 'true', 'true', 'x']])).list(shared([[10, 1, 'ttys005', 'claude']], [file('a', 10)]));
+  const { entries: front } = await terminalWith(tabOutput(false, [[1, 1, '/dev/ttys005', 'true', 'true', 'x']])).list(shared([[10, 1, 'ttys005', 'claude']], [file('a', 10)]));
   assert.equal(front[0].front, 'last');
 
   const terminal = createTerminal({ ...terminalApp, listTabs: async () => Promise.reject(new Error('no Terminal')) });
-  const live = await terminal.list(shared([[10, 1, 'ttys005', 'claude']], [file('a', 10)]));
+  const { entries: live } = await terminal.list(shared([[10, 1, 'ttys005', 'claude']], [file('a', 10)]));
   assert.equal(terminal.failed, true);
   assert.deepEqual(live[0].handle, { tab: null, screenName: null, jobId: null });
 });
@@ -159,7 +160,7 @@ test('terminal list: the front tab is last while another app is in front, and a 
 test('terminal list: two processes that resume one session make one entry, the one in a tab', async () => {
   const rows = [[10, 1, 'ttys001', 'claude'], [11, 1, 'ttys002', 'claude'], [12, 1, 'ttys003', 'claude']];
   const output = tabOutput(true, [[1, 1, '/dev/ttys002', 'false', 'false', 'x']]);
-  const live = await terminalWith(output).list(shared(rows, [file('a', 10), file('b', 12), file('a', 11)]));
+  const { entries: live } = await terminalWith(output).list(shared(rows, [file('a', 10), file('b', 12), file('a', 11)]));
   assert.deepEqual(live.map(({ id, file: { pid } }) => [id, pid]), [['a', 11], ['b', 12]]);
 });
 
@@ -211,7 +212,7 @@ test('screen list: a session in a roost screen, a background job, and one in nei
     [90, 1, 'pts/2', 'claude'],
   ];
   const files = [file('s', 41), file('job', 80, { kind: 'bg', jobId: 'e5469e7e' }), file('ssh', 90), file('s', 90)];
-  const live = await screen.list(shared(rows, files));
+  const { entries: live } = await screen.list(shared(rows, files));
   assert.deepEqual(live.map(({ id, adapter, handle }) => [id, adapter, handle]), [
     ['s', 'screen', { screenName: 'roost-ebaa55e4', jobId: null }],
     ['job', 'screen', { screenName: null, jobId: 'e5469e7e' }],
