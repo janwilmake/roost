@@ -325,7 +325,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
   async function prepare(circleId, sessionId, { offerTo = null } = {}) {
     if (preparing.has(sessionId)) return;
     const { live } = await actions.liveSessions();
-    const running = live.find(({ file }) => file.sessionId === sessionId);
+    const running = live.find(({ id }) => id === sessionId);
     if (running && running.file.status !== 'idle') return 'busy'; // A turn finishes first; the next tick looks again.
     preparing.add(sessionId);
     try {
@@ -428,7 +428,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         // Only a session this computer published and still holds; that survives a restart of Roost.
         if (!saved.publishedPid || saved.handedOff) continue;
         // Only the process this Mac published: the taker's resumed copy has the same session id.
-        const running = live.find(({ file }) => file.sessionId === item.id && file.pid === saved.publishedPid);
+        const running = live.find(({ id, file }) => id === item.id && file.pid === saved.publishedPid);
         if (running) await actions.stopForHandoff(running).catch((error) => log(`stop ${item.id}: ${error.message}`));
         markHandedOff(item.id, item.owner);
       }
