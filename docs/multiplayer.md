@@ -44,6 +44,7 @@ A session handed to the host starts there at once only when a trusted member han
 | Part | What |
 |---|---|
 | `site/src/cloud.js` | the API on roostmac.com: accounts, circles, invites, items, handoffs, snapshots, transcripts, suggestions. D1 for the rows, KV for snapshots |
+| `site/src/mcp.js` | the Roost connector for claude.ai at roostmac.com/mcp: the `set_tile` tool, its OAuth sign-in (approved in Roost on the Mac), and `GET /api/cloud/tiles`, where the Mac picks the tiles up |
 | `src/seal.js` | AES-256-GCM with the circle key; the same file runs in Node and the browser (`site/public/seal.js`) |
 | `src/cloud.js` | sync in the Roost server: publish shared tiles, topics and layout; pull the circles; serve handoffs and suggestions |
 | `src/handoff.js` | build and restore a snapshot |
