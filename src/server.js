@@ -29,7 +29,7 @@ import {
 import { closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { shellChildren, stopSession } from './restart.js';
-import { adapterOf, adapters, browserOn, desktopOn, ICONS, isHeadless, main, mergeLists } from './adapters/index.js';
+import { adapterOf, adapters, browserOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses } from './adapters/shell.js';
 import { createCloud } from './cloud.js';
@@ -65,11 +65,14 @@ let styled = [];
  * The live sessions of every adapter. The live Claude session files and `ps` are read once, for all adapters, while each
  * adapter reads its own windows. `fresh` asks each adapter for a new window list.
  */
-/** The adapters that list sessions now: the browser only once the user turned it on, Claude Desktop once it is there. */
+/** The adapters that list sessions now: the browser only once the user turned it on, Claude Desktop and T3 Code once they are there. */
 function activeAdapters() {
   return adapters.filter(
     (adapter) =>
-      (adapter.name !== 'browser' || browserOn(store.state.browser)) && (adapter.name !== 'desktop' || desktopOn()) && (adapter.name !== 'mcp' || Object.keys(store.state.mcp ?? {}).length > 0),
+      (adapter.name !== 'browser' || browserOn(store.state.browser)) &&
+      (adapter.name !== 'desktop' || desktopOn()) &&
+      (adapter.name !== 't3' || t3On()) &&
+      (adapter.name !== 'mcp' || Object.keys(store.state.mcp ?? {}).length > 0),
   );
 }
 
@@ -646,8 +649,8 @@ async function resumeSession(id) {
 }
 
 /**
- * Starts a session in a folder through main, or one of another adapter's `starts`, such as a new chat in the browser or a
- * Claude Desktop session, which also takes the folder.
+ * Starts a session in a folder through main, or one of another adapter's `starts`, such as a new chat in the browser, or a
+ * Claude Desktop or T3 Code session, which also takes the folder.
  */
 async function startSession({ cwd, via, id }) {
   const goodFolder = async () => typeof cwd === 'string' && cwd.length <= 1024 && isAbsolute(cwd) && (await isFolder(cwd));

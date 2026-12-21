@@ -139,8 +139,9 @@ before(async () => {
       ROOST_BROWSER: '',
       ROOST_CLOUD: `http://127.0.0.1:${cloudPort}`,
       ROOST_TEST_BROWSER: browserFile,
-      // No Claude Desktop here: test/desktop.test.js has its own.
+      // No Claude Desktop or T3 Code here: test/desktop.test.js and test/t3.test.js have their own.
       ROOST_DESKTOP_DIR: join(dir, 'no-desktop'),
+      ROOST_T3_DIR: join(dir, 'no-t3'),
     },
     stdio: 'ignore',
   });

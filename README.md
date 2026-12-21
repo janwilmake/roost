@@ -1,14 +1,21 @@
 # Roost
 
-**Never leave an agent waiting.** Roost puts every Claude Code session on the edge of your screen as an app icon. A red dot means it needs you. One click brings its Terminal window to the front.
+**The Dock for your agents.** Roost puts every agent you run, in any app, on any model, on any machine, and your team's too, in one strip at the edge of your Mac's screen. A red dot means one waits for you. One click brings it forward. Never leave an agent waiting.
 
 ![Roost demo: hover, a click that brings a window forward, a topic, and a new session](docs/demo.gif)
 
-Roost reads the session files that Claude Code already writes, so you keep your terminal and your habits. Who it is for and why: [docs/positioning.md](docs/positioning.md).
+- **Every app:** Claude Code and Codex in Terminal and `screen`, Claude Desktop, T3 Code, Grok Bot, and claude.ai tabs in the browser. The + tile starts a session in any of them.
+- **Every agent:** Claude Code, Codex, Grok Bot and every agent T3 Code runs, side by side.
+- **Cloud sessions:** add the Roost connector once in claude.ai, and cloud sessions and chats get their own tile.
+- **Every machine:** your Linux servers run `roost-host`; a session on another machine opens through its Remote Control link.
+- **Every account:** each Claude login is labelled Team (with a DPA) or Personal. Continue On moves a session to another account or model, from its handoff brief.
+- **Your team:** watch a teammate's session, suggest a prompt, take it over, or hand yours on.
+
+Who Roost is for: [docs/positioning.md](docs/positioning.md). How it is built: [docs/vision.md](docs/vision.md).
 
 ## Mac
 
-Download the app from [roostmac.com](https://roostmac.com): open the DMG and drag Roost to Applications. You need a Mac with Apple Silicon, macOS 13 or later, and Claude Code in Terminal.app. On first launch, Roost offers to connect to Claude Code: it adds the `roost` skill and the picture hook, so sessions set their own pictures, notes and badges.
+Download the app from [roostmac.com](https://roostmac.com): open the DMG and drag Roost to Applications. You need a Mac with Apple Silicon and macOS 13 or later. On first launch, Roost offers to connect to Claude Code: it adds the `roost` skill and the picture hook, so sessions set their own pictures, notes and badges.
 
 How to use the strip: [docs/using-roost.md](docs/using-roost.md). To build the app yourself: [docs/install-from-source.md](docs/install-from-source.md).
 
@@ -84,9 +91,19 @@ Roost's server listens on `127.0.0.1:4777` only. Nothing leaves your computer un
 ## For developers
 
 - `src/server.js`: the server, on Mac and Linux. It reads `~/.claude/sessions/<pid>.json` and `ps`, and keeps titles, pictures, order and snoozes in `~/.roost/state.json`. The session files are an undocumented part of Claude Code: if the list goes empty after an update, look there first.
-- `src/adapters/`: one adapter per interface that shows sessions: Terminal.app (`terminal.js`) and a detached `screen` (`screen.js`). Each lists its live sessions, opens one, and restarts them; `index.js` describes the shape.
+- `src/adapters/`: one adapter per interface that shows sessions: Terminal.app (`terminal.js`), a detached `screen` (`screen.js`), claude.ai tabs in Chrome and Safari (`browser.js`), Claude Desktop (`desktop.js`), T3 Code (`t3.js`) and the Roost connector's cloud tiles (`mcp.js`). Each lists its sessions and opens one; `index.js` describes the shape.
 - `app/main.swift`: the Mac strip. `bin/roost-host.js`: the Linux server. `site/`: roostmac.com and the circles API.
 - The local API that sessions use: [docs/agent-api.md](docs/agent-api.md). Releases: [docs/release.md](docs/release.md).
 - `npm test` runs the tests. Settings for tests: `ROOST_PORT`, `ROOST_HOME`, `ROOST_SESSIONS_DIR`, `ROOST_HISTORY_FILE`, `ROOST_CLOUD` and `ROOST_HEADLESS=1`.
+
+## Add an adapter
+
+Roost shows an app's sessions through an adapter: a file in `src/adapters/` that lists the app's sessions, opens one, and can start a new one for the + menu. `src/adapters/index.js` describes the shape, and `desktop.js` is a short example to copy. We welcome a pull request for an app you use. These are the ones we'd like most:
+
+- **Grok Build** (was Cursor): its hooks (`sessionStart`, `stop`, `afterAgentResponse`, and `beforeShellExecution` asking for permission) can say when an agent works or waits. Its cloud agents come from its API.
+- **GitHub Copilot** (CLI and the Copilot app): sessions live in `~/.copilot/session-state/`, and it has hooks.
+- **OpenCode**: `opencode serve` lists sessions over HTTP, and its event stream says when one asks for permission.
+
+An adapter reads the app's own files or API and never writes to them. Add tests with made-up data in `test/`, like `test/desktop.test.js`.
 
 MIT license.
