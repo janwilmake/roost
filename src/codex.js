@@ -114,7 +114,7 @@ const isAlive = (pid) => {
  * Runs one hook event, the JSON that Codex sends on stdin: writes, or removes, the thread's file in `dir`. A new thread in a
  * terminal replaces the earlier thread of its process (/new, /clear), and the files of ended processes go.
  */
-export async function runHook(text, { dir = codexDir(), hookPid = process.ppid, psOutput = null, now = Date.now() } = {}) {
+export async function runHook(text, { dir = codexDir(), hookPid = process.ppid, psOutput = null, now = Date.now(), psTimeout = 2000 } = {}) {
   let input;
   try {
     input = JSON.parse(text);
@@ -131,7 +131,7 @@ export async function runHook(text, { dir = codexDir(), hookPid = process.ppid, 
   if (previous && input.hook_event_name !== 'SessionStart' && Number.isInteger(previous.pid) && isAlive(previous.pid)) {
     proc = { pid: previous.pid, startedMs: previous.startedAt, entrypoint: previous.entrypoint };
   } else {
-    processes = parseProcesses(psOutput ?? execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,tty=,lstart=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 2000 }));
+    processes = parseProcesses(psOutput ?? execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,tty=,lstart=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: psTimeout }));
     const found = codexProcess(processes, hookPid);
     if (!found) return;
     proc = { pid: found.pid, startedMs: found.startedMs, entrypoint: entrypointOf(found.command) };

@@ -450,7 +450,8 @@ function fakeCodex(path, args = []) {
   mkdirSync(join(path, '..'), { recursive: true });
   symlinkSync(process.execPath, path);
   const child = spawn(path, [`--import=${new URL('./fixtures/fake-codex.mjs', import.meta.url).pathname}`, '--eval=0', ...args], {
-    env: { ...cleanEnv(), HOME: join(dir, 'fakehome'), ROOST_HOME: join(dir, 'home') },
+    // The real hook gives up after 2 s, and the `ps` it runs can take longer while every test server runs one.
+    env: { ...cleanEnv(), HOME: join(dir, 'fakehome'), ROOST_HOME: join(dir, 'home'), ROOST_CODEX_HOOK_MS: '20000' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   let answered = 0;
