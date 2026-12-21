@@ -78,7 +78,7 @@ function fakeT3(folder, threads, root = mkdtempSync(join(tmpdir(), 'roost-t3-'))
   return { root, dir };
 }
 
-const ps = (rows) => parseProcesses(rows.map(([pid, ppid, command]) => `${pid} ${ppid} ?? Tue Nov 10 10:42:38 2026     ${command}`).join('\n'));
+const ps = (rows) => parseProcesses(rows.map(([pid, ppid, command, tty = '??']) => `${pid} ${ppid} ${tty} Tue Nov 10 10:42:38 2026     ${command}`).join('\n'));
 const sessionFile = (sessionId, pid, extra = {}) => ({ pid, sessionId, cwd: '/tmp', status: 'idle', statusUpdatedAt: Date.now(), kind: 'interactive', entrypoint: 'sdk-ts', ...extra });
 
 // --- parts ---
@@ -188,13 +188,16 @@ test('runsInT3: a Claude Code that T3\'s server runs through the Agent SDK; not 
     [40, 1, T3_SERVER],
     [50, 40, '/Users/me/.local/bin/claude --output-format stream-json'],
     [60, 1, 'claude'],
-    [70, 41, 'claude'],
-    [41, 40, '-zsh'],
+    [70, 41, 'claude', 'ttys009'],
+    [41, 40, '-zsh', 'ttys009'],
+    [42, 41, 'node my-agent.js', 'ttys009'],
+    [80, 42, 'claude --output-format stream-json', 'ttys009'],
   ]);
   assert.equal(runsInT3(sessionFile('a', 50), processes), true);
   assert.equal(runsInT3(sessionFile('b', 60), processes), false);
-  // Claude started in a terminal inside T3 is a CLI session.
+  // Claude started in a terminal inside T3 is a CLI session, and an Agent SDK program there is not T3's.
   assert.equal(runsInT3(sessionFile('c', 70, { entrypoint: 'cli' }), processes), false);
+  assert.equal(runsInT3(sessionFile('e', 80), processes), false);
   assert.equal(runsInT3(sessionFile('d', 99), processes), false);
 });
 

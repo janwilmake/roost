@@ -74,13 +74,17 @@ export function parseThread(row) {
   };
 }
 
-/** Whether T3 Code runs this process: a Claude Code that T3's server started through the Agent SDK. */
+/**
+ * Whether T3 Code runs this process: a Claude Code that T3's server started through the Agent SDK. It shares T3's
+ * terminal (none, for the app); a program in a terminal inside T3 has a terminal of its own, so it is not T3's.
+ */
 export function runsInT3(file, processes) {
   if (file?.entrypoint !== 'sdk-ts') return false;
+  const own = processes.get(file.pid);
   const seen = new Set();
-  for (let current = processes.get(file.pid); current && !seen.has(current.pid); current = processes.get(current.ppid)) {
+  for (let current = own; current && !seen.has(current.pid); current = processes.get(current.ppid)) {
     seen.add(current.pid);
-    if (T3_PROCESS.test(current.command)) return true;
+    if (T3_PROCESS.test(current.command)) return current.tty === own.tty;
   }
   return false;
 }
