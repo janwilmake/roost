@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { mergeLists } from '../src/adapters/index.js';
 import { screen } from '../src/adapters/screen.js';
-import { createT3, parseThread, runsInT3, t3Entry, t3Status, threadUrl } from '../src/adapters/t3.js';
+import { createT3, parseThread, readModes, runsInT3, t3Entry, t3Status, threadUrl } from '../src/adapters/t3.js';
 import { newThreadCommand, openUrlCommand } from '../src/adapters/t3-app.js';
 import { RECENT_MS } from '../src/adapters/desktop.js';
 import { parseProcesses } from '../src/sessions.js';
@@ -217,6 +217,31 @@ test('t3 list: running Claude threads, then the recent ones; one tile each, neve
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('t3 list: a database that T3 holds is read only through its WAL, never as it is', async () => {
+  assert.deepEqual(readModes(true), ['mode=ro']);
+  assert.deepEqual(readModes(false), ['mode=ro', 'immutable=1']);
+  const { root, dir } = fakeT3('/tmp', [thread(threadId('a'), { title: 'Old' })]);
+  const db = join(dir, 'userdata', 'statev2.sqlite');
+  // T3 at work: it holds the database, and its change is only in the WAL.
+  const holder = spawn('sqlite3', [db], { stdio: ['pipe', 'ignore', 'ignore'] });
+  try {
+    holder.stdin.write(`PRAGMA locking_mode=EXCLUSIVE;\nUPDATE orchestration_v2_projection_threads SET title = 'New';\n`);
+    for (let tries = 0; !existsSync(`${db}-wal`) && tries < 50; tries += 1) await wait(100);
+    await wait(300);
+    const t3 = createT3({ dir, app: {} });
+    const titles = async () => (await t3.list(Promise.resolve({ claude: [], processes: new Map() }))).entries.map(({ title }) => title);
+    // The database file alone has the old title: nothing is better than that.
+    assert.deepEqual(await titles(), []);
+    const exited = new Promise((resolve) => holder.once('exit', resolve));
+    holder.kill('SIGKILL');
+    await exited;
+    assert.deepEqual(await titles(), ['New']);
+  } finally {
+    holder.kill('SIGKILL');
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

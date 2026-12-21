@@ -135,16 +135,24 @@ export function t3Entry(thread, live, { scratch, environmentId, t3Running }) {
   };
 }
 
-/** Rows of a read-only query. A database that T3 has open is read through its WAL; one that it closed, as it is. */
-function query(db, sql) {
+/**
+ * How to open T3's database read-only, in order. Read-only, a database in WAL mode opens only while its -wal file is
+ * there, so while T3 runs. Without a -wal file T3 is closed and the database file holds everything, so it can be read as
+ * it is (`immutable=1`, no locks). With one, only through the WAL: read as it is, it would miss or tear T3's writes.
+ */
+export function readModes(walThere) {
+  return walThere ? ['mode=ro'] : ['mode=ro', 'immutable=1'];
+}
+
+/** Rows of a read-only query, in the first of `modes` that opens. */
+function query(db, sql, modes) {
   const read = (mode) =>
     new Promise((resolve, reject) =>
       execFile('sqlite3', ['-readonly', '-json', `${pathToFileURL(db).href}?${mode}`, sql], { maxBuffer: 32 * 1024 * 1024 }, (error, stdout) =>
         error ? reject(error) : resolve(stdout.trim() ? JSON.parse(stdout) : []),
       ),
     );
-  // Read-only, a database in WAL mode opens only while its -shm file is there, so while T3 runs.
-  return read('mode=ro').catch(() => read('immutable=1'));
+  return modes.reduce((rows, mode) => rows.catch(() => read(mode)), Promise.reject(new Error('unread')));
 }
 
 /** The T3 Code adapter. `dir` is T3's home (~/.t3); `app` opens t3code:// links and runs `t3 app`. */
@@ -162,7 +170,7 @@ export function createT3({ dir, app = t3App }) {
     const key = [info.mtimeMs, info.size, wal?.mtimeMs, wal?.size].join(':');
     if (cache?.key !== key) {
       // T3 can be in the middle of a write: try again at the next poll.
-      const rows = await query(db, THREADS).catch(() => null);
+      const rows = await query(db, THREADS, readModes(Boolean(wal))).catch(() => null);
       if (!rows) return cache?.threads ?? [];
       cache = { key, threads: rows.map(parseThread).filter(Boolean) };
     }
