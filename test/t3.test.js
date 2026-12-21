@@ -490,6 +490,12 @@ test('server: a click opens the thread in T3; the + menu starts one, in the fold
     [join(t3Home, 'bin', 't3'), 'app', project],
     [join(t3Home, 'bin', 't3'), 'app', join(t3Home, 'scratch')],
   ]);
+  // A start that fails answers with an error, and the server goes on.
+  const fails = join(dir, 't3-fails');
+  mkdirSync(fails);
+  const failed = await api('/api/start', { via: 't3', id: 'new', cwd: fails });
+  assert.deepEqual([failed.status, failed.body], [500, { error: 'The request failed.' }]);
+  assert.equal((await api('/api/health')).status, 200);
 });
 
 test('server: notes posted to the Claude session id land on the T3 tile; it is not quit, parked or handed over', async () => {
