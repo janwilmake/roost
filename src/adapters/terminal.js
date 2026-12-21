@@ -1,7 +1,7 @@
 // The Terminal adapter: a Claude session shows in a Terminal.app tab of its own, in a viewer tab of its detached `screen`
 // (a cca agent), or in a tab that attaches to its background job.
 import { restartAll, restartPlan, restartScene } from '../restart.js';
-import { findScreenName, quitClaude } from './screen.js';
+import { findScreenName, quitClaude } from './shell.js';
 import * as terminalApp from './terminal-app.js';
 
 const TABS_MAX_AGE_MS = 1000;

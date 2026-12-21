@@ -1,35 +1,10 @@
 // The screen adapter, for Roost without a screen on a server (roost-host) or with ROOST_HEADLESS=1: each session runs in a
 // detached `screen`, the way the cca agents do. Nothing here opens, focuses or paints a window; a teammate opens the session
 // through Watch or Take over.
-import { endWindow, restartAll, restartPlan, screenWindow, shellChildren, stopSession } from '../restart.js';
-import { quote, run, START_ARGS } from './shell.js';
-
-/** The detached `screen` that a process runs in: the name of the screen among its ancestors, or null. */
-export function findScreenName(pid, processes) {
-  const seen = new Set();
-  for (let current = processes.get(pid); current && !seen.has(current.pid); current = processes.get(current.ppid)) {
-    seen.add(current.pid);
-    // Anchored to the executable: a parent shell can mention `screen` in its own arguments.
-    const match = /^(?:\S*\/)?screen\s+(?:.*?\s)?-[a-z]*S\s+([\w.-]+)/i.exec(current.command);
-    if (match) return match[1];
-  }
-  return null;
-}
+import { restartAll, restartPlan } from '../restart.js';
+import { findScreenName, quitClaude, quote, run, START_ARGS } from './shell.js';
 
 const refused = (message) => Object.assign(new Error(message), { status: 409 });
-
-/**
- * Quit, for a session in a tab or in a screen: stops Claude and its background shells, then closes its window. A screen
- * that Roost started (roost-…) ends with its session. Another tool's screen, such as a cca agent's, may run a launcher
- * that keeps the window open after Claude, so that window ends too.
- */
-export async function quitClaude({ file, handle: { tab = null, screenName, jobId } }, processes, closeWindow) {
-  if (jobId || !(tab || screenName)) throw refused('Only a session in a Terminal tab or in a screen can be quit from Roost.');
-  const window = screenName && !screenName.startsWith('roost-') ? screenWindow(file.pid, processes) : [];
-  if (!(await stopSession(file.pid, shellChildren(file.pid, processes)))) throw refused('The session did not stop.');
-  if (window.length && !(await endWindow(window))) throw refused(`The session stopped, but its screen ${screenName} still runs.`);
-  await closeWindow();
-}
 
 /** Starts Claude in a detached screen named after the session, so Roost finds it like a cca agent. */
 async function startClaude(cwd, resumeId = '', args = START_ARGS, prompt = '') {
