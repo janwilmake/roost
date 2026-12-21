@@ -237,6 +237,16 @@ test('terminal and screen skip Claude Desktop\'s own process, also when the Desk
   assert.deepEqual((await screen.list(shared(rows, files))).entries.map(({ id }) => id), ['plain']);
 });
 
+test('terminal and screen skip the Claude Code that T3 Code runs, also when the T3 adapter is off; what runs in T3\'s terminal stays', async () => {
+  const t3 = '/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta) /Applications/T3 Code (Beta).app/Contents/Resources/app.asar/apps/server/dist/bin.mjs';
+  const rows = [[10, 1, 'ttys005', 'claude'], [40, 1, '??', t3], [20, 40, '??', 'claude --output-format stream-json'], [41, 40, 'ttys009', '-zsh'], [30, 41, 'ttys009', 'claude'], [42, 41, 'ttys009', 'node my-agent.js'], [31, 42, 'ttys009', 'claude --output-format stream-json']];
+  const files = [file('plain', 10), file('t3', 20, { entrypoint: 'sdk-ts' }), file('in-t3-terminal', 30, { entrypoint: 'cli' }), file('sdk-in-t3-terminal', 31, { entrypoint: 'sdk-ts' })];
+  const terminal = terminalWith(tabOutput(true, [[1, 1, '/dev/ttys005', 'true', 'true', '✳ Plain']]));
+  const shown = ['plain', 'in-t3-terminal', 'sdk-in-t3-terminal'];
+  assert.deepEqual((await terminal.list(shared(rows, files))).entries.map(({ id }) => id), shown);
+  assert.deepEqual((await screen.list(shared(rows, files))).entries.map(({ id }) => id), shown);
+});
+
 test('screen open: refuses, since there is no screen to show a window on', async () => {
   const session = (handle) => ({ id: 'a', adapter: 'screen', file: file('a', 10), handle: { screenName: null, jobId: null, ...handle } });
   await assert.rejects(screen.open(session({ screenName: 'roost-ebaa55e4' })), (error) => error.message === 'Roost runs without a screen here.' && error.status === undefined);
