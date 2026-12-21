@@ -37,6 +37,8 @@ You need Node 20 or later, `git`, `screen`, `jq`, `curl`, systemd, and Claude Co
 
    When a person in the circle already has the name you give, for example your own, the server joins as "<name>'s server". `node bin/roost-host.js name '<name>'` renames it later.
 
+   When the server is yours and Claude there runs under your claude.ai login, add `--mine` to `join`. For a server that already joined, run `node bin/roost-host.js mine '<your name>'` once. Then mark the server on your Mac: right-click one of its tiles, This Is Me on Another Machine. A click on its tile then opens the session in your browser while Remote Control is on there.
+
    Open `claude` once in each clone, so Claude trusts the repo before a handed session starts there.
 
 3. **Add the skill and the hook**, so sessions set their own title, notes and picture:

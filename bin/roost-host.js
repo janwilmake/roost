@@ -2,8 +2,13 @@
 // Roost without a strip, for a server such as the one that runs Cody: it shares the server's Claude sessions with your
 // circles, and takes over the sessions a teammate hands to it. The sessions run in detached `screen`s.
 //
-//   roost-host join <invite link> [--name Cody] [--no-auto-accept]   sign in as a bot account and join a circle; a name that a
-//                                                                     person in the circle has becomes "<name>'s server"
+//   roost-host join <invite link> [--name Cody] [--no-auto-accept] [--mine]
+//                                                                     sign in as a bot account and join a circle; a name that a
+//                                                                     person in the circle has becomes "<name>'s server";
+//                                                                     --mine: the one who sent the invite owns this server
+//   roost-host mine <member name or id>                                that member is this server's owner: their Mac and this
+//                                                                     server open each other's Remote Control sessions
+//   roost-host unmine <member name or id>                              undoes it
 //   roost-host name <name>                                             this host's name in the circles
 //   roost-host share <folder> <circle name or id> [...]                new sessions under the folder share with the circles
 //   roost-host topic <folder> <topic> [circle ...]                    sessions under the folder go into the topic, shared with the circles
@@ -47,7 +52,7 @@ async function connect() {
       signUp: (name, { bot }) => call('/api/cloud/signup', { name, bot }),
       previewInvite: (link) => call('/api/cloud/invite-preview', { link }),
       setName: (name) => call('/api/cloud/name', { name }),
-      join: async (link) => (await call('/api/cloud/join', { link })).circle,
+      join: async (link, { mine = false } = {}) => (await call('/api/cloud/join', { link, mine })).circle,
       setSettings: (patch) => call('/api/cloud/settings', patch),
       setFolderRule: (prefix, circles) => call('/api/cloud/folder-rule', { prefix, circles }),
       setPhoto: (photo) => call('/api/cloud/photo', { photo }),
@@ -84,16 +89,18 @@ WantedBy=default.target`);
   if (command === 'join') {
     const name = flag('--name') ?? 'Host';
     const noAccept = args.includes('--no-auto-accept');
+    const mine = args.includes('--mine');
     const link = args.find((arg) => !arg.startsWith('--'));
-    if (!link) return fail('Usage: roost-host join <invite link> [--name Cody]');
+    if (!link) return fail('Usage: roost-host join <invite link> [--name Cody] [--mine]');
     if (!(await cloud.status()).signedIn) {
       const { serverName } = await import('../src/cloud.js');
       await cloud.signUp(serverName(name, (await cloud.previewInvite(link)).members), { bot: true });
     }
-    const circle = await cloud.join(link);
+    const circle = await cloud.join(link, { mine });
     const status = await cloud.setSettings({ autoAccept: !noAccept });
     const from = status.acceptFrom.map((member) => member.name).join(', ');
-    return console.log(`Joined ${circle.name} as ${status.user.name}.${noAccept ? '' : ` Sessions that ${from || 'a trusted member'} hands to this host start here at once; add others with roost-host trust <name>.`}`);
+    const owner = mine ? ` ${status.mine.map((member) => member.name).join(', ') || 'Nobody'} owns this server.` : '';
+    return console.log(`Joined ${circle.name} as ${status.user.name}.${owner}${noAccept ? '' : ` Sessions that ${from || 'a trusted member'} hands to this host start here at once; add others with roost-host trust <name>.`}`);
   }
   if (command === 'share') {
     const [folder, ...names] = args;
@@ -144,16 +151,27 @@ WantedBy=default.target`);
     await cloud.setSettings({ acceptFrom: command === 'trust' ? [...ids, found[0].id] : ids });
     return console.log(command === 'trust' ? `Sessions that ${found[0].name} hands to this host now start here at once.` : `Sessions from ${found[0].name} now wait until someone takes them over here.`);
   }
+  if (command === 'mine' || command === 'unmine') {
+    const name = args.join(' ');
+    if (!name) return fail(`Usage: roost-host ${command} <member name or id>`);
+    const { members, mine } = await cloud.status();
+    const found = members.filter((member) => member.id === name || member.name.toLowerCase() === name.toLowerCase());
+    if (found.length !== 1) return fail(found.length ? `More than one member is called ${name}; use the id: ${found.map((member) => member.id).join(', ')}` : `No member ${name}. Members: ${members.map((member) => member.name).join(', ')}`);
+    const ids = mine.map((member) => member.id).filter((id) => id !== found[0].id);
+    await cloud.setSettings({ mine: command === 'mine' ? [...ids, found[0].id] : ids });
+    return console.log(command === 'mine' ? `${found[0].name} owns this server: their Mac opens its sessions in the browser while Remote Control is on. Mark this server on that Mac too: right-click its tile, This Is Me on Another Machine.` : `${found[0].name} no longer owns this server.`);
+  }
   if (command === 'status') {
     const status = await cloud.status();
     console.log(status.signedIn ? `Signed in to ${status.server} as ${status.user.name}${status.user.bot ? ' (bot)' : ''}.` : 'Not signed in. Run: roost-host join <invite link> --name <name>');
     for (const circle of status.known) console.log(`  circle ${circle.name} (${circle.id})`);
     for (const [key, path] of Object.entries(status.repos ?? {})) console.log(`  repo ${key} -> ${path}`);
     for (const rule of status.rules) console.log(`  ${rule.prefix} -> ${rule.circles.map((id) => status.known.find((circle) => circle.id === id)?.name ?? id).join(', ')}`);
+    console.log(`  owner: ${status.mine.map((member) => member.name).join(', ') || 'nobody (roost-host mine <name>)'}`);
     console.log(`  take sessions handed to it: ${status.autoAccept ? `yes, from ${status.acceptFrom.map((member) => member.name).join(', ') || 'nobody yet (roost-host trust <name>)'}` : 'no'}`);
     return;
   }
-  fail('Usage: roost-host join|name|trust|untrust|share|topic|photo|repo|status|run|unit');
+  fail('Usage: roost-host join|name|trust|untrust|mine|unmine|share|topic|photo|repo|status|run|unit');
 }
 
 function fail(message) {

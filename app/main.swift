@@ -185,6 +185,12 @@ struct Face {
     /// Your own take-over of a teammate's session: "waiting", "restoring", "need-repo" or "failed".
     let takeoverState: String?
     let takeoverError: String?
+    /// The session's page on claude.ai while Remote Control is on; for a remote tile, only on your own machines.
+    let rcUrl: String?
+    /// Your session on another machine without Remote Control, such as "Remote Control is off on Jan's server."
+    let rcOff: String?
+    /// Roost can type /remote-control into it.
+    let rcCanStart: Bool
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
@@ -229,11 +235,14 @@ struct Face {
         let takeover = json["takeover"] as? [String: Any]
         takeoverState = takeover?["state"] as? String
         takeoverError = takeover?["error"] as? String
+        rcUrl = json["rcUrl"] as? String
+        rcOff = json["rcOff"] as? String
+        rcCanStart = json["rcCanStart"] as? Bool ?? false
     }
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -250,7 +259,7 @@ struct Face {
         let ownerText = owner.map { "\($0.name)'s session" + (waitingOthers > 0 ? ", waiting on \($0.name): \(waitingOthers)" : "") } ?? ""
         let suggested = suggestions.isEmpty ? "" : "suggestions: \(suggestions.count)"
         let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
-        return [ownerText, status, handoff, suggested, teamText, repeats, folder, screenName ?? "", opened, noted]
+        return [ownerText, status, handoff, suggested, teamText, repeats, folder, screenName ?? "", opened, noted, rcOff ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -314,6 +323,10 @@ struct Person {
     let initials: String
     /// Their picture: an image data URL, or an emoji.
     let photo: String?
+    /// You on another machine, as you marked it: its Remote Control sessions open in your browser.
+    let mine: Bool
+    /// A server, or an account under your name: its tiles offer "This Is Me on Another Machine".
+    let maybeMine: Bool
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let name = json["name"] as? String else { return nil }
@@ -321,6 +334,8 @@ struct Person {
         self.name = name
         initials = json["initials"] as? String ?? String(name.prefix(1)).uppercased()
         photo = json["photo"] as? String
+        mine = json["mine"] as? Bool ?? false
+        maybeMine = json["maybeMine"] as? Bool ?? false
     }
 
     var image: NSImage? {
@@ -2227,6 +2242,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(snoozeForMenu(face, path: path))
         menu.addItem(.separator())
         menu.addItem(ActionItem("Open") { [weak self] in self?.post("\(path)/open") })
+        if face.rcUrl != nil {
+            menu.addItem(ActionItem("Open in Browser") { [weak self] in self?.call("\(path)/open", ["via": "browser"]) })
+        } else if face.rcCanStart {
+            // Types /remote-control into the session; the first time, Claude asks to confirm in its window.
+            menu.addItem(ActionItem("Turn On Remote Control") { [weak self] in self?.call("\(path)/remote-control") })
+        }
         menu.addItem(ActionItem("Rename…") { [weak self, weak view] in
             guard let self, let view else { return }
             self.askForText(face.title, placeholder: "Title", beside: view) { title in
@@ -2295,6 +2316,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Circles
 
     private var cloudCircles: [[String: Any]] { cloud["circles"] as? [[String: Any]] ?? [] }
+    private var mineIds: [String] { (cloud["mine"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String } }
+
+    /// Marks an account as you on another machine, or undoes it. Roost decides this by account, never by name.
+    private func mineItem(_ userId: String) -> NSMenuItem {
+        let isMine = mineIds.contains(userId)
+        let item = ActionItem("This Is Me on Another Machine") { [weak self] in
+            guard let self else { return }
+            self.call("api/cloud/settings", ["mine": self.mineIds.filter { $0 != userId } + (isMine ? [] : [userId])])
+        }
+        item.state = isMine ? .on : .off
+        return item
+    }
     private var myId: String? { (cloud["user"] as? [String: Any])?["id"] as? String }
 
     /// A teammate's session: watch it, take it over, or suggest a prompt to its owner.
@@ -2302,6 +2335,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let path = "api/sessions/\(face.id)"
         let owner = face.owner?.name ?? "the owner"
+        // Your own session on another machine: a click opens it in the browser while Remote Control is on there.
+        if face.rcUrl != nil {
+            menu.addItem(ActionItem("Open in Browser") { [weak self] in self?.call("\(path)/open") })
+        } else if let off = face.rcOff {
+            let item = NSMenuItem(title: off, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        if let person = face.owner, person.mine || person.maybeMine { menu.addItem(mineItem(person.id)) }
         menu.addItem(ActionItem("Watch") { [weak self] in self?.post("\(path)/watch") })
         switch face.takeoverState {
         case "need-repo":
@@ -2489,14 +2531,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !canTakeOver { title += " · watches" }
             if member["online"] as? Bool != true { title += " · offline" }
             let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            if admin && memberId != myId {
+            if memberId != myId {
                 let choices = NSMenu()
-                let toggle = ActionItem("Can Take Over") { [weak self] in
-                    self?.call("api/cloud/circles/\(id)/members/\(memberId)", ["permission": canTakeOver ? "watch" : "takeover"])
+                choices.addItem(mineItem(memberId))
+                if admin {
+                    let toggle = ActionItem("Can Take Over") { [weak self] in
+                        self?.call("api/cloud/circles/\(id)/members/\(memberId)", ["permission": canTakeOver ? "watch" : "takeover"])
+                    }
+                    toggle.state = canTakeOver ? .on : .off
+                    choices.addItem(toggle)
+                    choices.addItem(ActionItem("Remove from \(name)") { [weak self] in self?.call("api/cloud/circles/\(id)/members/\(memberId)/remove") })
                 }
-                toggle.state = canTakeOver ? .on : .off
-                choices.addItem(toggle)
-                choices.addItem(ActionItem("Remove from \(name)") { [weak self] in self?.call("api/cloud/circles/\(id)/members/\(memberId)/remove") })
                 row.submenu = choices
             } else {
                 row.isEnabled = false

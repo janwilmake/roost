@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { buildSnapshot, handoffPrompt, packSnapshot, repoOf, restoreSnapshot, transcriptPath, unpackSnapshot } from './handoff.js';
 import { hideSecrets } from './redact.js';
 import { newKey, openBytes, seal, sealBytes, unseal } from './seal.js';
+import { remoteControlUrl } from './adapters/browser.js';
 
 export const DEFAULT_SERVER = 'https://roostmac.com';
 
@@ -18,6 +19,15 @@ export function serverName(name, members) {
   const named = `${name.trim()}'s server`;
   return taken && named.length <= 60 ? named : name;
 }
+/**
+ * Whether two names are one person's: the same name, where "<name>'s server" counts as <name>. Anyone can take any name,
+ * so this only decides when Roost offers "This Is Me on Another Machine"; `mine` (user ids) decides.
+ */
+export function samePerson(a, b) {
+  const person = (name) => String(name ?? '').trim().toLowerCase().replace(/['’]s server$/, '');
+  return person(a) !== '' && person(a) === person(b);
+}
+
 const FORCE_AFTER_MS = 125_000;
 // How often at most an idle shared session is saved for a take-over while this computer sleeps.
 const BACKUP_EVERY_MS = 10 * 60_000;
@@ -111,7 +121,7 @@ export function effectiveOrder(order, layout, follow) {
 
 export async function createCloud({ home, store, projectsDir = join(homedir(), '.claude', 'projects'), actions, log = console.error }) {
   const file = join(home, 'cloud.json');
-  let config = { server: process.env.ROOST_CLOUD ?? DEFAULT_SERVER, user: null, token: null, circles: {}, rules: [], repos: {}, view: 'all', follow: true, autoAccept: false, acceptFrom: [] };
+  let config = { server: process.env.ROOST_CLOUD ?? DEFAULT_SERVER, user: null, token: null, circles: {}, rules: [], repos: {}, view: 'all', follow: true, autoAccept: false, acceptFrom: [], mine: [] };
   try {
     config = { ...config, ...JSON.parse(await readFile(file, 'utf8')) };
   } catch (error) {
@@ -253,7 +263,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     }
   }
 
-  function tilePayload(tile, circleId, sharedTopics) {
+  function tilePayload(tile, circleId, sharedTopics, ownHere) {
     return {
       v: 1,
       id: tile.id,
@@ -271,8 +281,13 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       since: tile.since,
       live: !tile.parked,
       repo: tile.repo ?? null,
+      // The Remote Control id, only for a circle where you are too on another machine: there it opens in your browser.
+      bridge: ownHere && tile.rcUrl ? tile.rcUrl.split('/').pop() : null,
     };
   }
+
+  /** Whether an account is you on another machine: one you marked as yours, by its user id, which a rename keeps. */
+  const isMine = (userId) => config.mine.includes(userId) && userId !== me();
 
   async function publish() {
     const mine = local.sessions.filter((tile) => !tile.remote && tile.cwd && !store.get(tile.id).handedOff);
@@ -287,9 +302,10 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     }
     for (const circleId of Object.keys(config.circles)) {
       if (!circles.has(circleId)) continue;
+      const ownHere = (circles.get(circleId).members ?? []).some((member) => isMine(member.id));
       for (const tile of mine) {
         const shared = shareOf(tile.id, tile.cwd).includes(circleId);
-        const ours = await put(circleId, 'session', tile.id, shared ? tilePayload(tile, circleId, sharedTopics) : null);
+        const ours = await put(circleId, 'session', tile.id, shared ? tilePayload(tile, circleId, sharedTopics, ownHere) : null);
         // The picture travels on its own, so a status change does not send it again.
         if (ours) await put(circleId, 'photo', tile.id, shared && tile.photo ? { v: 1, photo: tile.photo } : null);
         // Only a session the circle holds as this user's counts as published: handoffs() may stop it once it is not.
@@ -555,6 +571,11 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         const stuck = job?.state === 'need-repo' || job?.state === 'failed';
         const status = stuck ? 'needs-me' : job ? 'working' : waiting > 0 ? 'needs-me' : ['working', 'wip', 'shell'].includes(data.status) ? data.status : 'quiet';
         const snapshot = (circle.snapshots ?? []).find((candidate) => candidate.session === item.id);
+        // Your own session on another machine opens in your browser while Remote Control is on there.
+        const ownerMember = circle.members?.find((member) => member.id === item.owner);
+        const own = isMine(item.owner) && data.live !== false;
+        const rcUrl = own ? remoteControlUrl(data.bridge) : null;
+        const machine = ownerMember?.bot ? ownerName : 'your other Mac';
         tiles.set(item.id, {
           id: item.id,
           pid: null,
@@ -591,12 +612,23 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
           front: null,
           remote: true,
           circle: circle.id,
-          owner: { id: item.owner, name: ownerName, initials: initials(ownerName), photo: circle.members?.find((member) => member.id === item.owner)?.photo ?? null },
+          owner: {
+            id: item.owner,
+            name: ownerName,
+            initials: initials(ownerName),
+            photo: ownerMember?.photo ?? null,
+            mine: isMine(item.owner),
+            // A server or an account under your name: the tile offers "This Is Me on Another Machine".
+            maybeMine: !isMine(item.owner) && Boolean(ownerMember?.bot || samePerson(ownerName, config.user?.name)),
+          },
           canTakeOver: circle.permission === 'takeover' && Boolean(data.repo),
           live: data.live !== false,
           handoff: handoff ? { state: handoff.state, toMe: handoff.to === me(), offered: handoff.offered, by: memberName(circle, handoff.to) } : null,
           takeover: job ? { state: job.state, error: job.error, repo: job.repo?.url ?? null } : null,
           snapshotAt: snapshot?.at ?? null,
+          rcUrl,
+          // Why a click opens Watch and not the session itself.
+          rcOff: own && !rcUrl ? `Remote Control is off on ${machine}.` : null,
         });
       }
     }
@@ -667,12 +699,14 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     return inviteLink(circleId, result.invite);
   }
 
-  async function joinCircle(link) {
+  /** Joins a circle. `mine`: the one who sent the invite is you, such as on your own server. */
+  async function joinCircle(link, { mine = false } = {}) {
     const { invite: token, key } = parseInvite(link);
     const { circle, by } = await api('POST', 'join', { body: { invite: token } });
     config.circles[circle.id] = { key, name: circle.name };
     // The one who sent the invite is the first person a host takes sessions from without asking.
     if (by && !config.acceptFrom.includes(by)) config.acceptFrom.push(by);
+    if (mine && by && !config.mine.includes(by)) config.mine.push(by);
     config.follow = true;
     await save();
     await tick();
@@ -769,6 +803,11 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
     if ('acceptFrom' in patch) {
       if (!Array.isArray(patch.acceptFrom) || patch.acceptFrom.some((id) => typeof id !== 'string')) throw Object.assign(new Error('Bad acceptFrom'), { status: 400 });
       config.acceptFrom = [...new Set(patch.acceptFrom)];
+    }
+    // The accounts that are you on another machine: their Remote Control sessions open in your browser.
+    if ('mine' in patch) {
+      if (!Array.isArray(patch.mine) || patch.mine.some((id) => typeof id !== 'string')) throw Object.assign(new Error('Bad mine'), { status: 400 });
+      config.mine = [...new Set(patch.mine)];
     }
     if (patch.unhide === true) {
       store.state.hidden = [];
@@ -870,6 +909,7 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       })(),
       autoAccept: config.autoAccept,
       acceptFrom: config.acceptFrom.map((id) => ({ id, name: [...circles.values()].map((circle) => circle.members?.find((member) => member.id === id)?.name).find(Boolean) ?? id })),
+      mine: config.mine.map((id) => ({ id, name: [...circles.values()].map((circle) => circle.members?.find((member) => member.id === id)?.name).find(Boolean) ?? id })),
       members: [...new Map([...circles.values()].flatMap((circle) => circle.members ?? []).map((member) => [member.id, member.name])).entries()].map(([id, name]) => ({ id, name })),
       hidden: (store.state.hidden ?? []).length,
       error: lastError,
@@ -878,5 +918,8 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   const remoteIds = () => [...remoteTiles().keys()];
 
-  return { tick, decorate, status, signUp, previewInvite, setName, setPhoto, createCircle, shareStrip, setTranscripts, removeMember, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, signedIn, circlesForFolder };
+  /** Your sessions on other machines that have Remote Control on: session id -> its Remote Control id. */
+  const remoteBridges = () => new Map([...remoteTiles().values()].filter((tile) => tile.rcUrl).map((tile) => [tile.id, tile.rcUrl.split('/').pop()]));
+
+  return { tick, decorate, status, signUp, previewInvite, setName, setPhoto, createCircle, shareStrip, setTranscripts, removeMember, invite, billing, join: joinCircle, leave, setMember, setSettings, setFolderRule, takeOver, cancelTakeOver, handTo, suggest, answerSuggestion, watchLink, remoteIds, remoteBridges, signedIn, circlesForFolder };
 }
