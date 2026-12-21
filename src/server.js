@@ -69,7 +69,7 @@ async function loadLive({ fresh = false } = {}) {
   const live = lists.flatMap(({ entries }) => entries).filter(({ id }) => !seen.has(id) && seen.add(id));
   known = new Map(live.map((session) => [session.id, session]));
   // `windows`: main's own window list, which its refresh reads.
-  return { live, processes, windows: lists[adapters.indexOf(main)].windows, terminalFailed: adapters.some((adapter) => adapter.failed) };
+  return { live, processes, windows: lists[adapters.indexOf(main)].windows, terminalFailed: main.failed };
 }
 
 /** A session with work that a stop ends: background shells, a wip mark, or open items in its notes. */
