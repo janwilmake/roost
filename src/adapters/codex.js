@@ -170,6 +170,6 @@ export function createCodex({ main, dir, codexHome, scratch, app = codexApp, hea
     quit: (session, processes) => quitClaude(session, processes, async () => main.close?.(session)),
 
     // The + menu: `codex` in a new Terminal window, in the folder when the menu gives one.
-    starts: [{ id: 'new', label: 'New Codex session', run: (cwd) => app.startCodex(cwd, headless) }],
+    starts: [{ id: 'new', label: 'New Codex session', folder: true, run: (cwd) => app.startCodex(cwd, headless) }],
   };
 }

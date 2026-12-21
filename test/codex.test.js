@@ -553,7 +553,7 @@ test('server: Codex threads are tiles with their status, title and the OpenAI ma
   assert.deepEqual(pick(tile(snapshot, APP_RUNNING)), { via: 'codex', pid: appCodex.pid, title: 'Running in the app', folder: 'project', status: 'needs-me', waitingFor: 'approve Bash', icon: 'openai', openable: true });
   assert.deepEqual(pick(tile(snapshot, APP_IDLE)), { via: 'codex', pid: null, title: 'Idle in the app', folder: '', status: 'needs-me', waitingFor: null, icon: 'openai', openable: true });
   assert.equal(snapshot.sessions.filter(({ via }) => via === 'codex').length, 3);
-  assert.ok(snapshot.starts.some(({ via, id, label }) => via === 'codex' && id === 'new' && label === 'New Codex session'));
+  assert.ok(snapshot.starts.some(({ via, id, label, folder }) => via === 'codex' && id === 'new' && label === 'New Codex session' && folder === true));
 
   const icon = await fetch(`http://127.0.0.1:${port}/api/icons/openai`);
   assert.equal(icon.headers.get('content-type'), 'image/png');
