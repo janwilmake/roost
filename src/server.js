@@ -542,9 +542,9 @@ async function openRemoteControl(id) {
 const rcSentAt = new Map();
 const RC_COOLDOWN_MS = 60_000;
 
-/** A running session in a Terminal tab or a screen, which Roost may type /remote-control into now. */
+/** A running session in a Terminal tab, a screen or a tmux pane, which Roost may type /remote-control into now. */
 function canTypeRemoteControl(session, now) {
-  return session.file.pid !== null && Boolean(session.handle?.tab || session.handle?.screenName) && Boolean(adapterOf(session)?.sendText) && !(now - (rcSentAt.get(session.id) ?? 0) < RC_COOLDOWN_MS);
+  return session.file.pid !== null && Boolean(session.handle?.tab || session.handle?.screenName || session.handle?.tmux) && Boolean(adapterOf(session)?.sendText) && !(now - (rcSentAt.get(session.id) ?? 0) < RC_COOLDOWN_MS);
 }
 
 /** Types /remote-control into an idle session, which turns Remote Control on, and brings it forward for Claude's question. */

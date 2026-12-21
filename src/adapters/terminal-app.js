@@ -169,6 +169,11 @@ export async function loginClaude(name) {
   return parseBounds(stdout);
 }
 
+/** Brings a Mac app forward by its bundle path or bundle id, such as the iTerm2 or Ghostty that shows a tmux session. */
+export async function activate(app) {
+  await run('/usr/bin/open', [app.startsWith('/') ? '-a' : '-b', app], { timeout: 5000 });
+}
+
 export async function launchTerminal() {
   await run('/usr/bin/open', ['-a', 'Terminal'], { timeout: 30_000 });
 }
