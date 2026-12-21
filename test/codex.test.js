@@ -2,7 +2,7 @@
 // headless, on a spare port, with a temporary HOME, ROOST_HOME and CODEX_HOME, a fake state database of the Codex app and
 // a fake `open` and Terminal (test/fixtures). Nothing here runs Codex or touches ~/.codex.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -37,10 +37,22 @@ test('entrypointOf tells the CLI, the app, an editor and a headless run apart', 
   assert.equal(entrypointOf('/usr/local/bin/codex-aarch64-apple-darwin'), 'cli');
 });
 
-test('codexProcess skips the shell that Codex runs a hook in', () => {
-  const processes = parseProcesses(ps([[100, 1, 'ttys004', '-zsh'], [200, 100, 'ttys004', '/opt/homebrew/bin/codex'], [300, 200, '??', '/bin/zsh -lc "/node" "/roost/bin/codex-hook.js"']]));
+test('codexProcess finds the Codex that runs the hook, past any shell, and nothing else', () => {
+  const processes = parseProcesses(ps([
+    [100, 1, 'ttys004', '-zsh'],
+    [200, 100, 'ttys004', '/opt/homebrew/bin/codex'],
+    [300, 200, '??', '/bin/zsh -lc "/node" "/roost/bin/codex-hook.js"'],
+    // npm's codex: node runs its wrapper, which runs the native codex; a shell Roost does not know.
+    [400, 100, 'ttys005', 'node /usr/local/bin/codex'],
+    [410, 400, 'ttys005', '/usr/local/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/codex/codex-aarch64-apple-darwin'],
+    [420, 410, '??', '/opt/homebrew/bin/nu -c hook'],
+    // A hook run by hand, not by Codex.
+    [500, 100, 'ttys004', '/opt/homebrew/bin/nu'],
+  ]));
   assert.equal(codexProcess(processes, 300).pid, 200);
   assert.equal(codexProcess(processes, 200).pid, 200);
+  assert.equal(codexProcess(processes, 420).pid, 410);
+  assert.equal(codexProcess(processes, 500), null);
   assert.equal(codexProcess(processes, 999), null);
 });
 
@@ -64,6 +76,9 @@ test('nextFile: a prompt is busy and names the thread, a permission request wait
   assert.deepEqual([file.status, file.statusUpdatedAt], ['idle', 8]);
   assert.deepEqual(nextFile(event('Interrupt'), { ...file, status: 'busy' }, proc, 9).status, 'idle');
   assert.equal(nextFile(event('SessionEnd'), file, proc, 10), null);
+  // A subagent's prompt comes with its root thread's id: it neither names nor wakes the thread.
+  const idle = nextFile(event('SessionStart', { source: 'startup' }), null, proc, 1);
+  assert.deepEqual(nextFile(event('UserPromptSubmit', { prompt: 'Review the diff', agent_id: thread('5'), agent_type: 'reviewer' }), idle, proc, 2), idle);
   // `codex resume` in a new process starts idle, under the name it had.
   const resumed = nextFile(event('SessionStart', { source: 'resume' }), { ...file, status: 'busy' }, { ...proc, pid: 201 }, 11);
   assert.deepEqual([resumed.pid, resumed.status, resumed.name], [201, 'idle', 'Fix the login bug']);
@@ -73,9 +88,11 @@ test('runHook writes one file per thread, replaces the earlier thread of a CLI p
   const dir = mkdtempSync(join(tmpdir(), 'roost-codex-hook-'));
   try {
     const alive = process.pid;
-    const psOutput = ps([[alive, 1, 'ttys004', '/opt/homebrew/bin/codex'], [300, alive, '??', '/bin/zsh -lc hook']]);
+    const psOutput = ps([[alive, 1, 'ttys004', '/opt/homebrew/bin/codex'], [300, alive, '??', '/bin/zsh -lc hook'], [process.ppid, 1, '??', '/usr/bin/other']]);
     const run = (hook_event_name, id, extra = {}) => runHook(JSON.stringify({ session_id: id, cwd: '/work', hook_event_name, ...extra }), { dir, hookPid: 300, psOutput, now: 5 });
     writeFileSync(join(dir, `${thread('9')}.json`), JSON.stringify({ agent: 'codex', pid: 2 ** 22 + 7, sessionId: thread('9') }));
+    // A crash left this file, and its pid now belongs to a process that started later.
+    writeFileSync(join(dir, `${thread('8')}.json`), JSON.stringify({ agent: 'codex', pid: process.ppid, sessionId: thread('8'), startedAt: STARTED - 3600_000, entrypoint: 'app' }));
     writeFileSync(join(dir, 'notes.txt'), 'kept');
     await run('SessionStart', thread('1'), { source: 'startup' });
     await run('UserPromptSubmit', thread('1'), { prompt: 'hi' });
@@ -419,6 +436,17 @@ test('hook: the real hook under a Codex process writes its thread\'s file', () =
   assert.deepEqual([cli.pid, cli.entrypoint, cli.status, cli.name, cli.cwd], [cliCodex.pid, 'cli', 'busy', 'Make the tests pass', join(dir, 'project')]);
   const app = JSON.parse(readFileSync(join(sessionsDir, `${APP_RUNNING}.json`), 'utf8'));
   assert.deepEqual([app.pid, app.entrypoint, app.status, app.waitingFor], [appCodex.pid, 'app', 'waiting', 'approve Bash']);
+});
+
+test('hook: prints nothing and exits 0, whatever it is sent, also when no Codex runs it', () => {
+  const hook = new URL('../bin/codex-hook.js', import.meta.url).pathname;
+  const env = { ...cleanEnv(), HOME: join(dir, 'fakehome'), ROOST_HOME: join(dir, 'stray-home') };
+  for (const input of ['', 'not json', JSON.stringify({ session_id: '../../x', hook_event_name: 'Stop' }), JSON.stringify({ session_id: thread('c'), cwd: '/', hook_event_name: 'PermissionRequest', tool_name: 'Bash' })]) {
+    const result = spawnSync(process.execPath, [hook], { input, env, encoding: 'utf8', timeout: 10_000 });
+    assert.deepEqual([result.status, result.stdout], [0, ''], input);
+  }
+  // Run by node from this test, not by Codex: it writes no file.
+  assert.equal(existsSync(join(dir, 'stray-home', 'codex-sessions', `${thread('c')}.json`)), false);
 });
 
 test('server: Codex threads are tiles with their status, title and the OpenAI mark', async () => {

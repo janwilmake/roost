@@ -6,10 +6,10 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { parseProcesses } from './sessions.js';
+import { isSameProcess, parseProcesses } from './sessions.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'tcsh', 'csh', 'env']);
+const FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
 
 /** Where the hooks write and Roost reads the Codex session files: <ROOST_HOME>/codex-sessions. */
 export function codexDir(env = process.env) {
@@ -21,13 +21,15 @@ export function codexHome(env = process.env, home = homedir()) {
   return env.CODEX_HOME ?? join(home, '.codex');
 }
 
-/** The process that ran the hook: the first ancestor of `pid` that is not a shell. */
+/**
+ * The Codex process that ran the hook: the nearest ancestor of `pid` whose program is `codex` (or codex-<platform>), past
+ * the shell that Codex runs the hook in, or null when there is none.
+ */
 export function codexProcess(processes, pid) {
   const seen = new Set();
-  for (let current = processes.get(pid); current && !seen.has(current.pid); current = processes.get(current.ppid)) {
+  for (let current = processes.get(pid); current && !seen.has(current.pid) && seen.size < 16; current = processes.get(current.ppid)) {
     seen.add(current.pid);
-    const program = basename(current.command.split(/\s+/)[0] ?? '').replace(/^-/, '');
-    if (!SHELLS.has(program)) return current;
+    if (/^codex(?:-[\w.-]+)?$/.test(basename(current.command.split(/\s+/)[0] ?? ''))) return current;
   }
   return null;
 }
@@ -81,6 +83,8 @@ export function nextFile(input, previous, proc, now) {
     case 'SessionStart':
       return previous?.pid === proc.pid ? base : status('idle');
     case 'UserPromptSubmit': {
+      // A subagent's events carry its root thread's session_id: its prompt neither names nor wakes the thread.
+      if (typeof input.agent_id === 'string') return base;
       const first = typeof input.prompt === 'string' ? input.prompt.trim().split('\n')[0].slice(0, 80) : '';
       return { ...status('busy'), name: base.name ?? (first || null) };
     }
@@ -122,10 +126,11 @@ export async function runHook(text, { dir = codexDir(), hookPid = process.ppid, 
   const previous = await readFile(file, 'utf8').then(JSON.parse, () => null);
   // `ps` takes a few tenths of a second, so it runs once per thread: the file keeps what it found.
   let proc = null;
+  let processes = null;
   if (previous && input.hook_event_name !== 'SessionStart' && Number.isInteger(previous.pid) && isAlive(previous.pid)) {
     proc = { pid: previous.pid, startedMs: previous.startedAt, entrypoint: previous.entrypoint };
   } else {
-    const processes = parseProcesses(psOutput ?? execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,tty=,lstart=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
+    processes = parseProcesses(psOutput ?? execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,tty=,lstart=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 2000 }));
     const found = codexProcess(processes, hookPid);
     if (!found) return;
     proc = { pid: found.pid, startedMs: found.startedMs, entrypoint: entrypointOf(found.command) };
@@ -133,10 +138,11 @@ export async function runHook(text, { dir = codexDir(), hookPid = process.ppid, 
   const next = nextFile(input, previous, proc, now);
   if (JSON.stringify(next) === JSON.stringify(previous)) return;
   await mkdir(dir, { recursive: true });
-  if (input.hook_event_name === 'SessionStart') {
-    for (const name of (await readdir(dir).catch(() => [])).filter((candidate) => candidate.endsWith('.json') && join(dir, candidate) !== file)) {
+  // A file whose process ended, also one whose pid went to a later process, goes.
+  if (input.hook_event_name === 'SessionStart' && processes) {
+    for (const name of (await readdir(dir).catch(() => [])).filter((candidate) => FILE.test(candidate) && join(dir, candidate) !== file)) {
       const other = await readFile(join(dir, name), 'utf8').then(JSON.parse, () => null);
-      if (!other || !Number.isInteger(other.pid) || !isAlive(other.pid) || (other.pid === proc.pid && next.entrypoint === 'cli')) await unlink(join(dir, name)).catch(() => {});
+      if (!other || !Number.isInteger(other.pid) || !isSameProcess(other, processes) || (other.pid === proc.pid && next.entrypoint === 'cli')) await unlink(join(dir, name)).catch(() => {});
     }
   }
   const temporary = `${file}.${process.pid}.tmp`;
