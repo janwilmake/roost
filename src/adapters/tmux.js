@@ -7,7 +7,20 @@ import { quote, run } from './shell.js';
 
 // Anchored to the executable: a shell can mention `tmux` in its own arguments.
 const TMUX = /^(?:\S*\/)?tmux(?:\s|$)/;
-const APP = /^(\/.+?\.app)\/Contents\/MacOS\//;
+// The outermost app: a terminal in an editor runs under a helper app inside it, such as VS Code's `Code Helper.app`.
+const APP = /^(\/.+?\.app)\/Contents\//;
+// iTerm2 runs its shells under iTermServer, which lives outside the app, in ~/Library/Application Support/iTerm2.
+const ITERM_SERVER = /\/iTerm2\/iTermServer-/;
+
+/** The Mac app that runs a process: its bundle path, or iTerm2's bundle id; null for none, as over ssh. */
+export function appOf(pid, processes) {
+  for (const { command } of ancestors(pid, processes)) {
+    if (ITERM_SERVER.test(command)) return 'com.googlecode.iterm2';
+    const app = APP.exec(command)?.[1];
+    if (app) return app;
+  }
+  return null;
+}
 // Ids only: a session name can hold any character, an id is `$1`, `@2` or `%3`.
 const LIST = ['list-panes', '-a', '-F', 'pane #{pid} #{pane_pid} #{pane_id} #{window_id} #{session_id} #{window_active} #{pane_active}', ';', 'list-clients', '-F', 'client #{client_pid} #{client_tty} #{session_id}'];
 
@@ -109,7 +122,7 @@ export function createTmux(bin = findTmux(), exec = run) {
           const socket = socketOf(processes.get(serverPid).command);
           const { stdout } = await tmux(socket, LIST).catch(() => ({ stdout: '' }));
           const { panes, clients } = parseList(stdout);
-          const withApp = clients.map((client) => ({ ...client, app: ancestors(client.pid, processes).map((process) => APP.exec(process.command)?.[1]).find(Boolean) ?? null }));
+          const withApp = clients.map((client) => ({ ...client, app: appOf(client.pid, processes) }));
           for (const pid of inside) {
             const chain = new Set(ancestors(pid, processes).map((process) => process.pid));
             const pane = panes.find((candidate) => candidate.serverPid === serverPid && chain.has(candidate.panePid));

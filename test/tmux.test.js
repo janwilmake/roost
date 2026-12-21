@@ -11,7 +11,7 @@ import { run } from '../src/adapters/shell.js';
 import { createTerminal } from '../src/adapters/terminal.js';
 import * as terminalApp from '../src/adapters/terminal-app.js';
 import { parseTabs } from '../src/adapters/terminal-app.js';
-import { createTmux, findTmux, parseList, placePane, socketOf, tmuxServer } from '../src/adapters/tmux.js';
+import { appOf, createTmux, findTmux, parseList, placePane, socketOf, tmuxServer } from '../src/adapters/tmux.js';
 
 const FAKE = new URL('./fixtures/fake-tmux.mjs', import.meta.url).pathname;
 const STARTED = 'Tue Nov 10 10:42:38 2026';
@@ -102,6 +102,25 @@ test('parseList and placePane: the client in a Terminal tab, on the pane\'s sess
   assert.deepEqual(placePane({ ...pane, clients: [iterm, elsewhere] }, [tab]), { ...pane, client: elsewhere, tab });
   assert.deepEqual(placePane({ ...pane, clients: [elsewhere, iterm] }, []), { ...pane, client: iterm, tab: null });
   assert.deepEqual(placePane({ ...pane, clients: [{ ...iterm, app: null }] }, []), { ...pane, client: null, tab: null });
+});
+
+test('appOf: the outermost app above a tmux client, iTerm2 by its bundle id, none over ssh', () => {
+  const processes = parseProcesses(ps([
+    [700, 1, '??', '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper --type=utility'],
+    [701, 700, 'ttys050', '-zsh'],
+    [702, 701, 'ttys050', 'tmux attach'],
+    [710, 1, '??', '/Users/x/Library/Application Support/iTerm2/iTermServer-3.5.4 /Users/x/Library/Application Support/iTerm2/iterm2-daemon-1.socket'],
+    [711, 710, 'ttys051', 'login -fp x'],
+    [712, 711, 'ttys051', 'tmux a'],
+    [720, 1, '??', '/Applications/Ghostty.app/Contents/MacOS/ghostty'],
+    [721, 720, 'ttys052', 'tmux a'],
+    [730, 1, '??', 'sshd: x@ttys053'],
+    [731, 730, 'ttys053', 'tmux a'],
+  ]));
+  assert.equal(appOf(702, processes), '/Applications/Visual Studio Code.app');
+  assert.equal(appOf(712, processes), 'com.googlecode.iterm2');
+  assert.equal(appOf(721, processes), '/Applications/Ghostty.app');
+  assert.equal(appOf(731, processes), null);
 });
 
 // --- through the Terminal adapter ---
