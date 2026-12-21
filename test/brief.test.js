@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { BRIEF_GRACE_MS, BRIEF_PROMPT, briefIsCurrent, continueInPrompt, MAX_BRIEF, validBrief } from '../src/brief.js';
 import { startCommand } from '../src/adapters/codex-app.js';
-import { oneLine } from '../src/adapters/shell.js';
+import { oneLine, stuff } from '../src/adapters/shell.js';
 import { newSessionUrl } from '../src/adapters/desktop.js';
 import { readTile } from '../src/mcp.js';
 
@@ -144,6 +144,48 @@ test('what Roost types is one line of plain characters: no Esc, carriage return 
   // The end of a bracketed paste, a CSI in its C1 form, Ctrl-C, Ctrl-D, Ctrl-U and DEL: all gone.
   assert.equal(oneLine('x\u001b[201~y\u009b2J\u0003\u0004\u0015\u007fz'), 'x[201~y2Jz');
   assert.equal(oneLine('héllo ✳ 日本'), 'héllo ✳ 日本');
+});
+
+test('screen: a long text goes in pieces, and a screen that parses it again gets \\, ^ and $ escaped', async () => {
+  const text = `${'é'.repeat(200)} ^M!touch pwned\\r \\015 $HOME \\" "q" ${'x'.repeat(600)}\r`;
+  for (const [version, escaped] of [['Screen version 4.00.03 (FAU) 23-Oct-06', false], ['Screen version 4.09.01 (GNU) 20-Aug-23', true], ['Screen version 5.0.1 (build on 2025-05-12)', true], ['', true]]) {
+    const calls = [];
+    const exec = async (bin, args) => {
+      calls.push(args);
+      if (args[0] === '-v') throw Object.assign(new Error('exit 1'), { stdout: `${version}\n` });
+    };
+    await stuff(`fake-screen ${version}`, 'roost-x', text, exec);
+    const pieces = calls.slice(1).map((args) => {
+      assert.deepEqual(args.slice(0, 6), ['-S', 'roost-x', '-p', '0', '-X', 'stuff']);
+      return args[6];
+    });
+    assert.ok(pieces.length > 1 && pieces.every((piece) => Buffer.byteLength(piece) <= 512), version);
+    // Screen 4.1 and later take \\ as \, \^ as ^ and \$ as $.
+    const typed = pieces.map((piece) => (escaped ? piece.replace(/\\([\\^$])/g, '$1') : piece)).join('');
+    assert.equal(typed, text, version);
+    if (escaped) assert.ok(pieces.join('').includes('\\^M') && pieces.join('').includes('\\$HOME'));
+  }
+});
+
+test('screen: the screen of this Mac takes a long text exactly as it is', async () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'roost-stuff-')));
+  const name = `roost-stuff-test-${process.pid}`;
+  const out = join(scratch, 'out');
+  const text = `${'y'.repeat(1500)} ^M \\101 $HOME "q" 'q' ✳ ${'z'.repeat(1500)}END`;
+  try {
+    execFileSync('/usr/bin/screen', ['-dmS', name, '/bin/sh', '-c', `stty raw -echo; exec /bin/dd bs=1 count=${Buffer.byteLength(text)} of='${out}' 2>/dev/null`]);
+    await wait(300);
+    await stuff('/usr/bin/screen', name, text);
+    for (let tries = 0; tries < 50 && (!existsSync(out) || readFileSync(out, 'utf8').length < text.length); tries += 1) await wait(100);
+    assert.equal(readFileSync(out, 'utf8'), text);
+  } finally {
+    try {
+      execFileSync('/usr/bin/screen', ['-S', name, '-X', 'quit'], { stdio: 'ignore' });
+    } catch {
+      // dd read it all and ended.
+    }
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 
 test("Claude Desktop's link puts the first prompt in the new session's prompt box", () => {
