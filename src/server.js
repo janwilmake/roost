@@ -63,7 +63,9 @@ async function loadLive({ fresh = false } = {}) {
     const processes = parseProcesses(psOutput);
     return { claude: files.filter((file) => isSameProcess(file, processes)), processes };
   });
-  const [lists, { processes }] = await Promise.all([Promise.all(adapters.map((adapter) => adapter.list(shared, { fresh }))), shared]);
+  // Another adapter that fails shows nothing, and never keeps main's sessions from showing.
+  const listOf = (adapter) => (adapter === main ? adapter.list(shared, { fresh }) : adapter.list(shared, { fresh }).catch(() => ({ entries: [] })));
+  const [lists, { processes }] = await Promise.all([Promise.all(adapters.map(listOf)), shared]);
   const live = mergeLists(lists);
   known = new Map(live.map((session) => [session.id, session]));
   // `windows`: main's own window list, which its refresh reads.
@@ -101,7 +103,7 @@ async function park(session, processes) {
     const shells = shellChildren(file.pid, processes);
     // A session snoozed while Claude works stops mid-turn, so it resumes with the prompt to start that work again.
     const rearm = hadWork(file, processes) || file.status !== 'idle';
-    const parked = { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now() };
+    const parked = { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm, since: file.statusUpdatedAt ?? Date.now(), at: Date.now(), bridge: file.bridgeSessionId ?? null };
     store.update(id, { parked });
     await store.save();
     if (!(await stopSession(file.pid, shells))) {
@@ -211,7 +213,7 @@ async function snapshot() {
   const inTabs = new Map(
     live
       .filter(({ ownWindow }) => ownWindow)
-      .map(({ id, file }) => [id, { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? now }]),
+      .map(({ id, file }) => [id, { cwd: file.cwd, args: restartArgs(processes.get(file.pid)?.command ?? ''), rearm: hadWork(file, processes), since: file.statusUpdatedAt ?? now, bridge: file.bridgeSessionId ?? null }]),
   );
   if (!sameOpenSessions(lastInTabs, inTabs)) {
     store.state.open = Object.fromEntries(inTabs);
@@ -233,9 +235,12 @@ async function snapshot() {
       file: { sessionId: id, pid: null, status: 'idle', statusUpdatedAt: saved.parked.since, cwd: saved.parked.cwd, name: saved.seenTitle, startedAt: null },
       parked: true,
     }));
+  // The Remote Control tab of a parked session stays in the browser: it is no tile of its own.
+  const parkedBridges = new Set(parkedTiles.map(({ id }) => store.get(id).parked.bridge).filter(Boolean));
+  const tiles = [...live.filter(({ id }) => !parkedBridges.has(id)), ...parkedTiles];
 
   const ordered = new Set(store.state.order);
-  const merged = mergeOrder(store.state.order, [...live, ...parkedTiles].map(({ id }) => id));
+  const merged = mergeOrder(store.state.order, tiles.map(({ id }) => id));
   if (merged.length !== store.state.order.length) {
     store.setOrder(merged);
     // A new session in a folder with a topic rule joins that topic.
@@ -248,7 +253,7 @@ async function snapshot() {
   const topicIds = new Set(store.state.topics.map((topic) => topic.id));
   const rank = new Map(store.state.order.map((id, index) => [id, index]));
   const toPaint = [];
-  const sessions = [...live, ...parkedTiles]
+  const sessions = tiles
     .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
     .map((session) => {
       const { id, adapter, file, title: shownTitle = '', screenName = null, openable = false, front = null, parked = false } = session;
@@ -300,7 +305,7 @@ async function snapshot() {
         snoozeUntil: saved.snoozeUntil > now ? saved.snoozeUntil : snoozedByRule ? ruleSnoozeEnd(saved.snoozeRules, new Date(now)) : null,
         snoozeRules: saved.snoozeRules ?? [],
         emoji: saved.emoji || defaultAvatar(id),
-        photo: saved.photo ?? null,
+        photo: saved.photo ?? session.photo ?? null,
         color: saved.color ?? null,
         lightColor: saved.color ? lightColor(saved.color) : null,
         pictureSet: Boolean(saved.photo || saved.emoji),
@@ -315,8 +320,10 @@ async function snapshot() {
         agentName: typeof file.name === 'string' ? file.name : null,
         notesAt: saved.notes ? (saved.notesAt ?? null) : null,
         topic: topicIds.has(saved.topic) ? saved.topic : null,
-        // The adapter that shows the session, such as terminal or screen.
+        // The adapter that shows the session, such as terminal, screen or browser.
         via: adapter,
+        // Other adapters that show it too, such as the browser for a session that Remote Control shows on claude.ai.
+        alsoOpenIn: (session.alsoOpenIn ?? []).map((place) => place.adapter),
         screenName,
         parked,
         openable: openable || parked,
@@ -328,7 +335,17 @@ async function snapshot() {
   if (changed) await store.save();
   // The circles add their sessions and topics, and what they ask of yours.
   const shown = cloud.decorate({ sessions, topics: store.state.topics, order: store.state.order });
-  return { sessions: shown.sessions, topics: shown.topics, terminalFailed, cloud: cloud.status(), headless: isHeadless };
+  return {
+    sessions: shown.sessions,
+    topics: shown.topics,
+    terminalFailed,
+    // Why an adapter cannot list its sessions, such as a browser that Roost may not read.
+    adapters: adapters.map(({ name, failed, reason = null }) => ({ name, failed, reason })),
+    // What the + menu can start besides a session in a folder.
+    starts: adapters.flatMap(({ name, starts = [] }) => starts.map(({ id, label }) => ({ via: name, id, label }))),
+    cloud: cloud.status(),
+    headless: isHeadless,
+  };
 }
 
 const stopServer = () => store.save().finally(() => process.exit(0));
@@ -370,9 +387,11 @@ async function findLive(id) {
   return live.find((session) => session.id === id) ?? null;
 }
 
-async function openSession(id) {
-  const session = await findLive(id);
-  if (!session) return { status: 404, body: { error: 'This session has ended.' } };
+/** Opens the session through its own adapter, or through `via`, another adapter that shows it too (`alsoOpenIn`). */
+async function openSession(id, via = null) {
+  const found = await findLive(id);
+  const session = via ? found?.alsoOpenIn?.find((place) => place.adapter === via) : found;
+  if (!session) return { status: 404, body: { error: via && found ? `This session is not open in the ${via}.` : 'This session has ended.' } };
   try {
     return markOpened(id, await adapterOf(session).open(session));
   } catch (error) {
@@ -482,7 +501,14 @@ async function resumeSession(id) {
   return { status: 200, body: { ok: true } };
 }
 
-async function startSession(cwd) {
+/** Starts a session in a folder through main, or one of another adapter's `starts`, such as a new chat in the browser. */
+async function startSession({ cwd, via, id }) {
+  if (via) {
+    const start = adapters.find((adapter) => adapter.name === via)?.starts?.find((candidate) => candidate.id === id);
+    if (!start) return { status: 404, body: { error: 'Unknown start' } };
+    await start.run();
+    return { status: 200, body: { ok: true } };
+  }
   if (typeof cwd !== 'string' || cwd.length > 1024 || !isAbsolute(cwd) || !(await isFolder(cwd))) {
     return { status: 400, body: { error: 'Bad folder' } };
   }
@@ -612,7 +638,7 @@ async function handleApi(req, url) {
   if (cloudResult) return cloudResult;
   if (url.pathname === '/api/topics') return createTopic(body);
   if (url.pathname === '/api/folder-topic') return setFolderTopic(body);
-  if (url.pathname === '/api/start') return startSession(body.cwd);
+  if (url.pathname === '/api/start') return startSession(body);
   if (url.pathname === '/api/resume') return resumeSession(body.id);
   if (url.pathname === '/api/restart-all') {
     const options = { wait: body.wait === true, force: body.force === true, again: heldSessions, liveIds: liveSessionIds, logFile: join(HOME, 'restart.log') };
@@ -684,8 +710,10 @@ async function handleApi(req, url) {
       if (bounds.starting) return { status: 202, body: { ok: true, starting: true } };
       return markOpened(id, bounds);
     }
-    const bounds = await openKnown(id);
-    const result = await (bounds ? markOpened(id, bounds) : openSession(id));
+    // `via` opens the session in another adapter that shows it too, such as its Remote Control tab in the browser.
+    const via = typeof body.via === 'string' ? body.via : null;
+    const bounds = via ? null : await openKnown(id);
+    const result = await (bounds ? markOpened(id, bounds) : openSession(id, via));
     // The next poll then reads the tab that just came forward, so its border shows at once.
     expireWindows();
     cached = null;
@@ -701,7 +729,8 @@ async function handleApi(req, url) {
   // New rules start fresh: an earlier Wake does not skip them.
   if ('snoozeRules' in patch) patch.awakeUntil = null;
   if ('wip' in patch) {
-    const file = patch.wip === null ? null : (await readSessionFiles(SESSIONS_DIR)).find((candidate) => candidate.sessionId === id);
+    // A session without a session file, such as a browser tab, has the fields its adapter filled.
+    const file = patch.wip === null ? null : ((await readSessionFiles(SESSIONS_DIR)).find((candidate) => candidate.sessionId === id) ?? known.get(id)?.file);
     if (patch.wip !== null && !file) return { status: 404, body: { error: 'This session has ended.' } };
     Object.assign(patch, file ? wipStart(patch.wip, file, now) : { wipAt: null, wipBase: null, wipEndAt: null });
   }
