@@ -21,7 +21,7 @@ const REFRESH_MS = 90 * 24 * 3600_000;
 const REFRESH_GRACE_MS = 60_000;
 const TILE_MS = 24 * 3600_000;
 const UNUSED_CLIENT_MS = 24 * 3600_000;
-const LIMITS = { session: 200, title: 200, emoji: 32, notes: 3000, photo: 2048, clientName: 100, redirectUris: 10, redirectUri: 500, state: 1000, page: 200, tiles: 500 };
+const LIMITS = { session: 200, title: 200, emoji: 32, notes: 3000, photo: 2048, clientName: 100, redirectUris: 10, redirectUri: 500, state: 1000, page: 200, tiles: 500, familyTokens: 20 };
 const FIELDS = ['session', 'title', 'emoji', 'photo', 'color', 'notes'];
 // The worker cannot know the port of the local Roost; 4777 is its default (ROOST_PORT in src/server.js).
 const LOCAL_ROOST = 'http://127.0.0.1:4777';
@@ -131,7 +131,10 @@ async function route(request, env, url) {
     if (!(await allowed(env.MCP_SIGNIN_LIMIT, request))) return page(429, 'Too many tries', '<p>Wait a minute, then start again from Claude.</p>');
     return path === '/mcp/authorize' ? authorize(db, url) : resume(db, url);
   }
-  if (path === '/mcp/token' && method === 'POST') return token(request, db);
+  if (path === '/mcp/token' && method === 'POST') {
+    if (!(await allowed(env.MCP_TOKEN_LIMIT, request))) fail(429, 'Too many token requests. Try again in a minute.', 'too_many_requests');
+    return token(request, db);
+  }
   if (path === '/mcp') {
     if (method !== 'POST') return json({ error: 'This server answers POST only.' }, 405, { ...CORS, allow: 'POST' });
     return mcp(request, db, origin);
@@ -358,41 +361,64 @@ async function token(request, db) {
   if (!clientId) fail(401, 'client_id is required.', 'invalid_client');
   const now = Date.now();
   if (input.grant_type === 'authorization_code') {
-    // The code goes at its first use, also when that use fails.
-    const row = await db.prepare('DELETE FROM mcp_requests WHERE code_hash = ? RETURNING *').bind(await sha256(String(input.code ?? ''))).first();
-    const matches = row && row.expires_at > now && row.client_id === clientId && (input.redirect_uri ?? row.redirect_uri) === row.redirect_uri && (await pkceMatches(input.code_verifier, row.challenge));
+    // The code goes at its first use, also when that use fails. The row stays until the tokens exist, so a
+    // Disconnect in between deletes it and no token is made.
+    const row = await db
+      .prepare('UPDATE mcp_requests SET redeemed_at = ? WHERE code_hash = ? AND redeemed_at IS NULL AND expires_at > ? RETURNING *')
+      .bind(now, await sha256(String(input.code ?? '')), now)
+      .first();
+    const matches = row && row.client_id === clientId && (input.redirect_uri ?? row.redirect_uri) === row.redirect_uri && (await pkceMatches(input.code_verifier, row.challenge));
     if (!matches) fail(400, 'The code is unknown, expired or used, or does not match this request.', 'invalid_grant');
-    return issue(db, row.user_id, clientId, crypto.randomUUID(), now);
+    const parent = { sql: 'SELECT 1 FROM mcp_requests WHERE id_hash = ?', args: [row.id_hash] };
+    const done = db.prepare('DELETE FROM mcp_requests WHERE id_hash = ?').bind(row.id_hash);
+    return issue(db, { userId: row.user_id, clientId, family: crypto.randomUUID(), familyEnds: now + REFRESH_MS, parent, done }, now);
   }
   if (input.grant_type === 'refresh_token') {
     // A refresh token works once: each use gives a new pair and marks it used.
     const hash = await sha256(String(input.refresh_token ?? ''));
+    const parent = { sql: 'SELECT 1 FROM mcp_tokens WHERE hash = ?', args: [hash] };
     const fresh = await db
-      .prepare("UPDATE mcp_tokens SET used_at = ? WHERE hash = ? AND kind = 'refresh' AND used_at IS NULL AND client_id = ? AND expires_at > ? RETURNING user_id, family")
+      .prepare("UPDATE mcp_tokens SET used_at = ? WHERE hash = ? AND kind = 'refresh' AND used_at IS NULL AND client_id = ? AND expires_at > ? RETURNING *")
       .bind(now, hash, clientId, now)
       .first();
-    if (fresh) return issue(db, fresh.user_id, clientId, fresh.family, now);
-    const used = await db.prepare("SELECT * FROM mcp_tokens WHERE hash = ? AND kind = 'refresh' AND used_at IS NOT NULL AND client_id = ? AND expires_at > ?").bind(hash, clientId, now).first();
-    // A lost answer, or two refreshes at once: for 60 seconds the token just used still gives a pair.
-    if (used && now - used.used_at <= REFRESH_GRACE_MS) return issue(db, used.user_id, clientId, used.family, now);
+    if (fresh) return issue(db, { userId: fresh.user_id, clientId, family: fresh.family, familyEnds: fresh.expires_at, parent }, now);
+    // A lost answer, or two refreshes at once: within 60 seconds the token just used gives one more pair, once.
+    const grace = await db
+      .prepare("UPDATE mcp_tokens SET grace_used = 1 WHERE hash = ? AND kind = 'refresh' AND used_at >= ? AND grace_used = 0 AND client_id = ? AND expires_at > ? RETURNING *")
+      .bind(hash, now - REFRESH_GRACE_MS, clientId, now)
+      .first();
+    if (grace) return issue(db, { userId: grace.user_id, clientId, family: grace.family, familyEnds: grace.expires_at, parent }, now);
     // Used again after that: someone else may hold it, so every token of that sign-in goes.
+    const used = await db.prepare("SELECT family FROM mcp_tokens WHERE hash = ? AND kind = 'refresh' AND used_at IS NOT NULL AND client_id = ? AND expires_at > ?").bind(hash, clientId, now).first();
     if (used) await db.prepare('DELETE FROM mcp_tokens WHERE family = ?').bind(used.family).run();
     fail(400, 'The refresh token is unknown, expired or used.', 'invalid_grant');
   }
   fail(400, 'Use authorization_code or refresh_token.', 'unsupported_grant_type');
 }
 
-async function issue(db, userId, clientId, family, now) {
+/**
+ * A new access and refresh token for a sign-in (a family). The family ends 90 days after the code exchange;
+ * refreshing does not move that. The tokens are only made while `parent` (the request or the refresh token they
+ * come from) still exists, in the same batch, so a Disconnect while this runs leaves no token behind.
+ */
+async function issue(db, { userId, clientId, family, familyEnds, parent, done }, now) {
   const access = `rma_${randomToken()}`;
   const refresh = `rmr_${randomToken()}`;
-  const insert = 'INSERT INTO mcp_tokens (hash, kind, user_id, client_id, family, expires_at) VALUES (?, ?, ?, ?, ?, ?)';
+  const accessHash = await sha256(access);
+  const insert = (sql) =>
+    db.prepare(`INSERT INTO mcp_tokens (hash, kind, user_id, client_id, family, expires_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (${sql})`);
   await db.batch([
     db.prepare('DELETE FROM mcp_tokens WHERE expires_at < ?').bind(now),
     db.prepare('UPDATE mcp_clients SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(now, clientId),
-    db.prepare(insert).bind(await sha256(access), 'access', userId, clientId, family, now + ACCESS_MS),
-    db.prepare(insert).bind(await sha256(refresh), 'refresh', userId, clientId, family, now + REFRESH_MS),
+    insert(parent.sql).bind(accessHash, 'access', userId, clientId, family, Math.min(now + ACCESS_MS, familyEnds), ...parent.args),
+    insert(parent.sql).bind(await sha256(refresh), 'refresh', userId, clientId, family, familyEnds, ...parent.args),
+    ...(done ? [done] : []),
+    // At most 20 rows per family: the newest pair, a grace pair, and the used refresh tokens that catch a reuse.
+    db.prepare('DELETE FROM mcp_tokens WHERE family = ? AND rowid NOT IN (SELECT rowid FROM mcp_tokens WHERE family = ? ORDER BY rowid DESC LIMIT ?)').bind(family, family, LIMITS.familyTokens),
   ]);
-  return json({ access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: 'tiles' }, 200, { ...CORS, pragma: 'no-cache' });
+  if (!(await db.prepare('SELECT 1 FROM mcp_tokens WHERE hash = ?').bind(accessHash).first())) fail(400, 'This sign-in was disconnected.', 'invalid_grant');
+  const expiresIn = Math.floor((Math.min(now + ACCESS_MS, familyEnds) - now) / 1000);
+  return json({ access_token: access, token_type: 'Bearer', expires_in: expiresIn, refresh_token: refresh, scope: 'tiles' }, 200, { ...CORS, pragma: 'no-cache' });
 }
 
 /** DELETE /api/cloud/mcp/tokens: the Mac's Roost disconnects every app of its user, also a sign-in not yet redeemed. */

@@ -11,7 +11,7 @@ CREATE TABLE mcp_clients (
 CREATE INDEX mcp_clients_created ON mcp_clients (created_at);
 
 -- A sign-in: user_id and secret_hash are set when someone approves it in Roost, code_hash when the browser comes
--- back with the secret for the code.
+-- back with the secret for the code, redeemed_at when the app uses the code (the row goes once its tokens exist).
 CREATE TABLE mcp_requests (
   id_hash TEXT PRIMARY KEY,
   client_id TEXT NOT NULL,
@@ -21,13 +21,15 @@ CREATE TABLE mcp_requests (
   user_id TEXT,
   secret_hash TEXT,
   code_hash TEXT UNIQUE,
+  redeemed_at INTEGER,
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX mcp_requests_expires ON mcp_requests (expires_at);
 CREATE INDEX mcp_requests_user ON mcp_requests (user_id);
 
--- kind: access | refresh. family: the sign-in the token comes from; a reused refresh token ends the whole family.
--- used_at: when a refresh token was used; it still works for 60 seconds after that.
+-- kind: access | refresh. family: the sign-in the token comes from; a reused refresh token ends the whole family,
+-- and every refresh token of a family expires 90 days after its sign-in. used_at: when a refresh token was used;
+-- within 60 seconds after that it works once more (grace_used).
 CREATE TABLE mcp_tokens (
   hash TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -35,6 +37,7 @@ CREATE TABLE mcp_tokens (
   client_id TEXT NOT NULL,
   family TEXT NOT NULL,
   used_at INTEGER,
+  grace_used INTEGER NOT NULL DEFAULT 0,
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX mcp_tokens_expires ON mcp_tokens (expires_at);

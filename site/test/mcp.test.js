@@ -286,26 +286,91 @@ test('the token step takes JSON and a client id in Basic auth', async () => {
   assert.equal((await call('POST', '/mcp/token', { form: { grant_type: 'password', client_id: app.client_id } })).body.error, 'unsupported_grant_type');
 });
 
-test('a refresh token works once, with 60 seconds of grace; a later reuse ends the whole sign-in', async () => {
+test('a refresh token works once, plus one grace use within 60 seconds; any other reuse ends the whole sign-in', async () => {
   const { env, signIn, refresh, rpc } = await withApp();
   const first = await signIn();
   const other = await signIn();
   const second = (await refresh(first.refresh_token)).body;
-  // A lost answer or two refreshes at once: the token just used still gives a valid pair.
+  // A lost answer or two refreshes at once: the token just used gives one more valid pair.
   const retry = await refresh(first.refresh_token);
   assert.equal(retry.status, 200);
   assert.equal((await rpc(retry.body.access_token, 'ping')).status, 200);
-  assert.equal((await refresh(second.refresh_token)).status, 200);
+  // A second replay in the grace window is a reuse: the family ends, both forks included.
+  const replay = await refresh(first.refresh_token);
+  assert.equal(replay.status, 400);
+  assert.equal(replay.body.error, 'invalid_grant');
+  for (const pair of [second, retry.body]) {
+    assert.equal((await rpc(pair.access_token, 'ping')).status, 401);
+    assert.equal((await refresh(pair.refresh_token)).status, 400);
+  }
+  assert.equal((await rpc(other.access_token, 'ping')).status, 200);
 
-  // After the grace, a reuse ends every token of that sign-in, and no other.
+  // After the grace, even a first replay ends the family, and no other.
+  const third = await signIn();
+  const fourth = (await refresh(third.refresh_token)).body;
   await env.DB.prepare('UPDATE mcp_tokens SET used_at = used_at - 61000 WHERE used_at IS NOT NULL').run();
-  const reuse = await refresh(first.refresh_token);
+  const reuse = await refresh(third.refresh_token);
   assert.equal(reuse.status, 400);
   assert.equal(reuse.body.error, 'invalid_grant');
-  assert.equal((await rpc(retry.body.access_token, 'ping')).status, 401);
-  assert.equal((await refresh(retry.body.refresh_token)).status, 400);
+  assert.equal((await rpc(fourth.access_token, 'ping')).status, 401);
+  assert.equal((await refresh(fourth.refresh_token)).status, 400);
   assert.equal((await rpc(other.access_token, 'ping')).status, 200);
   assert.equal((await refresh(other.refresh_token)).status, 200);
+});
+
+test('a sign-in ends 90 days after the code exchange, however often it refreshes', async () => {
+  const { env, signIn, refresh, rpc } = await withApp();
+  const before = Date.now();
+  let pair = await signIn();
+  const ends = (await env.DB.prepare("SELECT expires_at FROM mcp_tokens WHERE kind = 'refresh'").first()).expires_at;
+  assert.ok(ends >= before + 90 * 24 * 3600_000 && ends <= Date.now() + 90 * 24 * 3600_000);
+  for (let i = 0; i < 3; i++) pair = (await refresh(pair.refresh_token)).body;
+  const { results } = await env.DB.prepare("SELECT DISTINCT expires_at FROM mcp_tokens WHERE kind = 'refresh'").all();
+  assert.deepEqual(results.map((row) => row.expires_at), [ends]);
+  // Near its end, the access token lasts only until the family does.
+  await env.DB.prepare("UPDATE mcp_tokens SET expires_at = ? WHERE kind = 'refresh'").bind(Date.now() + 600_000).run();
+  const late = (await refresh(pair.refresh_token)).body;
+  assert.ok(late.expires_in <= 600);
+  await env.DB.prepare("UPDATE mcp_tokens SET expires_at = 1 WHERE kind = 'refresh'").run();
+  assert.equal((await refresh(late.refresh_token)).status, 400);
+  assert.equal((await rpc(late.access_token, 'ping')).status, 200);
+});
+
+test('a family keeps at most 20 token rows', async () => {
+  const { env, signIn, refresh, rpc } = await withApp();
+  let pair = await signIn();
+  const tokens = [pair];
+  for (let i = 0; i < 15; i++) tokens.push((pair = (await refresh(pair.refresh_token)).body));
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM mcp_tokens').first()).n, 20);
+  assert.equal((await rpc(pair.access_token, 'ping')).status, 200);
+  // The oldest rows went: the first access token no longer works, and its refresh token is unknown, not a reuse.
+  assert.equal((await rpc(tokens[0].access_token, 'ping')).status, 401);
+  assert.equal((await refresh(tokens[0].refresh_token)).status, 400);
+  assert.equal((await refresh(pair.refresh_token)).status, 200);
+});
+
+test('a Disconnect while a token request runs leaves no token behind', async () => {
+  const { env, call, jan, codeOf, exchange, signIn, refresh } = await withApp();
+  // Disconnect lands between the token step's check and its insert.
+  const disconnectBeforeNextBatch = () => {
+    const batch = env.DB.batch;
+    env.DB.batch = async (statements) => {
+      env.DB.batch = batch;
+      await call('DELETE', '/api/cloud/mcp/tokens', { token: jan.token });
+      return batch(statements);
+    };
+  };
+  const code = await codeOf();
+  disconnectBeforeNextBatch();
+  const exchanged = await exchange(code);
+  assert.equal(exchanged.status, 400);
+  assert.equal(exchanged.body.error, 'invalid_grant');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM mcp_tokens').first()).n, 0);
+
+  const pair = await signIn();
+  disconnectBeforeNextBatch();
+  assert.equal((await refresh(pair.refresh_token)).status, 400);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM mcp_tokens').first()).n, 0);
 });
 
 test('a refresh token is refused when expired or sent by another client, and that changes nothing', async () => {
@@ -357,8 +422,8 @@ test('no authorize error redirects: each one is a page', async () => {
   }
 });
 
-test('register, authorize and continue are rate-limited per IP', async () => {
-  const { call, authorize, resume } = await withApp({ MCP_REGISTER_LIMIT: testLimit(2), MCP_SIGNIN_LIMIT: testLimit(2) });
+test('register, authorize, continue and token are rate-limited per IP', async () => {
+  const { call, authorize, resume } = await withApp({ MCP_REGISTER_LIMIT: testLimit(2), MCP_SIGNIN_LIMIT: testLimit(2), MCP_TOKEN_LIMIT: testLimit(2) });
   const ip = (address) => ({ 'cf-connecting-ip': address });
   const register = (address) => call('POST', '/mcp/register', { body: { redirect_uris: [REDIRECT] }, headers: ip(address) });
   // withApp registered once with no IP; this IP gets two.
@@ -373,6 +438,13 @@ test('register, authorize and continue are rate-limited per IP', async () => {
   assert.equal((await resume('/mcp/authorize/continue?request=x')).status, 403);
   assert.equal((await authorize()).status, 429);
   assert.equal((await resume('/mcp/authorize/continue?request=x')).status, 429);
+  const token = (address) => call('POST', '/mcp/token', { form: { grant_type: 'refresh_token', refresh_token: 'rmr_nope', client_id: 'x' }, headers: ip(address) });
+  assert.equal((await token('3.3.3.3')).status, 400);
+  assert.equal((await token('3.3.3.3')).status, 400);
+  const limited = await token('3.3.3.3');
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.error, 'too_many_requests');
+  assert.equal((await token('4.4.4.4')).status, 400);
 });
 
 test('a client that got no token in a day goes, and so do expired sign-ins', async () => {
