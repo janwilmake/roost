@@ -11,6 +11,7 @@ import { after, before, test } from 'node:test';
 import { codexProcess, entrypointOf, HOOK_EVENTS, installCodexHooks, nextFile, runHook, uninstallCodexHooks } from '../src/codex.js';
 import { appEntry, createCodex, parseThread, readThreads, RECENT_MS, threadUrl } from '../src/adapters/codex.js';
 import { parseProcesses } from '../src/sessions.js';
+import { startCommand } from '../src/adapters/codex-app.js';
 
 const thread = (digit) => `${digit.repeat(8)}-b33d-7c82-bed6-152cb4d12168`;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -230,6 +231,22 @@ test('uninstall-hooks removes only Roost\'s hooks, and install then uninstall gi
     assert.match((await uninstallCodexHooks({ home, env: { CODEX_HOME: join(home, 'none') } }))[0], /nothing to remove/);
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('+ starts codex in a folder whose name has quotes, $(), backquotes and backslashes, and runs nothing else', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'roost-codex-start-')));
+  try {
+    const folder = join(dir, `it's $(touch pwned) \`touch pwned\` \\ "q"`);
+    mkdirSync(folder);
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'codex'), '#!/bin/sh\npwd\n', { mode: 0o755 });
+    const out = execFileSync('/bin/sh', ['-c', startCommand(folder)], { cwd: dir, env: { PATH: `${join(dir, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' });
+    assert.equal(out, `${folder}\n`);
+    assert.equal(existsSync(join(dir, 'pwned')), false);
+    assert.equal(startCommand(null), 'codex');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
