@@ -24,7 +24,7 @@ function stop() {
   rmSync(pidFile);
 }
 
-const USAGE = 'Usage: roost [open|stop|restart-all [--wait|--now] [--yes]|codex install-hooks|codex uninstall-hooks]';
+const USAGE = 'Usage: roost [open|stop|restart-all [--wait|--now] [--yes]|codex install-hooks|codex uninstall-hooks|accounts [install-hooks|uninstall-hooks]]';
 const SERVER = `http://127.0.0.1:${process.env.ROOST_PORT ?? 4777}/api/restart-all`;
 
 /** Quits Terminal and opens every Claude session in it again. Roost's server does the work, so it survives the quit. */
@@ -55,6 +55,24 @@ async function restartAll(flags) {
   console.log(`Restarting${flags.includes('--wait') && result.busy.length ? ` once ${result.busy.length} working sessions are done` : ''}. Log: ~/.roost/restart.log`);
 }
 
+/**
+ * The Claude accounts on this Mac (~/.claude and every ~/.claude-<name> profile), or adds or removes Roost's hook in
+ * each profile but personal's, whose hook Connect to Claude Code adds. ROOST_PROFILES_DIR names another home, for a test.
+ */
+async function accounts(action) {
+  const { installHooks, listProfiles, uninstallHooks } = await import('../src/accounts.js');
+  const profiles = await listProfiles();
+  const change = { 'install-hooks': () => installHooks(fileURLToPath(new URL('..', import.meta.url)), profiles), 'uninstall-hooks': () => uninstallHooks(profiles) }[action];
+  if (change) {
+    const done = await change();
+    console.log(done.map(({ text }) => text).join('\n') || 'There is no profile besides personal.');
+    if (done.some(({ failed }) => failed)) process.exitCode = 1;
+    return;
+  }
+  if (action) return fail(USAGE);
+  for (const { name, org, plan, dpa } of profiles) console.log(`${name}\torg ${org ? org.slice(0, 8) : '-'}\tplan ${plan ?? '-'}\tDPA ${dpa ? 'yes' : 'no'}`);
+}
+
 function fail(message) {
   console.log(message);
   process.exitCode = 1;
@@ -63,6 +81,7 @@ function fail(message) {
 const command = process.argv[2] ?? 'open';
 if (command === 'stop') stop();
 else if (command === 'restart-all') await restartAll(process.argv.slice(3));
+else if (command === 'accounts' && process.argv.length <= 4) await accounts(process.argv[3]);
 else if (command === 'codex' && ['install-hooks', 'uninstall-hooks'].includes(process.argv[3]) && process.argv.length === 4) {
   // Roost's Codex hooks in ~/.codex/hooks.json, so each Codex thread is a tile. A hooks.json Roost cannot read stays as it is.
   const change = process.argv[3] === 'install-hooks' ? () => installCodexHooks(fileURLToPath(new URL('..', import.meta.url)), process.execPath) : () => uninstallCodexHooks();

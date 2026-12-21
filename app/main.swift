@@ -193,6 +193,16 @@ struct Face {
     let rcCanStart: Bool
     /// Set by a chat or a cloud session through the Roost connector: Remove drops it.
     let mcp: Bool
+    /// Closed by Roost while snoozed: opening it resumes it, which Roost can refuse (a folder that requires a DPA).
+    let parked: Bool
+    /// The session's folder, for the "DPA required" mark.
+    let cwd: String?
+    /// The Claude account whose profile runs the session ("personal", or the <name> of ~/.claude-<name>), and whether
+    /// that account has a DPA (a Team or Enterprise plan). Nil for a session of no profile, such as a browser tab.
+    let account: String?
+    let accountDpa: Bool
+    /// The tile shows its account once the Mac has more than one.
+    var showsAccount: Bool
 
     init?(_ json: [String: Any]) {
         guard let id = json["id"] as? String, let status = json["status"] as? String else { return nil }
@@ -241,11 +251,17 @@ struct Face {
         rcOff = json["rcOff"] as? String
         rcCanStart = json["rcCanStart"] as? Bool ?? false
         mcp = json["mcp"] as? Bool ?? false
+        parked = json["parked"] as? Bool ?? false
+        cwd = json["cwd"] as? String
+        let account = json["account"] as? [String: Any]
+        self.account = account?["name"] as? String
+        accountDpa = account?["dpa"] as? Bool ?? false
+        showsAccount = json["showsAccount"] as? Bool ?? false
     }
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountDpa)|\(showsAccount)" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -262,7 +278,8 @@ struct Face {
         let ownerText = owner.map { "\($0.name)'s session" + (waitingOthers > 0 ? ", waiting on \($0.name): \(waitingOthers)" : "") } ?? ""
         let suggested = suggestions.isEmpty ? "" : "suggestions: \(suggestions.count)"
         let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
-        return [ownerText, status, handoff, suggested, teamText, repeats, folder, screenName ?? "", opened, noted, rcOff ?? ""]
+        let accountText = showsAccount ? account.map { "account \($0)" + (accountDpa ? " (DPA)" : "") } ?? "" : ""
+        return [ownerText, status, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, rcOff ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -1226,6 +1243,35 @@ final class FaceView: TileView {
             drawPill(face.waitingOthers > 99 ? "99+" : String(face.waitingOthers), color: .systemGray)
         }
         if let owner = face.owner { drawOwner(owner) }
+        if face.showsAccount, let account = face.account { drawAccount(account, dpa: face.accountDpa) }
+    }
+
+    /// The account's name in a small dark label at the bottom left, after a green shield when the account has a DPA.
+    private func drawAccount(_ name: String, dpa: Bool) {
+        let height = max(9, (bounds.width * 0.26).rounded())
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: height * 0.66, weight: .semibold), .foregroundColor: Palette.cream]
+        let shield = dpa
+            ? NSImage(systemSymbolName: "checkmark.shield.fill", accessibilityDescription: "DPA")?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemGreen]))
+            : nil
+        let inset = height * 0.3
+        let shieldWidth = shield == nil ? 0 : height * 0.78
+        let room = bounds.width - 2 - inset * 2 - shieldWidth
+        var text = name
+        if (text as NSString).size(withAttributes: attributes).width > room {
+            while text.count > 1 && ((text + "…") as NSString).size(withAttributes: attributes).width > room { text.removeLast() }
+            text += "…"
+        }
+        let size = (text as NSString).size(withAttributes: attributes)
+        let label = NSRect(x: bounds.minX + 1, y: bounds.minY + 1, width: min(bounds.width - 2, size.width + shieldWidth + inset * 2), height: height)
+        NSGraphicsContext.saveGraphicsState()
+        // The label keeps inside the tile's rounded corner.
+        tilePath(bounds.insetBy(dx: 1, dy: 1)).addClip()
+        NSColor.black.withAlphaComponent(0.62).setFill()
+        NSBezierPath(roundedRect: label, xRadius: height / 2, yRadius: height / 2).fill()
+        shield?.draw(in: NSRect(x: label.minX + inset * 0.7, y: label.minY + height * 0.14, width: height * 0.72, height: height * 0.72))
+        (text as NSString).draw(at: NSPoint(x: label.minX + inset + shieldWidth, y: label.midY - size.height / 2), withAttributes: attributes)
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     /// The owner's picture, or their initials, in a round badge at the bottom right.
@@ -1620,6 +1666,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cloud: [String: Any] = [:]
     /// What the adapters can start, for the + menu: { via, id, label, folder }, in the snapshot's order.
     private var starts: [[String: Any]] = []
+    /// Every Claude account on the Mac, personal first: { name, org (short), plan, dpa }.
+    private var accounts: [[String: Any]] = []
+    /// The folders where a session starts only on an account with a DPA; a folder inside one counts too.
+    private var dpaFolders: [String] = []
     private var signature = ""
     private var terminalFailed = false
     private var latest: [String: Face] = [:]
@@ -1802,7 +1852,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 view.canReorder = !inWeek
                 view.onClick = { [weak self] in
                     self?.showFront(face.id)
-                    self?.post("api/sessions/\(face.id)/open")
+                    // A parked session resumes, and a refusal says why.
+                    if face.parked { self?.call("api/sessions/\(face.id)/open") } else { self?.post("api/sessions/\(face.id)/open") }
                 }
                 view.onMenu = { [weak self] event, view in self?.showMenu(for: face, event, view) }
                 let next = index + 1 < shown.count ? shown[index + 1].memberOf : nil
@@ -1993,6 +2044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(wide)
         menu.addItem(ActionItem("Restart All Sessions…") { [weak self] in self?.confirmRestartAll() })
         menu.addItem(ActionItem("Connect to Claude Code…") { [weak self] in self?.connectClaude() })
+        menu.addItem(accountsMenu())
         menu.addItem(.separator())
         menu.addItem(circlesMenu(beside: view))
         if cloud["signedIn"] as? Bool == true, !cloudCircles.isEmpty {
@@ -2131,6 +2183,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startMenu(_ locations: [String], recent: [[String: Any]]) -> NSMenu {
         let menu = NSMenu()
         addLocations(locations, to: menu) { [weak self] path in self?.start(in: path) }
+        // With more than one account, each folder asks which one, every time: there is no default per folder.
+        if accounts.count > 1 {
+            for item in menu.items { item.submenu = accountMenu(for: locations[menu.index(of: item)]) }
+        }
         if !locations.isEmpty { menu.addItem(.separator()) }
         // What the other apps can start: one that takes a folder has the same folders, and No folder.
         for start in starts {
@@ -2138,7 +2194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let run = { [weak self] (cwd: String?) in
                 var body: [String: Any] = ["via": via, "id": id]
                 if let cwd { body["cwd"] = cwd }
-                self?.post("api/start", body)
+                self?.call("api/start", body)
             }
             guard start["folder"] as? Bool == true else {
                 menu.addItem(ActionItem(label) { run(nil) })
@@ -2163,7 +2219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for session in sessions {
                 let short = session.title.count > 60 ? String(session.title.prefix(59)) + "…" : session.title
                 submenu.addItem(menuItem(short, note: Self.when(session.at)) { [weak self] in
-                    self?.post("api/resume", ["id": session.id])
+                    self?.call("api/resume", ["id": session.id])
                 })
             }
             item.submenu = submenu
@@ -2178,15 +2234,102 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let entry = menuItem(short, note: face.snoozeNote) {}
                 let actions = NSMenu()
                 actions.addItem(ActionItem("Wake") { [weak self] in self?.post("api/sessions/\(face.id)/wake") })
-                actions.addItem(ActionItem("Open") { [weak self] in self?.post("api/sessions/\(face.id)/open") })
+                actions.addItem(ActionItem("Open") { [weak self] in self?.call("api/sessions/\(face.id)/open") })
                 entry.submenu = actions
                 submenu.addItem(entry)
             }
             item.submenu = submenu
             menu.addItem(item)
         }
-        menu.addItem(ActionItem("New Location…") { [weak self] in self?.chooseLocation() })
+        if accounts.count > 1 {
+            let item = NSMenuItem(title: "New Location", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for account in accountNames { submenu.addItem(ActionItem("On \(account)…") { [weak self] in self?.chooseLocation(account: account) }) }
+            item.submenu = submenu
+            menu.addItem(item)
+        } else {
+            menu.addItem(ActionItem("New Location…") { [weak self] in self?.chooseLocation() })
+        }
         return menu
+    }
+
+    // MARK: Accounts
+
+    private var accountNames: [String] { accounts.compactMap { $0["name"] as? String } }
+
+    /// Whether the folder, or a folder it is in, is marked. Case does not count, as on APFS; the server decides by the folder itself.
+    private func requiresDpa(_ path: String) -> Bool {
+        let path = path.lowercased()
+        return dpaFolders.contains { let folder = $0.lowercased(); return path == folder || path.hasPrefix(folder == "/" ? "/" : folder + "/") }
+    }
+
+    /// A folder's accounts: each starts Claude there on it. A folder that requires a DPA shows the others disabled, and why.
+    private func accountMenu(for path: String) -> NSMenu {
+        let menu = NSMenu()
+        let dpaOnly = requiresDpa(path)
+        for account in accounts {
+            guard let name = account["name"] as? String else { continue }
+            let dpa = account["dpa"] as? Bool ?? false
+            if dpaOnly && !dpa {
+                let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+                let title = NSMutableAttributedString(string: name, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.disabledControlTextColor])
+                title.append(NSAttributedString(string: "  no DPA: this folder requires one", attributes: [.font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.disabledControlTextColor]))
+                item.attributedTitle = title
+                menu.addItem(item)
+            } else {
+                menu.addItem(menuItem(name, note: dpa ? "DPA" : "") { [weak self] in self?.start(in: path, account: name) })
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(dpaItem(for: path))
+        return menu
+    }
+
+    /// Marks the folder "DPA required", or takes the mark off. A folder inside a marked one shows the mark it inherits.
+    private func dpaItem(for path: String) -> NSMenuItem {
+        let own = dpaFolders.contains { $0.lowercased() == path.lowercased() }
+        let item = ActionItem("DPA Required in \((path as NSString).lastPathComponent)") { [weak self] in
+            self?.call("api/dpa-folder", ["path": path, "on": !own])
+        }
+        item.state = own ? .on : requiresDpa(path) ? .mixed : .off
+        if !own && requiresDpa(path) { item.action = nil }
+        item.toolTip = "Claude starts in this folder, and the folders in it, only on a Team or Enterprise account."
+        return item
+    }
+
+    /// The accounts, for the rooster's menu: each one's organisation, plan and DPA, and Add Account….
+    private func accountsMenu() -> NSMenuItem {
+        let item = NSMenuItem(title: "Accounts", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for account in accounts {
+            guard let name = account["name"] as? String else { continue }
+            let org = account["org"] as? String
+            let plan = account["plan"] as? String
+            let dpa = account["dpa"] as? Bool ?? false
+            let note = [org.map { "org \($0)" } ?? "", plan.map { "plan \($0)" } ?? "plan unknown", dpa ? "DPA" : "no DPA"].filter { !$0.isEmpty }.joined(separator: " · ")
+            let row = menuItem(name, note: note) {}
+            row.action = nil
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Add Account…") { [weak self] in self?.askNewAccount() })
+        item.submenu = menu
+        return item
+    }
+
+    /// Asks a name, then opens Terminal with `claude login <name>` (claude-team-proxy). Roost never sees the login itself.
+    private func askNewAccount() {
+        askInDialog(
+            "Add a Claude account",
+            "Roost opens Terminal with claude login <name> (claude-team-proxy), which logs in in the browser and keeps the login in ~/.claude-<name>. Use lowercase letters, digits and -.",
+            value: "", placeholder: "Name, such as hyre", button: "Open Terminal"
+        ) { [weak self] name in
+            guard name.range(of: "^[a-z0-9][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
+                self?.tell("Roost did not add that account", "A name has lowercase letters, digits and -, such as hyre.")
+                return
+            }
+            self?.call("api/accounts/login", ["name": name])
+        }
     }
 
     private static func when(_ milliseconds: Double) -> String {
@@ -2199,7 +2342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return formatter.string(from: date)
     }
 
-    private func chooseLocation() {
+    private func chooseLocation(account: String? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -2207,10 +2350,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.prompt = "Start Claude Here"
         panel.message = "Choose the folder for the new Claude session."
         NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url { start(in: url.path) }
+        if panel.runModal() == .OK, let url = panel.url { start(in: url.path, account: account) }
     }
 
-    private func start(in path: String) { post("api/start", ["cwd": path]) }
+    /// Starts Claude in the folder, on the account when given (else personal). A refusal, such as a folder that requires
+    /// a DPA, shows its reason.
+    private func start(in path: String, account: String? = nil) {
+        var body: [String: Any] = ["cwd": path]
+        if let account { body["account"] = account }
+        call("api/start", body)
+    }
 
     private func screenRect(of view: NSView) -> NSRect {
         view.window?.convertToScreen(view.convert(view.bounds, to: nil)) ?? .zero
@@ -2279,7 +2428,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(untilReopened)
         menu.addItem(snoozeForMenu(face, path: path))
         menu.addItem(.separator())
-        menu.addItem(ActionItem("Open") { [weak self] in self?.post("\(path)/open") })
+        menu.addItem(ActionItem("Open") { [weak self] in
+            if face.parked { self?.call("\(path)/open") } else { self?.post("\(path)/open") }
+        })
         if face.rcUrl != nil {
             menu.addItem(ActionItem("Open in Browser") { [weak self] in self?.call("\(path)/open", ["via": "browser"]) })
         } else if face.rcCanStart {
@@ -2292,6 +2443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if title != face.title { self.post(path, ["title": title == face.autoTitle ? "" : title]) }
             }
         })
+        if let cwd = face.cwd, face.account != nil, accounts.count > 1 || requiresDpa(cwd) { menu.addItem(dpaItem(for: cwd)) }
         menu.addItem(.separator())
         if face.status == "needs-me" && face.waitingFor == nil {
             menu.addItem(ActionItem("Mark as Seen") { [weak self] in self?.post("\(path)/seen") })
@@ -2872,12 +3024,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let data, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                 let sessions = root["sessions"] as? [[String: Any]]
             else { return }
-            let faces = sessions.compactMap(Face.init)
+            let accounts = root["accounts"] as? [[String: Any]] ?? []
+            let dpaFolders = root["dpaFolders"] as? [String] ?? []
+            let faces = sessions.compactMap(Face.init).map { face -> Face in
+                var face = face
+                face.showsAccount = accounts.count > 1
+                return face
+            }
             let topics = (root["topics"] as? [[String: Any]] ?? []).compactMap(Topic.init)
             let terminalFailed = root["terminalFailed"] as? Bool ?? false
             let cloud = root["cloud"] as? [String: Any] ?? [:]
             let starts = root["starts"] as? [[String: Any]] ?? []
-            DispatchQueue.main.async { autoreleasepool { self?.cloud = cloud; self?.starts = starts; self?.show(faces: faces, topics: topics, terminalFailed: terminalFailed) } }
+            DispatchQueue.main.async { autoreleasepool { self?.cloud = cloud; self?.starts = starts; self?.accounts = accounts; self?.dpaFolders = dpaFolders; self?.show(faces: faces, topics: topics, terminalFailed: terminalFailed) } }
         }.resume()
     }
 

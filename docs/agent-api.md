@@ -70,7 +70,7 @@ A snoozed session shows greyed out until it wakes. Roost stops it and closes its
 - `POST /api/topics/<id>/snooze` with the same fields snoozes every session of a topic, and `POST /api/topics/<id>/wake` wakes them.
 
 ```bash
-id=$(jq -r .sessionId ~/.claude/sessions/$PPID.json)
+id=$(jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json")
 # Until Saturday 9:00, three days from now (macOS date):
 until=$(( $(date -v+3d -v9H -v0M -v0S +%s) * 1000 ))
 curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' \
@@ -92,7 +92,7 @@ The `wip` mark is the fallback for a session without such notes. When a turn end
 - Don't send it from a standing watcher whose badge counts what is late: that count must stay visible.
 
 ```bash
-id=$(jq -r .sessionId ~/.claude/sessions/$PPID.json)
+id=$(jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json")
 curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' \
   -d '{"wip": "watching CI"}' "http://127.0.0.1:4777/api/sessions/$id"
 ```
@@ -118,7 +118,7 @@ Pick the picture in this order:
 
 Use any tool you have to find it: your own CRM or database (read-only), a LinkedIn or Slack profile, or the `apple-touch-icon.png` of the organization's website. Put a pointer to your own sources in `~/.roost/rules.md`. The picture stays on this Mac, in `~/.roost/state.json`.
 
-A session finds its own id with `jq -r .sessionId ~/.claude/sessions/$PPID.json`. To find another session, list them all:
+A session finds its own id with `jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json"`. To find another session, list them all:
 
 ```bash
 curl -s http://127.0.0.1:4777/api/sessions | jq -r '.sessions[] | [.id, .title] | @tsv'

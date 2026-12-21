@@ -44,11 +44,11 @@ export function closedSessions(before, liveIds, savedOf, skip) {
 }
 
 /**
- * Whether two polls saw the same sessions in Terminal tabs, with the same folder, flags and work. The list is saved
+ * Whether two polls saw the same sessions in Terminal tabs, with the same folder, account, flags and work. The list is saved
  * only when this changes, and not for each new status time, so a busy strip does not rewrite the state every second.
  */
 export function sameOpenSessions(a, b) {
-  const key = (map) => JSON.stringify([...map].map(([id, { cwd, args, rearm }]) => [id, cwd, args, rearm]).sort());
+  const key = (map) => JSON.stringify([...map].map(([id, { cwd, account, args, rearm }]) => [id, cwd, account, args, rearm]).sort());
   return key(a) === key(b);
 }
 

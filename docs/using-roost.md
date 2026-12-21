@@ -12,7 +12,7 @@ Roost is a strip of app-style tiles that stays on top in the top-left corner of 
 | Click a topic             | It expands or collapses.                                                      |
 | Right-click a topic       | Expand or Collapse, Rename, Delete Topic. Deleting keeps the sessions.        |
 | Click the rooster         | Fold every tile into the rooster, or bring them back.                         |
-| Right-click the rooster   | Wide Mode, Restart All Sessions…, Connect to Claude Code…, Circles, Quit Roost. Quit Roost stops its server too; the sessions keep running. |
+| Right-click the rooster   | Wide Mode, Restart All Sessions…, Connect to Claude Code…, Accounts, Circles, Quit Roost. Quit Roost stops its server too; the sessions keep running. |
 | Drag the rooster          | The strip moves on every screen.                                              |
 | Click the + tile          | Start Claude in a frequent folder or a new one, start a session in another app (New Claude Desktop session, New chat, …), resume a recent one, or wake a snoozed one. |
 | Right-click the rooster, Circles | Sign in, make a circle, copy its invite link, join one, set who can take over, share the new sessions of a folder, Connect Claude.ai… and Disconnect Claude.ai. |
@@ -53,6 +53,12 @@ Browser tiles are off until you turn them on: `curl -X POST -H 'content-type: ap
 
 A session joins a topic when you drop it directly under the topic tile, or between two of its sessions. Use Rename with an empty title to return to the automatic title. For a `cca` agent with no viewer window, Roost opens one with `screen -r`.
 
+**Accounts.** Roost shows every Claude login that [claude-team-proxy](https://github.com/janwilmake/claude-team-proxy) keeps: `~/.claude` is `personal`, and each `~/.claude-<name>` with a `login-pin` or a `sessions` folder is `<name>`. With more than one, a Claude tile shows its account at the bottom left, after a green shield when the account has a DPA: a Team or Enterprise plan in its `login-pin`. Of a profile, Roost reads only `login-pin` and `sessions/`.
+
+The + menu asks the account for each start: there is no default per folder. Mark a folder DPA Required in that menu, or in a tile's right-click menu: Claude then starts or resumes there, and in the folders inside it, only on an account with a DPA. Any other start, resume or Restart All there is refused with the reason, never moved to another account; so is a Claude Desktop, T3 Code or Codex start, whose account Roost cannot see. A snoozed or restarted session comes back on the account it ran on. The Recent menu lists personal sessions only. Right-click the rooster, Accounts lists the accounts; Add Account… opens Terminal with `claude login <name>`.
+
+A new profile has none of your hooks. `roost accounts install-hooks` adds Roost's hook to each `~/.claude-<name>/settings.json` and keeps the rest (the old file is `settings.json.before-roost`); `roost accounts uninstall-hooks` takes it out again; `roost accounts` lists the accounts.
+
 ## Statuses
 
 | Status   | Meaning                                                                  |
@@ -67,7 +73,7 @@ A session joins a topic when you drop it directly under the topic tile, or betwe
 ## How it works
 
 - `src/server.js` listens on `127.0.0.1:4777` only. It refuses other hosts and origins.
-- It reads `~/.claude/sessions/<pid>.json`, `ps`, and the Terminal tab list through AppleScript. It never opens the `.key` files in that folder.
+- It reads `~/.claude/sessions/<pid>.json` and the same folder of each other profile, each profile's `login-pin`, `ps`, and the Terminal tab list through AppleScript. It never opens the `.key` files in those folders, or any other file of a profile.
 - Pictures, titles, order, snooze times and repeating snoozes are in `~/.roost/state.json`, keyed by session id. A resumed session keeps them.
 - `app/main.swift` is the native app. It starts the server if needed, draws the strip and the logo, and reads the sessions from the server.
 - The Roost connector's Mac side is `src/mcp.js` (its tiles and the approve page) and `src/photo.js` (the picture download).

@@ -1,4 +1,5 @@
 // Terminal.app through AppleScript: the tab list, and what Roost does to one tab or to the app.
+import { claudeCommand } from '../accounts.js';
 import { quote, run, START_ARGS } from './shell.js';
 
 // One bulk request per property: asking tab by tab takes seconds with a dozen windows.
@@ -116,9 +117,12 @@ export async function focusTab(tab) {
   return parseBounds(stdout);
 }
 
-/** Opens a new Terminal window that runs Claude in the folder, resumes a session and sends a first prompt if given, and returns its bounds. */
-export async function startClaude(cwd, resumeId = '', args = START_ARGS, prompt = '', timeout = 5000) {
-  const command = ['cd', quote(cwd), '&&', 'claude', ...args.map(quote), ...(resumeId ? ['--resume', quote(resumeId)] : []), ...(prompt ? [quote(prompt)] : [])].join(' ');
+/**
+ * Opens a new Terminal window that runs Claude in the folder, resumes a session and sends a first prompt if given, and
+ * returns its bounds. `configDir` starts it on that account's profile; null is personal.
+ */
+export async function startClaude(cwd, resumeId = '', args = START_ARGS, prompt = '', timeout = 5000, configDir = null) {
+  const command = ['cd', quote(cwd), '&&', ...claudeCommand(configDir), ...args.map(quote), ...(resumeId ? ['--resume', quote(resumeId)] : []), ...(prompt ? [quote(prompt)] : [])].join(' ');
   const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, command], { timeout });
   return parseBounds(stdout);
 }
@@ -135,9 +139,9 @@ export async function paintTab(tab, title, background, text) {
   await run('/usr/bin/osascript', ['-e', PAINT_TAB, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`, title, ...channels], { timeout: 5000 });
 }
 
-/** Opens a new Terminal window that attaches to a background Claude session, and returns its bounds. */
-export async function attachBackground(cwd, jobId) {
-  const command = ['cd', quote(cwd), '&&', 'claude', 'attach', quote(jobId)].join(' ');
+/** Opens a new Terminal window that attaches to a background Claude session, on its account's profile, and returns its bounds. */
+export async function attachBackground(cwd, jobId, configDir = null) {
+  const command = ['cd', quote(cwd), '&&', ...claudeCommand(configDir), 'attach', quote(jobId)].join(' ');
   const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, command], { timeout: 5000 });
   return parseBounds(stdout);
 }
@@ -146,6 +150,23 @@ export async function attachBackground(cwd, jobId) {
 export async function closeTab(tab) {
   const { stdout } = await run('/usr/bin/osascript', ['-e', CLOSE_TAB, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`], { timeout: 5000 });
   return stdout.trim();
+}
+
+const PROXY = 'https://github.com/janwilmake/claude-team-proxy';
+
+/**
+ * `claude login <name>` for the shell, once the `claude` there is claude-team-proxy's (the script with its `__statusline`
+ * command). Plain Claude Code would take `login <name>` as the first prompt of a new session.
+ */
+export function loginCommand(name) {
+  const proxy = 'p=$(command -v claude); [ -f "$p" ] && [ "$(head -c 2 "$p")" = "#!" ] && grep -q __statusline "$p"';
+  return `if ${proxy}; then claude login ${quote(name)}; else echo ${quote(`Add Account needs claude-team-proxy: ${PROXY}`)}; fi`;
+}
+
+/** Opens a new Terminal window that runs `claude login <name>`: claude-team-proxy adds the login, and Roost sees no token. */
+export async function loginClaude(name) {
+  const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, loginCommand(name)], { timeout: 5000 });
+  return parseBounds(stdout);
 }
 
 export async function launchTerminal() {
