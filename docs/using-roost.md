@@ -53,11 +53,11 @@ Browser tiles are off until you turn them on: `curl -X POST -H 'content-type: ap
 
 A session joins a topic when you drop it directly under the topic tile, or between two of its sessions. Use Rename with an empty title to return to the automatic title. For a `cca` agent with no viewer window, Roost opens one with `screen -r`.
 
-**Accounts.** Several Claude logins can sit next to each other, the way [claude-team-proxy](https://github.com/janwilmake/claude-team-proxy) keeps them: `~/.claude` is `personal`, and each `~/.claude-<name>` with a `login-pin` or a `sessions` folder is `<name>`. With more than one, each Claude tile carries its account's name at the bottom left, after a green shield when the account has a DPA: a Team or Enterprise plan, which falls under Anthropic's Commercial Terms. Roost reads that from `login-pin` (`<organisation id> <plan>`), and from no other file of a profile: never a token or the Keychain. `personal` has no pin, so it shows no shield. The account is the profile whose `sessions` folder holds the session's file.
+**Accounts.** Roost shows every Claude login that [claude-team-proxy](https://github.com/janwilmake/claude-team-proxy) keeps: `~/.claude` is `personal`, and each `~/.claude-<name>` with a `login-pin` or a `sessions` folder is `<name>`. With more than one, a Claude tile shows its account at the bottom left, after a green shield when the account has a DPA: a Team or Enterprise plan in its `login-pin`. Of a profile, Roost reads only `login-pin` and `sessions/`.
 
-There is no default account per folder: each folder in the + menu asks for one, and starts `claude` with `CLAUDE_CONFIG_DIR` set to that profile and without `ANTHROPIC_*`, `CLAUDE_CODE_OAUTH_*` and `CLAUDE_CODE_USE_*` (`bin/claude-on.sh`). New Location asks the account first. A snoozed or restarted session comes back on the account it ran on. Mark a folder DPA Required in its account submenu, or in a tile's right-click menu: a session then starts there, and in the folders inside it, only on an account with a DPA. The others show disabled, and a start or resume on one is refused with the reason, never moved to another account. The Recent menu resumes personal sessions only. Right-click the rooster, Accounts lists each account's organisation id, plan and DPA; Add Account… asks a name and opens Terminal with `claude login <name>`. Roost shows no usage or limit: Claude Code keeps those nowhere Roost can read without a token.
+The + menu asks the account for each start: there is no default per folder. Mark a folder DPA Required in that menu, or in a tile's right-click menu: Claude then starts or resumes there, and in the folders inside it, only on an account with a DPA. Any other start, resume or Restart All there is refused with the reason, never moved to another account; so is a Claude Desktop, T3 Code or Codex start, whose account Roost cannot see. A snoozed or restarted session comes back on the account it ran on. The Recent menu lists personal sessions only. Right-click the rooster, Accounts lists the accounts; Add Account… opens Terminal with `claude login <name>`.
 
-A new profile starts without your hooks, so Roost's hook does not run there. `roost accounts install-hooks` adds it to each `~/.claude-<name>/settings.json` and keeps what is there (the file as it was is `settings.json.before-roost`); `roost accounts uninstall-hooks` removes it again, and `roost accounts` lists the accounts.
+A new profile has none of your hooks. `roost accounts install-hooks` adds Roost's hook to each `~/.claude-<name>/settings.json` and keeps the rest (the old file is `settings.json.before-roost`); `roost accounts uninstall-hooks` takes it out again; `roost accounts` lists the accounts.
 
 ## Statuses
 
@@ -73,7 +73,7 @@ A new profile starts without your hooks, so Roost's hook does not run there. `ro
 ## How it works
 
 - `src/server.js` listens on `127.0.0.1:4777` only. It refuses other hosts and origins.
-- It reads `~/.claude/sessions/<pid>.json`, `ps`, and the Terminal tab list through AppleScript. It never opens the `.key` files in that folder.
+- It reads `~/.claude/sessions/<pid>.json` and the same folder of each other profile, each profile's `login-pin`, `ps`, and the Terminal tab list through AppleScript. It never opens the `.key` files in those folders, or any other file of a profile.
 - Pictures, titles, order, snooze times and repeating snoozes are in `~/.roost/state.json`, keyed by session id. A resumed session keeps them.
 - `app/main.swift` is the native app. It starts the server if needed, draws the strip and the logo, and reads the sessions from the server.
 - The Roost connector's Mac side is `src/mcp.js` (its tiles and the approve page) and `src/photo.js` (the picture download).

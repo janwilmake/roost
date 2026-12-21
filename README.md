@@ -90,7 +90,7 @@ Roost's server listens on `127.0.0.1:4777` only. Nothing leaves your computer un
 
 ## For developers
 
-- `src/server.js`: the server, on Mac and Linux. It reads `~/.claude/sessions/<pid>.json` and `ps`, and keeps titles, pictures, order and snoozes in `~/.roost/state.json`. The session files are an undocumented part of Claude Code: if the list goes empty after an update, look there first.
+- `src/server.js`: the server, on Mac and Linux. It reads `~/.claude/sessions/<pid>.json` (and `~/.claude-<name>/sessions/` of each other account) and `ps`, and keeps titles, pictures, order and snoozes in `~/.roost/state.json`. The session files are an undocumented part of Claude Code: if the list goes empty after an update, look there first.
 - `src/adapters/`: one adapter per interface that shows sessions: Terminal.app (`terminal.js`), a detached `screen` (`screen.js`), claude.ai tabs in Chrome and Safari (`browser.js`), Claude Desktop (`desktop.js`), T3 Code (`t3.js`), Codex (`codex.js`) and the Roost connector's cloud tiles (`mcp.js`). Each lists its sessions and opens one; `index.js` describes the shape.
 - `app/main.swift`: the Mac strip. `bin/roost-host.js`: the Linux server. `site/`: roostmac.com and the circles API.
 - The local API that sessions use: [docs/agent-api.md](docs/agent-api.md). Releases: [docs/release.md](docs/release.md).

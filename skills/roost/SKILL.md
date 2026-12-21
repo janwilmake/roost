@@ -17,7 +17,7 @@ Roost runs on `http://127.0.0.1:4777`. When it does not answer, check whether yo
 
 The rules say, for example, where to find the photo of a contact, or which header a customer session uses.
 
-This session's id: `jq -r .sessionId ~/.claude/sessions/$PPID.json`.
+This session's id: `jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json"`.
 
 ## The last step of every turn
 
@@ -61,7 +61,7 @@ Put an item under `Waiting for you` only when the user must act. When the user h
 ### Send the notes
 
 ```bash
-id=$(jq -r .sessionId ~/.claude/sessions/$PPID.json)
+id=$(jq -r .sessionId "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$PPID.json")
 jq -n --arg notes "$NOTES" '{notes: $notes}' |
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d @- \
   "http://127.0.0.1:4777/api/sessions/$id"
