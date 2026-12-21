@@ -39,6 +39,8 @@ test('open sessions: a new status time is the same list, a new session or new wo
   const before = new Map([['a', { cwd: '/x', args: null, rearm: false, since: 1 }]]);
   assert.equal(sameOpenSessions(before, new Map([['a', { cwd: '/x', args: null, rearm: false, since: 2 }]])), true);
   assert.equal(sameOpenSessions(before, new Map([['a', { cwd: '/x', args: null, rearm: true, since: 1 }]])), false);
+  // A list saved before Roost knew accounts is saved again with them, so a session comes back on its own account.
+  assert.equal(sameOpenSessions(before, new Map([['a', { cwd: '/x', account: 'team', args: null, rearm: false, since: 1 }]])), false);
   assert.equal(sameOpenSessions(before, new Map([...before, ['b', { cwd: '/x', args: null, rearm: false, since: 1 }]])), false);
 });
 

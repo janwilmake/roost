@@ -134,7 +134,7 @@ export function createTerminal(app = terminalApp) {
     async open({ file, handle: { tab, screenName, jobId } }, { quick = false } = {}) {
       if (quick) return tab ? app.focusTab(tab).catch(() => null) : null;
       if (tab) return app.focusTab(tab);
-      if (jobId) return app.attachBackground(file.cwd, jobId);
+      if (jobId) return app.attachBackground(file.cwd, jobId, file.roostConfigDir ?? null);
       if (screenName) return app.openViewer(screenName);
       throw Object.assign(new Error('This session is not in a Terminal window.'), { status: 409 });
     },

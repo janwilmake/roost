@@ -139,9 +139,9 @@ export async function paintTab(tab, title, background, text) {
   await run('/usr/bin/osascript', ['-e', PAINT_TAB, String(tab.windowId), String(tab.index), `/dev/${tab.tty}`, title, ...channels], { timeout: 5000 });
 }
 
-/** Opens a new Terminal window that attaches to a background Claude session, and returns its bounds. */
-export async function attachBackground(cwd, jobId) {
-  const command = ['cd', quote(cwd), '&&', 'claude', 'attach', quote(jobId)].join(' ');
+/** Opens a new Terminal window that attaches to a background Claude session, on its account's profile, and returns its bounds. */
+export async function attachBackground(cwd, jobId, configDir = null) {
+  const command = ['cd', quote(cwd), '&&', ...claudeCommand(configDir), 'attach', quote(jobId)].join(' ');
   const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, command], { timeout: 5000 });
   return parseBounds(stdout);
 }

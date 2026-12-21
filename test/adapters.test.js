@@ -178,7 +178,9 @@ test('terminal open: focuses the tab, else attaches to the job, else opens a scr
   assert.deepEqual(await terminal.open(session({ jobId: 'e5469e7e' })), [5, 6, 7, 8]);
   assert.deepEqual(await terminal.open(session({ screenName: 'agent-3' })), [9, 10, 11, 12]);
   await assert.rejects(terminal.open(session({})), { status: 409, message: 'This session is not in a Terminal window.' });
-  assert.deepEqual(calls, [['focusTab', tab], ['attachBackground', '/x', 'e5469e7e'], ['openViewer', 'agent-3']]);
+  // A background session on another account attaches on that account's profile.
+  await terminal.open({ ...session({ jobId: 'e5469e7e' }), file: file('a', 10, { roostConfigDir: '/h/.claude-team' }) });
+  assert.deepEqual(calls, [['focusTab', tab], ['attachBackground', '/x', 'e5469e7e', null], ['openViewer', 'agent-3'], ['attachBackground', '/x', 'e5469e7e', '/h/.claude-team']]);
 });
 
 test('terminal open, quick: only a tab it already knows, and null instead of an error', async () => {
