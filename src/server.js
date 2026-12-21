@@ -1051,6 +1051,8 @@ async function handleApi(req, url) {
       await store.save();
     }
     if (store.get(id).parked && !(await liveSessionIds()).has(id)) {
+      // Continue On resumes it on the other account once the copy is there.
+      if (moving.has(id)) return { status: 202, body: { ok: true, starting: true } };
       const bounds = await resumeParked(id);
       cached = null;
       if (bounds?.refused) return { status: 409, body: { error: bounds.refused } };
