@@ -10,4 +10,4 @@ The marks in the "Works with" row of the landing page, unaltered. Each belongs t
 - `safari.svg`: Safari, from simple-icons 16.41.0 (https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/safari.svg), source https://apps.apple.com/us/app/safari/id1146562112
 - `t3code.svg`: T3 Code, from its repo https://github.com/pingdotgg/t3code/blob/fd46a5b5e356e32854e5e9e2affa10b0f0351f5f/apps/docs/public/logo.svg
 
-Terminal has no published mark, so the page shows its name.
+- terminal.svg: a plain terminal glyph drawn for Roost (not Apple's icon).
