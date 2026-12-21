@@ -163,6 +163,16 @@ test('terminal list: tmux is not asked when no session runs in tmux', async () =
   assert.deepEqual(calls(), []);
 });
 
+test('terminal list: a tmux server that hangs holds a poll for a second at most, and its panes are left out', async () => {
+  const { tmux } = fakeTmux(LIST);
+  const terminal = createTerminal(fakeApp('true\n', []), tmux);
+  const processes = parseProcesses(ps([...TREE, [450, 1, '??', 'tmux -S /s/hung'], [451, 450, 'ttys021', 'claude']]));
+  const started = Date.now();
+  const { entries } = await terminal.list(Promise.resolve({ claude: [file('a', 302), file('hung', 451)], processes }));
+  assert.ok(Date.now() - started < 2500);
+  assert.deepEqual(entries.map(({ id, handle }) => [id, Boolean(handle.tmux)]), [['a', true], ['hung', false]]);
+});
+
 test('terminal open: selects the pane, moves the client when it shows another session, and brings its tab forward', async () => {
   const { tmux, calls } = fakeTmux();
   const app = [];

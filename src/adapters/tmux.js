@@ -22,6 +22,8 @@ export function appOf(pid, processes) {
   return null;
 }
 // Ids only: a session name can hold any character, an id is `$1`, `@2` or `%3`.
+// A poll waits this long for a tmux server, so one that hangs never stalls the strip; a click waits longer.
+const LIST_TIMEOUT_MS = 1000;
 const LIST = ['list-panes', '-a', '-F', 'pane #{pid} #{pane_pid} #{pane_id} #{window_id} #{session_id} #{window_active} #{pane_active}', ';', 'list-clients', '-F', 'client #{client_pid} #{client_tty} #{session_id}'];
 
 /** The tmux command: on PATH, or in Homebrew's or MacPorts' folder, which a Mac app's PATH lacks. Null without tmux or with ROOST_TMUX=0. */
@@ -101,7 +103,7 @@ const literal = (text) => (text.endsWith(';') ? `${text.slice(0, -1)}\\;` : text
 /** tmux for the Terminal adapter, or null without tmux. `bin` is the tmux command; a test passes a fake and its own `exec`. */
 export function createTmux(bin = findTmux(), exec = run) {
   if (!bin) return null;
-  const tmux = (socket, args) => exec(bin, ['-S', socket, ...args], { timeout: 5000 });
+  const tmux = (socket, args, timeout = 5000) => exec(bin, ['-S', socket, ...args], { timeout });
 
   return {
     /**
@@ -120,7 +122,7 @@ export function createTmux(bin = findTmux(), exec = run) {
       await Promise.all(
         [...servers].map(async ([serverPid, inside]) => {
           const socket = socketOf(processes.get(serverPid).command);
-          const { stdout } = await tmux(socket, LIST).catch(() => ({ stdout: '' }));
+          const { stdout } = await tmux(socket, LIST, LIST_TIMEOUT_MS).catch(() => ({ stdout: '' }));
           const { panes, clients } = parseList(stdout);
           const withApp = clients.map((client) => ({ ...client, app: appOf(client.pid, processes) }));
           for (const pid of inside) {

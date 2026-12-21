@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // tmux as a test runs it: each call is a JSON line in $ROOST_TEST_TMUX/calls, and a list prints $ROOST_TEST_TMUX/list.
-// A call on a socket named `gone` fails, as tmux does when no server answers there.
+// A call on a socket named `gone` fails, as tmux does when no server answers there; one on `hung` never answers.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,4 +11,5 @@ if (args[0] === '-S' && args[1].endsWith('/gone')) {
   process.stderr.write(`no server running on ${args[1]}\n`);
   process.exit(1);
 }
-if (args.includes('list-panes')) process.stdout.write(readFileSync(join(dir, 'list'), 'utf8'));
+if (args[0] === '-S' && args[1].endsWith('/hung')) setInterval(() => {}, 1000);
+else if (args.includes('list-panes')) process.stdout.write(readFileSync(join(dir, 'list'), 'utf8'));
