@@ -399,6 +399,11 @@ test('the approve page escapes what it shows, and warns for a host that is not c
   assert.match(html, /&#60;script&#62;alert\(1\)&#60;\/script&#62;/);
   assert.match(html, /is not claude\.ai/);
   assert.doesNotMatch(approvePage({ request: 'a'.repeat(48), nonce: 'b'.repeat(48), client: 'Claude', redirectHost: 'claude.ai' }), /is not claude\.ai/);
+  // Grok Bot's return address as an app: shown in full, with the same warning, and nothing that vouches for it.
+  const grok = approvePage({ request: 'a'.repeat(48), nonce: 'b'.repeat(48), client: 'Grok Bot', redirectHost: 'grokbot://mcp/oauth/callback' });
+  assert.match(grok, /You go back to <strong>grokbot:\/\/mcp\/oauth\/callback<\/strong>\./);
+  assert.match(grok, /grokbot:\/\/mcp\/oauth\/callback is not claude\.ai/);
+  assert.match(grok, /proves nothing/);
 });
 
 // --- the server, end to end ---
