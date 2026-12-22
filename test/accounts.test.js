@@ -288,7 +288,7 @@ test('the default login shows under its label; its id stays personal in starts, 
   assert.equal((await api('/api/accounts/default-label', { label: 'personal' })).body.accounts[0].label, 'personal');
 });
 
-test('the plan of a login comes from its login-pin and its .claude.json; only a Team or Enterprise pin outranks the file', async () => {
+test('the plan of a login comes from its login-pin and its .claude.json; a DPA only when they agree', async () => {
   const other = join(dir, 'plans');
   const login = (name, pin, json) => {
     const folder = join(other, `.claude-${name}`);
@@ -314,10 +314,10 @@ test('the plan of a login comes from its login-pin and its .claude.json; only a 
     ent: { org: 'org-e', plan: 'enterprise', dpa: true },
     nofile: { org: null, plan: null, dpa: false },
     odd: { org: 'org-o', plan: null, dpa: false },
-    // The organisation id is the one of the plan's source.
+    // The plan and organisation id are .claude.json's; a pin and a file that disagree give no DPA.
     pinmax: { org: 'org-j', plan: 'pro', dpa: false },
-    pinpro: { org: 'org-j', plan: 'team', dpa: true },
-    pinteam: { org: 'org-p', plan: 'team', dpa: true },
+    pinpro: { org: 'org-j', plan: 'team', dpa: false },
+    pinteam: { org: 'org-j', plan: 'max', dpa: false },
   });
 
   // Over 20 MB counts as unknown, whatever it holds.
