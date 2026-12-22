@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { loginCommand } from '../src/adapters/terminal-app.js';
-import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, readOauthPlan, refusal, uninstallHooks } from '../src/accounts.js';
+import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, readOauthPlan, refusal, setDefaultLabel, uninstallHooks } from '../src/accounts.js';
 import { copySession, findTranscript, limitHolds, limitMark, projectFolder, resetTime } from '../src/continue-on.js';
 
 const MINE = '11111111-aaaa-4333-8444-555555555555';
@@ -330,6 +330,22 @@ test('the plan of a login comes from its login-pin and its .claude.json; only a 
   writeFileSync(file, claudeJson('claude_pro', 'org-e2'));
   assert.deepEqual(await readOauthPlan(file), { org: 'org-e2', plan: 'pro' });
   rmSync(huge);
+});
+
+test('a label that a profile added later has as its name shows the default login as personal again, until that profile goes', async () => {
+  const other = join(dir, 'later');
+  mkdirSync(other, { recursive: true });
+  const labels = async () => (await listProfiles({ home: other })).map(({ name, label }) => [name, label]);
+  setDefaultLabel('work');
+  try {
+    assert.deepEqual(await labels(), [['personal', 'work']]);
+    mkdirSync(join(other, '.claude-work', 'sessions'), { recursive: true });
+    assert.deepEqual(await labels(), [['personal', 'personal'], ['work', 'work']]);
+    rmSync(join(other, '.claude-work'), { recursive: true });
+    assert.deepEqual(await labels(), [['personal', 'work']]);
+  } finally {
+    setDefaultLabel(null);
+  }
 });
 
 test('a .claude.json that is no regular file is unknown at once, a symlink is followed, and a half-written one is read again', async () => {

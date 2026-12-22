@@ -112,7 +112,7 @@ const isFolder = (path) => stat(path).then((info) => info.isDirectory(), () => f
 
 /**
  * Every profile: { name, label, dir, sessions, org, plan, dpa }. Personal comes first, and its `dir` is null: it starts
- * without CLAUDE_CONFIG_DIR.
+ * without CLAUDE_CONFIG_DIR. Its label is `personal` while another profile has the name it was given.
  */
 export async function listProfiles({ home = profilesHome(), personalSessions = process.env.ROOST_SESSIONS_DIR || null } = {}) {
   const sessions = personalSessions ?? join(home ?? homedir(), '.claude', 'sessions');
@@ -128,7 +128,9 @@ export async function listProfiles({ home = profilesHome(), personalSessions = p
       return { name, label: name, dir, sessions: join(dir, 'sessions'), ...planOf(pin, await readOauthPlan(join(dir, '.claude.json'))) };
     }),
   );
-  return [personal, ...found.filter(Boolean)];
+  const others = found.filter(Boolean);
+  if (others.some(({ name }) => name === personal.label)) personal.label = PERSONAL;
+  return [personal, ...others];
 }
 
 let cache = { at: 0, profiles: null };
