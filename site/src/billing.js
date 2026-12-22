@@ -68,7 +68,7 @@ const seatsOf = async (db, circleId) => (await db.prepare('SELECT COUNT(*) AS n 
 export async function checkout(env, db, circle, origin, interval) {
   if (interval !== 'month' && interval !== 'year') throw Object.assign(new Error('Pick month or year.'), { status: 400 });
   // A circle has one subscription: a second checkout would charge twice.
-  if (PAID.has(circle.plan_status)) throw Object.assign(new Error('This circle already pays: change the plan under Manage plan.'), { status: 409 });
+  if (PAID.has(circle.plan_status) || circle.plan_status === 'paused') throw Object.assign(new Error('This circle already pays: change the plan under Manage plan.'), { status: 409 });
   const tax = env.STRIPE_TAX === 'on';
   const cents = Number(interval === 'year' ? env.TEAM_YEAR_CENTS || 19200 : env.TEAM_MONTH_CENTS || 2000);
   // Stripe accepts a trial end only 48 hours or more ahead.
@@ -136,6 +136,12 @@ export async function webhook(request, env, db) {
   const event = JSON.parse(payload);
   const object = event.data?.object ?? {};
   if (event.type === 'checkout.session.completed' && object.mode === 'subscription' && object.metadata?.circle_id) {
+    const current = await db.prepare('SELECT stripe_subscription, plan_status FROM circles WHERE id = ?').bind(object.metadata.circle_id).first();
+    if (current?.stripe_subscription && current.stripe_subscription !== object.subscription && PAID.has(current.plan_status)) {
+      // Two checkouts paid for one circle: it keeps the one it has; the other needs a refund by hand.
+      console.error(`second subscription ${object.subscription} for circle ${object.metadata.circle_id}, which pays with ${current.stripe_subscription}: cancel and refund it`);
+      return { received: true };
+    }
     await db.prepare('UPDATE circles SET stripe_customer = ?, stripe_subscription = ? WHERE id = ?').bind(object.customer, object.subscription, object.metadata.circle_id).run();
   }
   if (event.type?.startsWith('customer.subscription.') && object.metadata?.circle_id) {
@@ -144,7 +150,11 @@ export async function webhook(request, env, db) {
     const current = await db.prepare('SELECT stripe_subscription, plan_status FROM circles WHERE id = ?').bind(object.metadata.circle_id).first();
     if (current?.stripe_subscription && current.stripe_subscription !== object.id && PAID.has(current.plan_status)) return { received: true };
     // Events can come out of order: Stripe's current state of the subscription counts (the event's own, if it can't be read).
-    const now = event.type === 'customer.subscription.deleted' ? null : await stripe(env, 'GET', `/subscriptions/${object.id}`).catch(() => null);
+    // Only a subscription Stripe doesn't know here (one on the other account) falls back to the event; another failure is retried.
+    const now = event.type === 'customer.subscription.deleted' ? null : await stripe(env, 'GET', `/subscriptions/${object.id}`).catch((error) => {
+      if (/No such subscription/i.test(error.message)) return null;
+      throw Object.assign(new Error(`Stripe could not be read: ${error.message}`), { status: 503 });
+    });
     const sub = now?.id === object.id ? now : object;
     const status = event.type === 'customer.subscription.deleted' ? 'canceled' : sub.pause_collection ? 'paused' : sub.status;
     const interval = sub.items?.data?.[0]?.price?.recurring?.interval ?? null;

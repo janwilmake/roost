@@ -310,3 +310,25 @@ test("on Firmkit, live too: Firmkit's key and host; while a circle pays, events 
   assert.equal(await send('customer.subscription.created', 'sub_again', 'active'), 200);
   assert.equal(await plan(), 'active');
 });
+
+test('a second paid checkout leaves a paying circle on its subscription; a failed read is retried, not guessed', async () => {
+  const t = await circleWithMember();
+  Object.assign(t.env, { BILLING: 'on', STRIPE_KEY: 'opsk_live_x', STRIPE_API_HOST: 'stripe.firmkit.test', STRIPE_WEBHOOK_SECRET: 'whsec_new' });
+  t.env.DB.prepare("UPDATE circles SET plan_status = 'active', stripe_customer = 'cus_1', stripe_subscription = 'sub_a'").sqlite();
+  const post = async (payload, answer) => {
+    const event = JSON.stringify(payload);
+    const real = globalThis.fetch;
+    globalThis.fetch = async () => answer();
+    const status = (await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, 'whsec_new') } }), t.env)).status;
+    globalThis.fetch = real;
+    return status;
+  };
+  const ok = () => new Response('{}', { status: 200 });
+  assert.equal(await post({ type: 'checkout.session.completed', data: { object: { mode: 'subscription', customer: 'cus_2', subscription: 'sub_b', metadata: { circle_id: t.circle.id } } } }, ok), 200);
+  const circle = () => t.env.DB.prepare('SELECT stripe_subscription AS s, plan_status AS p FROM circles').first();
+  assert.equal((await circle()).s, 'sub_a');
+  // Stripe can't be read: the webhook fails (Firmkit retries it) and the circle stays as it was.
+  const down = () => new Response(JSON.stringify({ error: { message: 'Too many requests' } }), { status: 429 });
+  assert.equal(await post({ type: 'customer.subscription.updated', data: { object: { id: 'sub_a', customer: 'cus_1', status: 'canceled', metadata: { circle_id: t.circle.id } } } }, down), 503);
+  assert.equal((await circle()).p, 'active');
+});
