@@ -1708,7 +1708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cloud: [String: Any] = [:]
     /// What the adapters can start, for the + menu: { via, id, label, folder }, in the snapshot's order.
     private var starts: [[String: Any]] = []
-    /// Every Claude account on the Mac, personal first: { name, org (short), plan, dpa }.
+    /// Every Claude account on the Mac, personal first: { name, label, org (short), plan, dpa }.
     private var accounts: [[String: Any]] = []
     /// The folders where a session starts only on an account with a DPA; a folder inside one counts too.
     private var dpaFolders: [String] = []
@@ -2472,7 +2472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func askDefaultLabel(_ current: String) {
         askInDialog(
             "Rename the default login",
-            "The label the tiles and menus show for ~/.claude, such as work. Use lowercase letters, digits and -.",
+            "The label the tiles and menus show for ~/.claude, such as work. Use lowercase letters, digits and -; personal takes the label off.",
             value: current, placeholder: "Label, such as work", button: "Rename"
         ) { [weak self] label in
             guard label.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) != nil else {
