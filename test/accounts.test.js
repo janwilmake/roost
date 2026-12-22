@@ -313,8 +313,9 @@ test('the plan of a login comes from its login-pin and its .claude.json; only a 
     ent: { org: 'org-e', plan: 'enterprise', dpa: true },
     nofile: { org: null, plan: null, dpa: false },
     odd: { org: 'org-o', plan: null, dpa: false },
-    pinmax: { org: 'org-p', plan: 'pro', dpa: false },
-    pinpro: { org: 'org-p', plan: 'team', dpa: true },
+    // The organisation id is the one of the plan's source.
+    pinmax: { org: 'org-j', plan: 'pro', dpa: false },
+    pinpro: { org: 'org-j', plan: 'team', dpa: true },
     pinteam: { org: 'org-p', plan: 'team', dpa: true },
   });
 

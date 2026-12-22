@@ -100,11 +100,12 @@ export async function readOauthPlan(file) {
   }
 }
 
-/** The plan of a login from its pin and its .claude.json: { org, plan, dpa }. */
+/** The plan of a login from its pin and its .claude.json: { org, plan, dpa }, both from the same one. */
 function planOf(pin, oauth) {
   // Both there: a Team or Enterprise pin wins, else .claude.json does, so neither takes a DPA away that the other gives.
-  const plan = DPA_PLANS.has(pin?.plan) ? pin.plan : (oauth?.plan ?? pin?.plan ?? null);
-  return { org: pin?.org ?? oauth?.org ?? null, plan, dpa: DPA_PLANS.has(plan) };
+  const source = DPA_PLANS.has(pin?.plan) || !oauth?.plan ? (pin ?? oauth) : oauth;
+  const plan = source?.plan ?? null;
+  return { org: source?.org ?? null, plan, dpa: DPA_PLANS.has(plan) };
 }
 
 const isFolder = (path) => stat(path).then((info) => info.isDirectory(), () => false);
