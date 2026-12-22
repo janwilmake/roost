@@ -67,6 +67,8 @@ const seatsOf = async (db, circleId) => (await db.prepare('SELECT COUNT(*) AS n 
 /** A Stripe Checkout page for the circle's subscription; the trial days that are left stay free. */
 export async function checkout(env, db, circle, origin, interval) {
   if (interval !== 'month' && interval !== 'year') throw Object.assign(new Error('Pick month or year.'), { status: 400 });
+  // A circle has one subscription: a second checkout would charge twice.
+  if (PAID.has(circle.plan_status)) throw Object.assign(new Error('This circle already pays: change the plan under Manage plan.'), { status: 409 });
   const tax = env.STRIPE_TAX === 'on';
   const cents = Number(interval === 'year' ? env.TEAM_YEAR_CENTS || 19200 : env.TEAM_MONTH_CENTS || 2000);
   // Stripe accepts a trial end only 48 hours or more ahead.
@@ -99,7 +101,8 @@ export async function checkout(env, db, circle, origin, interval) {
 /** Stripe's own page to change the card, see invoices, switch to yearly or cancel. */
 export async function portal(env, circle, origin) {
   if (!circle.stripe_customer) throw Object.assign(new Error('This circle has no subscription yet.'), { status: 404 });
-  const session = await stripe(env, 'POST', '/billing_portal/sessions', { customer: circle.stripe_customer, return_url: `${origin}/app` });
+  // STRIPE_PORTAL_CONFIGURATION: a portal without pausing (a paused subscription stays active at Stripe) and without plan switches.
+  const session = await stripe(env, 'POST', '/billing_portal/sessions', { customer: circle.stripe_customer, return_url: `${origin}/app`, configuration: env.STRIPE_PORTAL_CONFIGURATION || undefined });
   return session.url;
 }
 
@@ -136,16 +139,21 @@ export async function webhook(request, env, db) {
     await db.prepare('UPDATE circles SET stripe_customer = ?, stripe_subscription = ? WHERE id = ?').bind(object.customer, object.subscription, object.metadata.circle_id).run();
   }
   if (event.type?.startsWith('customer.subscription.') && object.metadata?.circle_id) {
-    // A circle has one subscription: an event about another one (the old one on the other Stripe account) leaves it alone,
-    // except a new subscription, which takes its place.
-    const current = await db.prepare('SELECT stripe_subscription FROM circles WHERE id = ?').bind(object.metadata.circle_id).first();
-    if (event.type !== 'customer.subscription.created' && current?.stripe_subscription && current.stripe_subscription !== object.id) return { received: true };
-    const status = event.type === 'customer.subscription.deleted' ? 'canceled' : object.status;
-    const interval = object.items?.data?.[0]?.price?.recurring?.interval ?? null;
+    // A circle has one subscription: while it pays, an event about another one (an old one on the other Stripe account)
+    // leaves it alone. A circle that doesn't pay takes the subscription the event is about.
+    const current = await db.prepare('SELECT stripe_subscription, plan_status FROM circles WHERE id = ?').bind(object.metadata.circle_id).first();
+    if (current?.stripe_subscription && current.stripe_subscription !== object.id && PAID.has(current.plan_status)) return { received: true };
+    // Events can come out of order: Stripe's current state of the subscription counts (the event's own, if it can't be read).
+    const now = event.type === 'customer.subscription.deleted' ? null : await stripe(env, 'GET', `/subscriptions/${object.id}`).catch(() => null);
+    const sub = now?.id === object.id ? now : object;
+    const status = event.type === 'customer.subscription.deleted' ? 'canceled' : sub.pause_collection ? 'paused' : sub.status;
+    const interval = sub.items?.data?.[0]?.price?.recurring?.interval ?? null;
     await db
       .prepare('UPDATE circles SET plan_status = ?, plan_interval = ?, stripe_customer = ?, stripe_subscription = ? WHERE id = ?')
-      .bind(status, interval, object.customer, object.id, object.metadata.circle_id)
+      .bind(status, interval, sub.customer, sub.id, object.metadata.circle_id)
       .run();
+    // A seat change that waited (for the founder's approval on Firmkit, or a failure) is made again now.
+    if (PAID.has(status)) await syncSeats(env, db, object.metadata.circle_id);
   }
   return { received: true };
 }

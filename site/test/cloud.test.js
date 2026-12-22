@@ -235,8 +235,12 @@ test('one sharer is free; a second sharer starts 7 free days; after that, with b
   // Stripe tells the cloud the subscription is active, with a valid signature only.
   const event = JSON.stringify({ type: 'customer.subscription.created', data: { object: { id: 'sub_1', customer: 'cus_1', status: 'active', metadata: { circle_id: t.circle.id }, items: { data: [{ price: { recurring: { interval: 'year' } } }] } } } });
   assert.equal((await t.call('POST', 'stripe', { raw: event })).status, 400);
+  const read = stubStripe(() => JSON.parse(event).data.object);
   const webhook = await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, 'whsec_x') } }), t.env);
+  read.restore();
   assert.equal(webhook.status, 200);
+  // A circle that pays can't open a second checkout.
+  assert.equal((await t.call('POST', `circles/${t.circle.id}/billing/checkout`, { token: t.jan.token, body: { interval: 'month' } })).status, 409);
   const paid = (await t.call('GET', 'sync', { token: t.marco.token })).body.circles[0];
   assert.deepEqual([paid.billing.status, paid.billing.interval, paid.items.length], ['active', 'year', 2]);
 });
@@ -272,25 +276,37 @@ test('with billing off, an old team circle stays open', async () => {
   assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 200);
 });
 
-test("on Firmkit, live too: Firmkit's key and host; an event about another subscription leaves the circle's own alone", async () => {
+test("on Firmkit, live too: Firmkit's key and host; while a circle pays, events about another subscription leave it alone", async () => {
   const t = await circleWithMember();
   Object.assign(t.env, { BILLING: 'on', STRIPE_SECRET_KEY: 'sk_live_old', STRIPE_WEBHOOK_SIGNING_SECRET: 'whsec_old', STRIPE_KEY: 'opsk_live_x', STRIPE_API_HOST: 'stripe.firmkit.test', STRIPE_WEBHOOK_SECRET: 'whsec_new' });
-  const stripe = stubStripe(() => ({ url: 'https://checkout.stripe.com/c/pay/cs_live_1' }));
+  const opened = stubStripe(() => ({ url: 'https://checkout.stripe.com/c/pay/cs_live_1' }));
   await t.call('POST', `circles/${t.circle.id}/billing/checkout`, { token: t.jan.token, body: { interval: 'month' } });
-  stripe.restore();
-  assert.equal(stripe.calls[0].url, 'https://stripe.firmkit.test/v1/checkout/sessions');
+  opened.restore();
+  assert.equal(opened.calls[0].url, 'https://stripe.firmkit.test/v1/checkout/sessions');
 
-  const send = async (type, id, status, secret) => {
-    const event = JSON.stringify({ type, data: { object: { id, customer: 'cus_1', status, metadata: { circle_id: t.circle.id }, items: { data: [{ price: { recurring: { interval: 'month' } } }] } } } });
-    return (await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, secret) } }), t.env)).status;
+  // Stripe's current state of each subscription, as a GET answers it; the old account's can't be read on Firmkit.
+  const at = { sub_new: 'active', sub_again: 'active' };
+  const object = (id, status) => ({ id, customer: 'cus_1', status, metadata: { circle_id: t.circle.id }, items: { data: [{ id: 'si_1', quantity: 2, price: { recurring: { interval: 'month' } } }] } });
+  const send = async (type, id, status, secret = 'whsec_new') => {
+    const event = JSON.stringify({ type, data: { object: object(id, status) } });
+    const stripe = stubStripe((url) => { const sub = url.split('/subscriptions/')[1]; return at[sub] ? object(sub, at[sub]) : { error: { message: 'No such subscription' } }; });
+    const answer = (await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, secret) } }), t.env)).status;
+    stripe.restore();
+    return answer;
   };
   const plan = async () => (await t.call('GET', 'sync', { token: t.jan.token })).body.circles[0].billing.status;
-  assert.equal(await send('customer.subscription.created', 'sub_new', 'active', 'whsec_new'), 200);
+  // An update that comes before its created event still counts: Stripe's current state is active.
+  assert.equal(await send('customer.subscription.updated', 'sub_new', 'incomplete'), 200);
+  assert.equal(await plan(), 'active');
+  assert.equal(await send('customer.subscription.created', 'sub_new', 'incomplete'), 200);
   assert.equal(await plan(), 'active');
   // The old subscription on the other account ends: the circle keeps its new one.
   assert.equal(await send('customer.subscription.deleted', 'sub_old', 'canceled', 'whsec_old'), 200);
   assert.equal(await plan(), 'active');
-  // Its own subscription ending does count.
-  assert.equal(await send('customer.subscription.deleted', 'sub_new', 'canceled', 'whsec_new'), 200);
+  // Its own subscription ending does count, and then it can subscribe again.
+  at.sub_new = 'canceled';
+  assert.equal(await send('customer.subscription.deleted', 'sub_new', 'canceled'), 200);
   assert.notEqual(await plan(), 'active');
+  assert.equal(await send('customer.subscription.created', 'sub_again', 'active'), 200);
+  assert.equal(await plan(), 'active');
 });
