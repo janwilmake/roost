@@ -271,3 +271,26 @@ test('with billing off, an old team circle stays open', async () => {
   t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
   assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 200);
 });
+
+test("on Firmkit, live too: Firmkit's key and host; an event about another subscription leaves the circle's own alone", async () => {
+  const t = await circleWithMember();
+  Object.assign(t.env, { BILLING: 'on', STRIPE_SECRET_KEY: 'sk_live_old', STRIPE_WEBHOOK_SIGNING_SECRET: 'whsec_old', STRIPE_KEY: 'opsk_live_x', STRIPE_API_HOST: 'stripe.firmkit.test', STRIPE_WEBHOOK_SECRET: 'whsec_new' });
+  const stripe = stubStripe(() => ({ url: 'https://checkout.stripe.com/c/pay/cs_live_1' }));
+  await t.call('POST', `circles/${t.circle.id}/billing/checkout`, { token: t.jan.token, body: { interval: 'month' } });
+  stripe.restore();
+  assert.equal(stripe.calls[0].url, 'https://stripe.firmkit.test/v1/checkout/sessions');
+
+  const send = async (type, id, status, secret) => {
+    const event = JSON.stringify({ type, data: { object: { id, customer: 'cus_1', status, metadata: { circle_id: t.circle.id }, items: { data: [{ price: { recurring: { interval: 'month' } } }] } } } });
+    return (await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, secret) } }), t.env)).status;
+  };
+  const plan = async () => (await t.call('GET', 'sync', { token: t.jan.token })).body.circles[0].billing.status;
+  assert.equal(await send('customer.subscription.created', 'sub_new', 'active', 'whsec_new'), 200);
+  assert.equal(await plan(), 'active');
+  // The old subscription on the other account ends: the circle keeps its new one.
+  assert.equal(await send('customer.subscription.deleted', 'sub_old', 'canceled', 'whsec_old'), 200);
+  assert.equal(await plan(), 'active');
+  // Its own subscription ending does count.
+  assert.equal(await send('customer.subscription.deleted', 'sub_new', 'canceled', 'whsec_new'), 200);
+  assert.notEqual(await plan(), 'active');
+});

@@ -2,7 +2,9 @@
 // A circle where one person shares sessions is free, whoever watches. Once a second person or server shares, the circle
 // is a team: it is free for 7 days from then. After that, with BILLING=on, an unpaid team circle is locked: its members
 // still see who is in it, can stop sharing and can subscribe, but nothing is shared until an admin pays.
-// Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET (Roost's own Stripe), STRIPE_WEBHOOK_SIGNING_SECRET (Firmkit's). Vars: BILLING, CURRENCY, TEAM_MONTH_CENTS, TEAM_YEAR_CENTS, STRIPE_TAX.
+// Stripe: on Firmkit, env.STRIPE_KEY and env.STRIPE_API_HOST (test in the preview, live in production) and env.STRIPE_WEBHOOK_SECRET.
+// Elsewhere: the secrets STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SIGNING_SECRET of an own Stripe account; the webhook takes both signatures,
+// so events of subscriptions made on the old account still arrive. Vars: BILLING, CURRENCY, TEAM_MONTH_CENTS, TEAM_YEAR_CENTS, STRIPE_TAX.
 
 export const TRIAL_MS = 7 * 24 * 3600_000;
 const STRIPE = 'https://api.stripe.com/v1';
@@ -31,8 +33,8 @@ export const SHARERS = "(SELECT COUNT(DISTINCT i.owner_id) FROM items i WHERE i.
 
 export const isLocked = (env, circle) => billingOf(env, circle).status === 'locked';
 
-/** Firmkit gives the preview a test key for its own Stripe (STRIPE_KEY, STRIPE_API_HOST); live uses Roost's own account. */
-const account = (env) => (env.STRIPE_KEY?.startsWith('opsk_test_')
+/** Firmkit's key (STRIPE_KEY, STRIPE_API_HOST) when the app has one, in the preview and live; else an own Stripe account. */
+const account = (env) => (env.STRIPE_KEY
   ? { api: `https://${env.STRIPE_API_HOST}/v1`, key: env.STRIPE_KEY }
   : { api: STRIPE, key: env.STRIPE_SECRET_KEY });
 
@@ -134,6 +136,10 @@ export async function webhook(request, env, db) {
     await db.prepare('UPDATE circles SET stripe_customer = ?, stripe_subscription = ? WHERE id = ?').bind(object.customer, object.subscription, object.metadata.circle_id).run();
   }
   if (event.type?.startsWith('customer.subscription.') && object.metadata?.circle_id) {
+    // A circle has one subscription: an event about another one (the old one on the other Stripe account) leaves it alone,
+    // except a new subscription, which takes its place.
+    const current = await db.prepare('SELECT stripe_subscription FROM circles WHERE id = ?').bind(object.metadata.circle_id).first();
+    if (event.type !== 'customer.subscription.created' && current?.stripe_subscription && current.stripe_subscription !== object.id) return { received: true };
     const status = event.type === 'customer.subscription.deleted' ? 'canceled' : object.status;
     const interval = object.items?.data?.[0]?.price?.recurring?.interval ?? null;
     await db
