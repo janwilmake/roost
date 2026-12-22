@@ -1,17 +1,19 @@
 // Accounts: the Claude Code profiles in a temporary home, end to end through a headless server on a spare port. The
-// home has personal (~/.claude), a Team profile, a Max profile, a profile with only a sessions folder, and folders that
-// are no profile, and an Enterprise profile for Continue On. Sessions are `sleep` processes that fake session files name,
+// home has personal (~/.claude, Max in its ~/.claude.json), a Team profile, a Max profile, a profile with only a sessions
+// folder (Pro in its .claude.json), folders that are no profile, and an Enterprise profile for Continue On. The
+// .claude.json files hold made-up secrets that no answer of Roost may show. Sessions are `sleep` processes that fake session files name,
 // some with made-up transcripts. A fake `screen` first on PATH records what the server would start, so no Claude starts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { loginCommand } from '../src/adapters/terminal-app.js';
-import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, refusal, uninstallHooks } from '../src/accounts.js';
+import { claudeCommand, dpaMark, dpaMarkOf, installHooks, listProfiles, readOauthPlan, refusal, setDefaultLabel, uninstallHooks } from '../src/accounts.js';
 import { copySession, findTranscript, limitHolds, limitMark, projectFolder, resetTime } from '../src/continue-on.js';
 
 const MINE = '11111111-aaaa-4333-8444-555555555555';
@@ -21,6 +23,14 @@ const PARKED_TEAM = '44444444-aaaa-4333-8444-555555555555';
 const PARKED_MAX = '55555555-aaaa-4333-8444-555555555555';
 const TEAM_ORG = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
 const MAX_ORG = 'abcdef01-2345-6789-abcd-ef0123456789';
+const PERSONAL_ORG = '9a8b7c6d-1111-4222-8333-944455556666';
+const AGENTS_ORG = '5e5e5e5e-1111-4222-8333-944455556666';
+// Made up: what a real .claude.json can hold besides the plan, which Roost must never pass on.
+const SECRET_KEY = 'sk-ant-api03-made-up-secret-key';
+const SECRET_EMAIL = 'made-up-person@example.com';
+const claudeJson = (organizationType, organizationUuid) =>
+  JSON.stringify({ primaryApiKey: SECRET_KEY, oauthAccount: { organizationType, organizationUuid, emailAddress: SECRET_EMAIL, displayName: 'Made Up' }, projects: { '/x': { history: [{ display: SECRET_KEY }] } } });
+const ROOST_CLI = fileURLToPath(new URL('../bin/roost.js', import.meta.url));
 const CLAUDE_ON = fileURLToPath(new URL('../bin/claude-on.sh', import.meta.url));
 const HOOK = fileURLToPath(new URL('../bin/picture-hook.sh', import.meta.url));
 // Continue On.
@@ -117,12 +127,12 @@ before(async () => {
   for (const folder of [join(home, '.claude', 'sessions'), work, join(dpa, 'repo'), join(dir, 'roost'), join(dir, 'bin')]) mkdirSync(folder, { recursive: true });
   profile('team', `${TEAM_ORG} team\n`);
   profile('max', `${MAX_ORG} max\n`);
-  profile('agents');
+  writeFileSync(join(profile('agents'), '.claude.json'), claudeJson('claude_pro', AGENTS_ORG));
   profile('ent', 'org-ent enterprise\n');
-  // No pin and no sessions folder, a file, and Claude's own .claude.json: none is a profile.
+  // No pin and no sessions folder, a file, and Claude's own .claude.json: none is a profile. The last says personal's plan.
   mkdirSync(join(home, '.claude-empty'));
   writeFileSync(join(home, '.claude-file'), '');
-  writeFileSync(join(home, '.claude.json'), '{}');
+  writeFileSync(join(home, '.claude.json'), claudeJson('claude_max', PERSONAL_ORG));
   // A name claude-team-proxy would not take is no profile either.
   mkdirSync(join(home, '.claude-Odd_Name', 'sessions'), { recursive: true });
 
@@ -161,6 +171,8 @@ before(async () => {
       HOME: home,
       ROOST_PROFILES_DIR: home,
       ROOST_SESSIONS_DIR: '',
+      // The flags of a new session are the tests' own, not those of the shell that runs them.
+      ROOST_CLAUDE_ARGS: '',
       ROOST_HOME: join(dir, 'roost'),
       ROOST_HISTORY_FILE: join(dir, 'history.jsonl'),
       ROOST_PORT: String(port),
@@ -193,13 +205,13 @@ after(async () => {
 test('the profiles are personal and every ~/.claude-<name> with a login-pin or a sessions folder', async () => {
   const profiles = await listProfiles({ home });
   assert.deepEqual(
-    profiles.map(({ name, dir: folder, org, plan, dpa: hasDpa }) => ({ name, folder, org, plan, dpa: hasDpa })),
+    profiles.map(({ name, label, dir: folder, org, plan, dpa: hasDpa }) => ({ name, label, folder, org, plan, dpa: hasDpa })),
     [
-      { name: 'personal', folder: null, org: null, plan: null, dpa: false },
-      { name: 'agents', folder: join(home, '.claude-agents'), org: null, plan: null, dpa: false },
-      { name: 'ent', folder: join(home, '.claude-ent'), org: 'org-ent', plan: 'enterprise', dpa: true },
-      { name: 'max', folder: join(home, '.claude-max'), org: MAX_ORG, plan: 'max', dpa: false },
-      { name: 'team', folder: join(home, '.claude-team'), org: TEAM_ORG, plan: 'team', dpa: true },
+      { name: 'personal', label: 'personal', folder: null, org: PERSONAL_ORG, plan: 'max', dpa: false },
+      { name: 'agents', label: 'agents', folder: join(home, '.claude-agents'), org: AGENTS_ORG, plan: 'pro', dpa: false },
+      { name: 'ent', label: 'ent', folder: join(home, '.claude-ent'), org: 'org-ent', plan: 'enterprise', dpa: true },
+      { name: 'max', label: 'max', folder: join(home, '.claude-max'), org: MAX_ORG, plan: 'max', dpa: false },
+      { name: 'team', label: 'team', folder: join(home, '.claude-team'), org: TEAM_ORG, plan: 'team', dpa: true },
     ],
   );
   assert.equal(profiles[0].sessions, join(home, '.claude', 'sessions'));
@@ -209,17 +221,185 @@ test('the profiles are personal and every ~/.claude-<name> with a login-pin or a
 
 test('every tile names its account, from the profile whose sessions folder holds its session file', async () => {
   const snapshot = await snapshotWhen((body) => tile(body, MINE) && tile(body, TEAM) && tile(body, MAX));
-  assert.deepEqual(tile(snapshot, MINE).account, { name: 'personal', dpa: false });
-  assert.deepEqual(tile(snapshot, TEAM).account, { name: 'team', dpa: true });
-  assert.deepEqual(tile(snapshot, MAX).account, { name: 'max', dpa: false });
+  assert.deepEqual(tile(snapshot, MINE).account, { name: 'personal', label: 'personal', dpa: false });
+  assert.deepEqual(tile(snapshot, TEAM).account, { name: 'team', label: 'team', dpa: true });
+  assert.deepEqual(tile(snapshot, MAX).account, { name: 'max', label: 'max', dpa: false });
   assert.deepEqual(snapshot.accounts, [
-    { name: 'personal', org: null, plan: null, dpa: false },
-    { name: 'agents', org: null, plan: null, dpa: false },
-    { name: 'ent', org: 'org-ent', plan: 'enterprise', dpa: true },
-    { name: 'max', org: 'abcdef01', plan: 'max', dpa: false },
-    { name: 'team', org: '0f1e2d3c', plan: 'team', dpa: true },
+    { name: 'personal', label: 'personal', org: '9a8b7c6d', plan: 'max', dpa: false },
+    { name: 'agents', label: 'agents', org: '5e5e5e5e', plan: 'pro', dpa: false },
+    { name: 'ent', label: 'ent', org: 'org-ent', plan: 'enterprise', dpa: true },
+    { name: 'max', label: 'max', org: 'abcdef01', plan: 'max', dpa: false },
+    { name: 'team', label: 'team', org: '0f1e2d3c', plan: 'team', dpa: true },
   ]);
   assert.deepEqual(snapshot.dpaFolders, [dpa]);
+});
+
+test('no answer of Roost shows anything of a .claude.json but the plan and the short organisation id', async () => {
+  const answers = [];
+  for (const path of ['/api/sessions?fresh', '/api/overview', '/api/recent', '/api/locations']) answers.push(await api(path));
+  answers.push(await api('/api/accounts/default-label', { label: null }));
+  const cli = spawnSync(process.execPath, [ROOST_CLI, 'accounts'], { env: { ...process.env, HOME: home, ROOST_PROFILES_DIR: home, ROOST_HOME: join(dir, 'roost') }, encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  for (const text of [...answers.map((answer) => JSON.stringify(answer)), cli.stdout, cli.stderr]) {
+    for (const secret of [SECRET_KEY, SECRET_EMAIL, 'Made Up', PERSONAL_ORG, AGENTS_ORG]) assert.ok(!text.includes(secret), `${secret} in ${text.slice(0, 200)}`);
+  }
+});
+
+test('the default login shows under its label; its id stays personal in starts, parked records and Continue On', async () => {
+  const state = () => JSON.parse(readFileSync(join(dir, 'roost', 'state.json'), 'utf8'));
+  const set = await api('/api/accounts/default-label', { label: 'work' });
+  assert.equal(set.status, 200);
+  assert.deepEqual(set.body.accounts[0], { name: 'personal', label: 'work', org: '9a8b7c6d', plan: 'max', dpa: false });
+  assert.deepEqual(set.body.accounts.slice(1).map(({ name, label }) => [name, label]), [['agents', 'agents'], ['ent', 'ent'], ['max', 'max'], ['team', 'team']]);
+  assert.deepEqual(tile(set.body, MINE).account, { name: 'personal', label: 'work', dpa: false });
+  assert.equal(state().defaultLabel, 'work');
+  assert.equal(state().sessions[PARKED].parked.account, 'personal');
+
+  // Starts and moves take the id, never the label.
+  assert.equal((await api('/api/start', { cwd: work, account: 'personal' })).status, 200);
+  const unknown = await api('/api/start', { cwd: work, account: 'work' });
+  assert.equal(unknown.status, 409);
+  assert.match(unknown.body.error, /no Claude account called work/);
+  assert.equal((await api(`/api/sessions/${MAX}/continue-on`, { account: 'work' })).status, 400);
+  // A refusal names the label.
+  assert.match((await api('/api/start', { cwd: join(dpa, 'repo') })).body.error, /work is on plan max/);
+
+  // `roost accounts label` sets it through the server; `roost accounts` lists it.
+  const env = { ...process.env, HOME: home, ROOST_PORT: String(port), ROOST_PROFILES_DIR: home, ROOST_HOME: join(dir, 'roost') };
+  const cli = spawnSync(process.execPath, [ROOST_CLI, 'accounts', 'label', 'mail'], { env, encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  assert.equal(state().defaultLabel, 'mail');
+  assert.match(spawnSync(process.execPath, [ROOST_CLI, 'accounts'], { env, encoding: 'utf8' }).stdout, /^mail\torg 9a8b7c6d\tplan max\tDPA no\n/);
+  const bad = spawnSync(process.execPath, [ROOST_CLI, 'accounts', 'label', 'Mail Box'], { env, encoding: 'utf8' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /lowercase letters, digits and -/);
+
+  // A label is a login name, and not the name of another account.
+  for (const label of ['Work', 'my work', '../x', 'x'.repeat(65), 7, '', 'team']) {
+    assert.equal((await api('/api/accounts/default-label', { label })).status, 400, String(label));
+  }
+  assert.equal(state().defaultLabel, 'mail');
+
+  // Null, or personal, takes the label off.
+  const off = await api('/api/accounts/default-label', { label: null });
+  assert.deepEqual(off.body.accounts[0].label, 'personal');
+  assert.equal(state().defaultLabel, null);
+  await api('/api/accounts/default-label', { label: 'work' });
+  assert.equal((await api('/api/accounts/default-label', { label: 'personal' })).body.accounts[0].label, 'personal');
+});
+
+test('the plan of a login comes from its login-pin and its .claude.json; a DPA only when they agree', async () => {
+  const other = join(dir, 'plans');
+  const login = (name, pin, json) => {
+    const folder = join(other, `.claude-${name}`);
+    mkdirSync(join(folder, 'sessions'), { recursive: true });
+    if (pin) writeFileSync(join(folder, 'login-pin'), pin);
+    if (json !== undefined) writeFileSync(join(folder, '.claude.json'), json);
+  };
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, '.claude.json'), claudeJson('claude_team', PERSONAL_ORG));
+  login('ent', null, claudeJson('claude_enterprise', 'org-e'));
+  login('pinteam', 'org-p team\n', claudeJson('claude_max', 'org-j'));
+  login('pinpro', 'org-p pro\n', claudeJson('claude_team', 'org-j'));
+  login('pinmax', 'org-p max\n', claudeJson('claude_pro', 'org-j'));
+  login('odd', null, claudeJson('claude_free', 'org-o'));
+  login('broken', null, '{"oauthAccount": {"organizationType": "claude_team"');
+  login('empty', null, '');
+  login('nofile', null);
+  const plans = Object.fromEntries((await listProfiles({ home: other })).map(({ name, org, plan, dpa: hasDpa }) => [name, { org, plan, dpa: hasDpa }]));
+  assert.deepEqual(plans, {
+    personal: { org: PERSONAL_ORG, plan: 'team', dpa: true },
+    broken: { org: null, plan: null, dpa: false },
+    empty: { org: null, plan: null, dpa: false },
+    ent: { org: 'org-e', plan: 'enterprise', dpa: true },
+    nofile: { org: null, plan: null, dpa: false },
+    odd: { org: 'org-o', plan: null, dpa: false },
+    // The plan and organisation id are .claude.json's; a pin and a file that disagree give no DPA.
+    pinmax: { org: 'org-j', plan: 'pro', dpa: false },
+    pinpro: { org: 'org-j', plan: 'team', dpa: false },
+    pinteam: { org: 'org-j', plan: 'max', dpa: false },
+  });
+
+  // Over 20 MB counts as unknown, whatever it holds.
+  const huge = join(other, 'huge.json');
+  writeFileSync(huge, `{"oauthAccount":{"organizationType":"claude_team"},"pad":"${'x'.repeat(21 * 1024 * 1024)}"}`);
+  assert.equal(await readOauthPlan(huge), null);
+  assert.equal(await readOauthPlan(join(other, 'not-there.json')), null);
+  // Only the two fields come out, and a changed file is read again.
+  const file = join(other, '.claude-ent', '.claude.json');
+  assert.deepEqual(await readOauthPlan(file), { org: 'org-e', plan: 'enterprise' });
+  writeFileSync(file, claudeJson('claude_pro', 'org-e2'));
+  assert.deepEqual(await readOauthPlan(file), { org: 'org-e2', plan: 'pro' });
+  rmSync(huge);
+});
+
+test('a web page cannot set the label: no form, no plain text, no other origin or host', async () => {
+  const label = () => JSON.parse(readFileSync(join(dir, 'roost', 'state.json'), 'utf8')).defaultLabel ?? null;
+  const before = label();
+  const url = `http://127.0.0.1:${port}/api/accounts/default-label`;
+  for (const [type, body] of [
+    ['application/x-www-form-urlencoded', 'label=evil'],
+    ['multipart/form-data; boundary=x', '--x\r\nContent-Disposition: form-data; name="label"\r\n\r\nevil\r\n--x--\r\n'],
+    ['text/plain', '{"label":"evil"}'],
+  ]) {
+    assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': type }, body })).status, 403, type);
+  }
+  for (const origin of ['https://evil.example', 'null', `http://localhost.evil.example:${port}`]) {
+    assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{"label":"evil"}' })).status, 403, origin);
+  }
+  // DNS rebinding: a name that leads here, with this port.
+  const rebound = await new Promise((resolve, reject) => {
+    const asked = request(url, { method: 'POST', headers: { host: `evil.example:${port}`, 'content-type': 'application/json' } }, (response) => resolve(response.statusCode));
+    asked.on('error', reject);
+    asked.end('{"label":"evil"}');
+  });
+  assert.equal(rebound, 403);
+  assert.equal(label(), before);
+});
+
+test('a label that a profile added later has as its name shows the default login as personal again, until that profile goes', async () => {
+  const other = join(dir, 'later');
+  mkdirSync(other, { recursive: true });
+  const labels = async () => (await listProfiles({ home: other })).map(({ name, label }) => [name, label]);
+  setDefaultLabel('work');
+  try {
+    assert.deepEqual(await labels(), [['personal', 'work']]);
+    mkdirSync(join(other, '.claude-work', 'sessions'), { recursive: true });
+    assert.deepEqual(await labels(), [['personal', 'personal'], ['work', 'work']]);
+    rmSync(join(other, '.claude-work'), { recursive: true });
+    assert.deepEqual(await labels(), [['personal', 'work']]);
+  } finally {
+    setDefaultLabel(null);
+  }
+});
+
+test('a .claude.json that is no regular file is unknown at once, a symlink is followed, and a half-written one is read again', async () => {
+  const other = join(dir, 'odd-files');
+  mkdirSync(join(other, 'folder.json'), { recursive: true });
+  execFileSync('mkfifo', [join(other, 'fifo.json')]);
+  symlinkSync('/dev/zero', join(other, 'zero.json'));
+  writeFileSync(join(other, 'real.json'), claudeJson('claude_team', 'org-s'));
+  symlinkSync(join(other, 'real.json'), join(other, 'link.json'));
+  // A FIFO would block an open, and /dev/zero never ends: neither may hold the strip up.
+  for (const name of ['folder.json', 'fifo.json', 'zero.json']) assert.equal(await readOauthPlan(join(other, name)), null, name);
+  assert.deepEqual(await readOauthPlan(join(other, 'link.json')), { org: 'org-s', plan: 'team' });
+  // A name that only an Object has is no plan.
+  writeFileSync(join(other, 'proto.json'), claudeJson('constructor', 'org-c'));
+  assert.deepEqual(await readOauthPlan(join(other, 'proto.json')), { org: 'org-c', plan: null });
+
+  // Claude Code is writing it: what Roost reads is no JSON. Even with the same size and time, the next read sees the whole file.
+  const file = join(other, 'half.json');
+  const whole = claudeJson('claude_enterprise', 'org-h');
+  writeFileSync(file, whole.slice(0, -10).padEnd(whole.length));
+  const { atime, mtime } = statSync(file);
+  assert.equal(await readOauthPlan(file), null);
+  writeFileSync(file, whole);
+  utimesSync(file, atime, mtime);
+  assert.deepEqual(await readOauthPlan(file), { org: 'org-h', plan: 'enterprise' });
+  // A login-pin that is a FIFO does not hold the profiles up either.
+  mkdirSync(join(other, '.claude-piped', 'sessions'), { recursive: true });
+  execFileSync('mkfifo', [join(other, '.claude-piped', 'login-pin')]);
+  assert.deepEqual((await listProfiles({ home: other })).map(({ name, plan }) => [name, plan]), [['personal', null], ['piped', null]]);
 });
 
 test('a start on an account runs claude with that profile; no account is personal; an unknown one is refused', async () => {
@@ -259,7 +439,7 @@ test('a parked session comes back on the account it ran on, or stays snoozed and
   assert.ok(resumed.startsWith(`cd '${work}' && exec /bin/bash '${CLAUDE_ON}' '${join(home, '.claude-team')}'`), resumed);
 
   const snapshot = await snapshotWhen((body) => tile(body, PARKED_MAX)?.status === 'snoozed');
-  assert.deepEqual(tile(snapshot, PARKED_MAX).account, { name: 'max', dpa: false });
+  assert.deepEqual(tile(snapshot, PARKED_MAX).account, { name: 'max', label: 'max', dpa: false });
   assert.ok(!started().some((command) => command.includes(PARKED_MAX)));
   const open = await api(`/api/sessions/${PARKED_MAX}/open`, {});
   assert.equal(open.status, 409);
@@ -285,6 +465,28 @@ test('Add Account runs claude login only through claude-team-proxy; plain Claude
   const runIn = (kind) => execFileSync('/bin/zsh', ['-fc', loginCommand('hyre')], { env: { PATH: `${join(shells, kind)}:/usr/bin:/bin` } }).toString();
   assert.equal(runIn('proxy'), 'proxy: login hyre\n');
   assert.equal(runIn('plain'), 'Add Account needs claude-team-proxy: https://github.com/janwilmake/claude-team-proxy\n');
+});
+
+test('the default login with Team in ~/.claude.json starts in a folder that requires a DPA; unknown or Max does not', async () => {
+  const file = join(home, '.claude.json');
+  const was = readFileSync(file, 'utf8');
+  const inDpa = join(dpa, 'repo');
+  try {
+    writeFileSync(file, claudeJson('claude_team', PERSONAL_ORG));
+    assert.equal((await api('/api/start', { cwd: inDpa })).status, 200);
+    await startedWhen((commands) => commands.includes(`cd '${inDpa}' && exec claude`));
+    assert.deepEqual(tile(await snapshotWhen((body) => tile(body, MINE)?.account?.dpa), MINE).account, { name: 'personal', label: 'personal', dpa: true });
+    for (const unknown of ['{}', '{"oauthAccount":', claudeJson('claude_max', PERSONAL_ORG)]) {
+      writeFileSync(file, unknown);
+      const refused = await api('/api/start', { cwd: inDpa });
+      assert.equal(refused.status, 409, unknown);
+      assert.match(refused.body.error, /requires an account with a DPA/);
+    }
+  } finally {
+    writeFileSync(file, was);
+  }
+  // The strip's copy of the profiles, too, is Max again before the next test.
+  await snapshotWhen((body) => tile(body, MINE)?.account?.dpa === false);
 });
 
 test('a DPA mark covers its folder and the folders in it, however the path is written, also after a rename', async () => {
@@ -502,7 +704,7 @@ test('a session moves: Roost stops it, copies its transcript into the same proje
   assert.equal(statSync(source).mtimeMs, before.mtime);
   // Until it shows as live there, its tile waits on the new account.
   const snapshot = await snapshotWhen((body) => tile(body, MAX_LIVE)?.parked);
-  assert.deepEqual(tile(snapshot, MAX_LIVE).account, { name: 'personal', dpa: false });
+  assert.deepEqual(tile(snapshot, MAX_LIVE).account, { name: 'personal', label: 'personal', dpa: false });
 });
 
 test('from a DPA account to one without needs the confirmation; DPA to DPA does not', async () => {

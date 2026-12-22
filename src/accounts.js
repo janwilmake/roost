@@ -1,11 +1,12 @@
 // Accounts: the Claude Code logins on this Mac, one config folder each, the way claude-team-proxy keeps them. `~/.claude`
-// is "personal"; `~/.claude-<name>` is <name> once it has a `login-pin` or a `sessions` folder. Claude Code writes a
-// session's file to `<config folder>/sessions/<pid>.json`, so the folder a file is in says which account runs it.
+// is the default login, id `personal`, shown under a label you can set; `~/.claude-<name>` is <name> once it has a
+// `login-pin` or a `sessions` folder. Claude Code writes a session's file to `<config folder>/sessions/<pid>.json`, so the
+// folder a file is in says which account runs it.
 //
-// `login-pin` holds one line, "<organisation id> <plan>", written by `claude login <name>`. It is the only file of a
-// profile that Roost reads besides the session files: never a token, the Keychain or `.credentials*`. Team and Enterprise
-// fall under Anthropic's Commercial Terms, so a DPA applies; Pro and Max fall under the Consumer Terms. The personal
-// profile has no pin, so it shows without a DPA: Roost cannot tell its plan without its token.
+// A login's plan comes from `login-pin` ("<organisation id> <plan>", written by `claude login <name>`) and from
+// `oauthAccount.organizationType` in its `.claude.json` (`~/.claude.json` for the default login). Of `.claude.json` Roost
+// keeps only that and `organizationUuid`, and it never opens the Keychain or `.credentials*`. Team and Enterprise fall
+// under Anthropic's Commercial Terms, so a DPA applies; Pro and Max fall under the Consumer Terms.
 import { constants as fsConstants } from 'node:fs';
 import { copyFile, lstat, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -21,6 +22,12 @@ export const LOGIN_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const PROFILE_FOLDER = /^\.claude-([a-z0-9][a-z0-9-]{0,63})$/;
 const CLAUDE_ON = fileURLToPath(new URL('../bin/claude-on.sh', import.meta.url));
 const CACHE_MS = 5000;
+// .claude.json holds a session history too, so it can be several MB; a bigger one counts as unknown.
+const MAX_CLAUDE_JSON = 20 * 1024 * 1024;
+const PLAN_OF_ORG_TYPE = { claude_team: 'team', claude_enterprise: 'enterprise', claude_max: 'max', claude_pro: 'pro' };
+
+// The label of the default login: setDefaultLabel sets it.
+let defaultLabel = null;
 
 /**
  * The home folder whose profiles Roost reads: ROOST_PROFILES_DIR, for a test. A test that names only its own sessions
@@ -31,9 +38,22 @@ export function profilesHome(env = process.env) {
   return env.ROOST_SESSIONS_DIR ? null : homedir();
 }
 
+/**
+ * The file open for reading with its stat, or null when it is not there or is no regular file. A FIFO does not block the
+ * open, and a device or a folder is never read.
+ */
+async function openFile(path) {
+  const handle = await open(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK).catch(() => null);
+  if (!handle) return null;
+  const info = await handle.stat().catch(() => null);
+  if (info?.isFile()) return { handle, info };
+  await handle.close();
+  return null;
+}
+
 /** "<organisation id> <plan>" from the profile's login-pin, or null. Reads at most 512 bytes of it. */
 async function readPin(folder) {
-  const file = await open(join(folder, 'login-pin')).catch(() => null);
+  const { handle: file } = (await openFile(join(folder, 'login-pin'))) ?? {};
   if (!file) return null;
   try {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(512), 0, 512, 0);
@@ -44,14 +64,60 @@ async function readPin(folder) {
   }
 }
 
+// The last answer per file, by the file and its size and time: the strip asks every few seconds, and it seldom changes.
+const oauthCache = new Map();
+/**
+ * { org, plan } from `oauthAccount` in a .claude.json, or null: a file that is not there, no regular file, too big or no
+ * JSON is unknown. It reads no more than the size it found first. Only organizationType and organizationUuid leave this
+ * function; nothing else of the file is kept. A file that is no JSON is read again next time: Claude Code may have been
+ * writing it.
+ */
+export async function readOauthPlan(file) {
+  const { handle, info } = (await openFile(file)) ?? {};
+  if (!handle) return null;
+  try {
+    const { ino, size, mtimeMs } = info;
+    const known = oauthCache.get(file);
+    if (known && known.ino === ino && known.size === size && known.mtimeMs === mtimeMs) return known.result;
+    if (size > MAX_CLAUDE_JSON) {
+      oauthCache.set(file, { ino, size, mtimeMs, result: null });
+      return null;
+    }
+    let type, uuid;
+    try {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(size), 0, size, 0);
+      ({ organizationType: type, organizationUuid: uuid } = JSON.parse(buffer.toString('utf8', 0, bytesRead))?.oauthAccount ?? {});
+    } catch {
+      return null;
+    }
+    const plan = Object.hasOwn(PLAN_OF_ORG_TYPE, type) ? PLAN_OF_ORG_TYPE[type] : null;
+    const org = typeof uuid === 'string' ? uuid : null;
+    const result = plan || org ? { org, plan } : null;
+    oauthCache.set(file, { ino, size, mtimeMs, result });
+    return result;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The plan of a login from its pin and its .claude.json: { org, plan, dpa }, both from the same one. */
+function planOf(pin, oauth) {
+  // The plan shown is .claude.json's, else the pin's. A DPA only when every source that names a plan says Team or
+  // Enterprise: a guard fails closed, so a pin and a .claude.json that disagree give none.
+  const source = oauth?.plan ? oauth : (pin ?? oauth);
+  const plans = [pin?.plan, oauth?.plan].filter(Boolean);
+  return { org: source?.org ?? null, plan: source?.plan ?? null, dpa: plans.length > 0 && plans.every((plan) => DPA_PLANS.has(plan)) };
+}
+
 const isFolder = (path) => stat(path).then((info) => info.isDirectory(), () => false);
 
 /**
- * Every profile: { name, dir, sessions, org, plan, dpa }. Personal comes first, and its `dir` is null: it starts without
- * CLAUDE_CONFIG_DIR.
+ * Every profile: { name, label, dir, sessions, org, plan, dpa }. Personal comes first, and its `dir` is null: it starts
+ * without CLAUDE_CONFIG_DIR. Its label is `personal` while another profile has the name it was given.
  */
 export async function listProfiles({ home = profilesHome(), personalSessions = process.env.ROOST_SESSIONS_DIR || null } = {}) {
-  const personal = { name: PERSONAL, dir: null, sessions: personalSessions ?? join(home ?? homedir(), '.claude', 'sessions'), org: null, plan: null, dpa: false };
+  const sessions = personalSessions ?? join(home ?? homedir(), '.claude', 'sessions');
+  const personal = { name: PERSONAL, label: defaultLabel ?? PERSONAL, dir: null, sessions, ...planOf(null, home ? await readOauthPlan(join(home, '.claude.json')) : null) };
   if (!home) return [personal];
   const names = (await readdir(home).catch(() => [])).map((entry) => PROFILE_FOLDER.exec(entry)?.[1]).filter((name) => name && name !== PERSONAL);
   const found = await Promise.all(
@@ -60,10 +126,12 @@ export async function listProfiles({ home = profilesHome(), personalSessions = p
       if (!(await isFolder(dir))) return null;
       const pin = await readPin(dir).catch(() => null);
       if (!pin && !(await isFolder(join(dir, 'sessions')))) return null;
-      return { name, dir, sessions: join(dir, 'sessions'), org: pin?.org ?? null, plan: pin?.plan ?? null, dpa: DPA_PLANS.has(pin?.plan) };
+      return { name, label: name, dir, sessions: join(dir, 'sessions'), ...planOf(pin, await readOauthPlan(join(dir, '.claude.json'))) };
     }),
   );
-  return [personal, ...found.filter(Boolean)];
+  const others = found.filter(Boolean);
+  if (others.some(({ name }) => name === personal.label)) personal.label = PERSONAL;
+  return [personal, ...others];
 }
 
 let cache = { at: 0, profiles: null };
@@ -71,6 +139,12 @@ let cache = { at: 0, profiles: null };
 export function currentProfiles() {
   if (!cache.profiles || Date.now() - cache.at > CACHE_MS) cache = { at: Date.now(), profiles: listProfiles() };
   return cache.profiles;
+}
+
+/** The label the strip shows for the default login (state.json `defaultLabel`); its id stays `personal`. */
+export function setDefaultLabel(label) {
+  defaultLabel = typeof label === 'string' && LOGIN_NAME.test(label) ? label : null;
+  cache = { at: 0, profiles: null };
 }
 
 /**
@@ -87,15 +161,18 @@ export async function readProfileSessions(profiles) {
   return lists.flat();
 }
 
-/** What a tile shows of its account: { name, dpa }, or null for a session of no profile, such as a browser tab. */
+/** The name a person sees for an account: the label of the default login, else its name. */
+export const labelOf = (name, profiles) => profiles.find((candidate) => candidate.name === name)?.label ?? name;
+
+/** What a tile shows of its account: { name, label, dpa }, or null for a session of no profile, such as a browser tab. */
 export function accountOf(name, profiles) {
   if (!name) return null;
   const profile = profiles.find((candidate) => candidate.name === name);
-  return { name, dpa: Boolean(profile?.dpa) };
+  return { name, label: profile?.label ?? name, dpa: Boolean(profile?.dpa) };
 }
 
 /** What the menu lists of each profile: the short organisation id and the plan, never more. */
-export const accountList = (profiles) => profiles.map(({ name, org, plan, dpa }) => ({ name, org: org ? org.slice(0, 8) : null, plan, dpa }));
+export const accountList = (profiles) => profiles.map(({ name, label, org, plan, dpa }) => ({ name, label, org: org ? org.slice(0, 8) : null, plan, dpa }));
 
 /**
  * The "DPA required" mark of a folder: its real path (symlinks resolved, the case as on disk) and its file id, which a
@@ -138,8 +215,8 @@ export async function refusal(profile, cwd, saved) {
   if (profile.dpa) return null;
   const covered = await dpaMarkOf(saved, cwd);
   if (!covered) return null;
-  const plan = profile.plan ? `is on plan ${profile.plan}` : 'has no Team or Enterprise plan in its login-pin';
-  return `${covered.at} requires an account with a DPA (Team or Enterprise). ${profile.name} ${plan}, so Roost did not start it. Pick a Team or Enterprise account.`;
+  const plan = profile.plan ? `is on plan ${profile.plan}` : 'has no Team or Enterprise plan that Roost can see';
+  return `${covered.at} requires an account with a DPA (Team or Enterprise). ${profile.label ?? profile.name} ${plan}, so Roost did not start it. Pick a Team or Enterprise account.`;
 }
 
 /** The words that start `claude` on a profile: plain `claude` for personal, else through bin/claude-on.sh. */

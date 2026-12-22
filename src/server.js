@@ -27,7 +27,7 @@ import {
 } from './sessions.js';
 import { backFromPark, closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
-import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal } from './accounts.js';
+import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, labelOf, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal, setDefaultLabel } from './accounts.js';
 import { shellChildren, stopSession } from './restart.js';
 import { configDirOf, continuePrompt, copySession, findTranscript, limitHolds, limitMark } from './continue-on.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
@@ -56,6 +56,7 @@ const BRIEF_WAIT_MS = Number(process.env.ROOST_BRIEF_WAIT_MS ?? 90_000);
 const flashWaiters = new Set();
 
 const store = await openStore(HOME);
+setDefaultLabel(store.state.defaultLabel);
 const CLOUD_TICK_MS = 3000;
 
 // The live sessions of the last list, so a click can reach a session without listing again.
@@ -219,7 +220,7 @@ async function startParked(id) {
   await store.save();
   // Without saved flags (a session restored after a crash), it starts with the flags of the + tile.
   const { from, rearm } = saved.parked;
-  const prompt = rearm ? (from ? continuePrompt(from, profile.name) : RESUME_PROMPT) : '';
+  const prompt = rearm ? (from ? continuePrompt(labelOf(from, await currentProfiles()), profile.label) : RESUME_PROMPT) : '';
   return main.resume(id, saved.parked.cwd, { args: saved.parked.args ?? undefined, prompt, timeout: 30_000, configDir: profile.dir });
 }
 
@@ -307,7 +308,7 @@ async function continueInApp(id, via, startId, confirmed) {
     if (!current && !(session && canSend(session))) return { status: 409, body: { error: 'This session has no handoff brief from after its last turn, and Roost cannot ask it for one. Ask it to write its handoff brief, then try again.' } };
     const account = file.roostAccount ? accountOf(file.roostAccount, await listProfiles()) : null;
     if (account?.dpa && !confirmed) {
-      return { status: 409, body: { confirm: 'dpa', error: `${account.name} has a DPA, and Roost cannot tell which account ${app} uses. Confirm that this session's handoff brief goes to ${app}.` } };
+      return { status: 409, body: { confirm: 'dpa', error: `${account.label} has a DPA, and Roost cannot tell which account ${app} uses. Confirm that this session's handoff brief goes to ${app}.` } };
     }
     if (!current) {
       const asked = Date.now();
@@ -365,7 +366,7 @@ async function moveSession(id, account, confirmed) {
   if (running && ['busy', 'waiting'].includes(running.file.status)) return { status: 409, body: { error: 'Claude is in the middle of a turn in this session. Continue On once the turn has ended, or press Esc in the session first.' } };
   const from = (running ? running.file.roostAccount : parked.account) ?? PERSONAL;
   const cwd = running ? running.file.cwd : parked.cwd;
-  if (from === account) return { status: 400, body: { error: `This session runs on ${account} already.` } };
+  if (from === account) return { status: 400, body: { error: `This session runs on ${target.label} already.` } };
   const source = profiles.find(({ name }) => name === from);
   if (!source) return { status: 409, body: { error: `The account this session ran on, ${from}, is no longer on this Mac.` } };
   if (!(await isFolder(cwd))) return { status: 409, body: { error: `The session's folder ${cwd} is not there.` } };
@@ -373,7 +374,7 @@ async function moveSession(id, account, confirmed) {
   const why = await refusal(target, cwd, store.state.dpaFolders);
   if (why) return { status: 409, body: { error: why } };
   if (source.dpa && !target.dpa && !confirmed) {
-    return { status: 409, body: { confirm: 'dpa', error: `${from} has a DPA and ${account} has none. Confirm that this conversation, with the files Claude read in it, moves from ${from} to ${account}.` } };
+    return { status: 409, body: { confirm: 'dpa', error: `${source.label} has a DPA and ${target.label} has none. Confirm that this conversation, with the files Claude read in it, moves from ${source.label} to ${target.label}.` } };
   }
   const folder = await findTranscript(configDirOf(source), id, cwd);
   if (!folder) return { status: 409, body: { error: `Roost found no transcript of this session in ${join(configDirOf(source), 'projects')}, so it cannot move it.` } };
@@ -392,7 +393,7 @@ async function moveSession(id, account, confirmed) {
   if (copyError) {
     await resumeParked(id);
     cached = null;
-    return { status: 500, body: { error: `Roost could not copy the session to ${account} (${copyError.message}), so it resumed it on ${from}.` } };
+    return { status: 500, body: { error: `Roost could not copy the session to ${target.label} (${copyError.message}), so it resumed it on ${source.label}.` } };
   }
   store.update(id, { parked: { ...store.get(id).parked, account, from, attempts: 0 } });
   await store.save();
@@ -1001,6 +1002,20 @@ async function setDpaFolder({ path, on }) {
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
+/**
+ * The label of the default login (~/.claude) on the tiles and in the menus, kept in state.json as `defaultLabel`. Its id
+ * stays `personal` wherever Roost stores or takes an account. Null, or `personal`, takes the label off.
+ */
+async function setDefaultAccountLabel({ label }) {
+  if (label != null && (typeof label !== 'string' || !LOGIN_NAME.test(label))) return { status: 400, body: { error: 'A label has lowercase letters, digits and -, such as work.' } };
+  const taken = label && label !== PERSONAL && (await listProfiles()).some(({ name }) => name === label);
+  if (taken) return { status: 400, body: { error: `${label} is the name of another account on this Mac.` } };
+  store.state.defaultLabel = label && label !== PERSONAL ? label : null;
+  await store.save();
+  setDefaultLabel(store.state.defaultLabel);
+  return { status: 200, body: await freshSnapshotAfterWrite() };
+}
+
 /** Opens Terminal with `claude login <name>`, which claude-team-proxy turns into a new profile. Roost sees no token. */
 async function addAccount({ name }) {
   if (typeof name !== 'string' || !LOGIN_NAME.test(name)) return { status: 400, body: { error: 'A name has lowercase letters, digits and -, such as hyre.' } };
@@ -1140,6 +1155,7 @@ async function handleApi(req, url) {
   if (url.pathname === '/api/start') return startSession(body);
   if (url.pathname === '/api/dpa-folder') return setDpaFolder(body);
   if (url.pathname === '/api/accounts/login') return addAccount(body);
+  if (url.pathname === '/api/accounts/default-label') return setDefaultAccountLabel(body);
   if (url.pathname === '/api/browser') {
     if (typeof body.on !== 'boolean') return { status: 400, body: { error: 'Bad on' } };
     store.state.browser = body.on;
