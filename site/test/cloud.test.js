@@ -235,8 +235,12 @@ test('one sharer is free; a second sharer starts 7 free days; after that, with b
   // Stripe tells the cloud the subscription is active, with a valid signature only.
   const event = JSON.stringify({ type: 'customer.subscription.created', data: { object: { id: 'sub_1', customer: 'cus_1', status: 'active', metadata: { circle_id: t.circle.id }, items: { data: [{ price: { recurring: { interval: 'year' } } }] } } } });
   assert.equal((await t.call('POST', 'stripe', { raw: event })).status, 400);
+  const read = stubStripe(() => JSON.parse(event).data.object);
   const webhook = await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, 'whsec_x') } }), t.env);
+  read.restore();
   assert.equal(webhook.status, 200);
+  // A circle that pays can't open a second checkout.
+  assert.equal((await t.call('POST', `circles/${t.circle.id}/billing/checkout`, { token: t.jan.token, body: { interval: 'month' } })).status, 409);
   const paid = (await t.call('GET', 'sync', { token: t.marco.token })).body.circles[0];
   assert.deepEqual([paid.billing.status, paid.billing.interval, paid.items.length], ['active', 'year', 2]);
 });
@@ -270,4 +274,61 @@ test('with billing off, an old team circle stays open', async () => {
   await t.call('PUT', `circles/${t.circle.id}/items/session/b6a8c1d2-0000-4000-8000-000000000002`, { token: t.marco.token, body: { data: 'sealed' } });
   t.env.DB.prepare('UPDATE circles SET trial_ends_at = ?').bind(Date.now() - 1).sqlite();
   assert.equal((await t.call('PUT', `circles/${t.circle.id}/items/session/${SESSION}`, { token: t.jan.token, body: { data: 'sealed' } })).status, 200);
+});
+
+test("on Firmkit, live too: Firmkit's key and host; while a circle pays, events about another subscription leave it alone", async () => {
+  const t = await circleWithMember();
+  Object.assign(t.env, { BILLING: 'on', STRIPE_SECRET_KEY: 'sk_live_old', STRIPE_WEBHOOK_SIGNING_SECRET: 'whsec_old', STRIPE_KEY: 'opsk_live_x', STRIPE_API_HOST: 'stripe.firmkit.test', STRIPE_WEBHOOK_SECRET: 'whsec_new' });
+  const opened = stubStripe(() => ({ url: 'https://checkout.stripe.com/c/pay/cs_live_1' }));
+  await t.call('POST', `circles/${t.circle.id}/billing/checkout`, { token: t.jan.token, body: { interval: 'month' } });
+  opened.restore();
+  assert.equal(opened.calls[0].url, 'https://stripe.firmkit.test/v1/checkout/sessions');
+
+  // Stripe's current state of each subscription, as a GET answers it; the old account's can't be read on Firmkit.
+  const at = { sub_new: 'active', sub_again: 'active' };
+  const object = (id, status) => ({ id, customer: 'cus_1', status, metadata: { circle_id: t.circle.id }, items: { data: [{ id: 'si_1', quantity: 2, price: { recurring: { interval: 'month' } } }] } });
+  const send = async (type, id, status, secret = 'whsec_new') => {
+    const event = JSON.stringify({ type, data: { object: object(id, status) } });
+    const stripe = stubStripe((url) => { const sub = url.split('/subscriptions/')[1]; return at[sub] ? object(sub, at[sub]) : { error: { message: 'No such subscription' } }; });
+    const answer = (await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, secret) } }), t.env)).status;
+    stripe.restore();
+    return answer;
+  };
+  const plan = async () => (await t.call('GET', 'sync', { token: t.jan.token })).body.circles[0].billing.status;
+  // An update that comes before its created event still counts: Stripe's current state is active.
+  assert.equal(await send('customer.subscription.updated', 'sub_new', 'incomplete'), 200);
+  assert.equal(await plan(), 'active');
+  assert.equal(await send('customer.subscription.created', 'sub_new', 'incomplete'), 200);
+  assert.equal(await plan(), 'active');
+  // The old subscription on the other account ends: the circle keeps its new one.
+  assert.equal(await send('customer.subscription.deleted', 'sub_old', 'canceled', 'whsec_old'), 200);
+  assert.equal(await plan(), 'active');
+  // Its own subscription ending does count, and then it can subscribe again.
+  at.sub_new = 'canceled';
+  assert.equal(await send('customer.subscription.deleted', 'sub_new', 'canceled'), 200);
+  assert.notEqual(await plan(), 'active');
+  assert.equal(await send('customer.subscription.created', 'sub_again', 'active'), 200);
+  assert.equal(await plan(), 'active');
+});
+
+test('a second paid checkout leaves a paying circle on its subscription; a failed read is retried, not guessed', async () => {
+  const t = await circleWithMember();
+  Object.assign(t.env, { BILLING: 'on', STRIPE_KEY: 'opsk_live_x', STRIPE_API_HOST: 'stripe.firmkit.test', STRIPE_WEBHOOK_SECRET: 'whsec_new' });
+  t.env.DB.prepare("UPDATE circles SET plan_status = 'active', stripe_customer = 'cus_1', stripe_subscription = 'sub_a'").sqlite();
+  const post = async (payload, answer) => {
+    const event = JSON.stringify(payload);
+    const real = globalThis.fetch;
+    globalThis.fetch = async () => answer();
+    const status = (await worker.fetch(new Request('https://roost.test/api/cloud/stripe', { method: 'POST', body: event, headers: { 'stripe-signature': await signed(event, 'whsec_new') } }), t.env)).status;
+    globalThis.fetch = real;
+    return status;
+  };
+  const ok = () => new Response('{}', { status: 200 });
+  assert.equal(await post({ type: 'checkout.session.completed', data: { object: { mode: 'subscription', customer: 'cus_2', subscription: 'sub_b', metadata: { circle_id: t.circle.id } } } }, ok), 200);
+  const circle = () => t.env.DB.prepare('SELECT stripe_subscription AS s, plan_status AS p FROM circles').first();
+  assert.equal((await circle()).s, 'sub_a');
+  // Stripe can't be read: the webhook fails (Firmkit retries it) and the circle stays as it was.
+  const down = () => new Response(JSON.stringify({ error: { message: 'Too many requests' } }), { status: 429 });
+  assert.equal(await post({ type: 'customer.subscription.updated', data: { object: { id: 'sub_a', customer: 'cus_1', status: 'canceled', metadata: { circle_id: t.circle.id } } } }, down), 503);
+  assert.equal((await circle()).p, 'active');
 });

@@ -22,5 +22,5 @@
     { "name": "MCP_SIGNIN_LIMIT", "namespace_id": "4772", "simple": { "limit": 30, "period": 60 } },
     { "name": "MCP_TOKEN_LIMIT", "namespace_id": "4773", "simple": { "limit": 120, "period": 60 } }
   ]
-  // Secrets, set once with `wrangler secret put`: STRIPE_SECRET_KEY and LICENSE_PRIVATE_KEY.
+  // Secrets, set once with `wrangler secret put`: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SIGNING_SECRET and LICENSE_PRIVATE_KEY (on Firmkit, Stripe comes from openpolsia.json: see docs/release.md).
 }
