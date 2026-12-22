@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -330,6 +331,30 @@ test('the plan of a login comes from its login-pin and its .claude.json; only a 
   writeFileSync(file, claudeJson('claude_pro', 'org-e2'));
   assert.deepEqual(await readOauthPlan(file), { org: 'org-e2', plan: 'pro' });
   rmSync(huge);
+});
+
+test('a web page cannot set the label: no form, no plain text, no other origin or host', async () => {
+  const label = () => JSON.parse(readFileSync(join(dir, 'roost', 'state.json'), 'utf8')).defaultLabel ?? null;
+  const before = label();
+  const url = `http://127.0.0.1:${port}/api/accounts/default-label`;
+  for (const [type, body] of [
+    ['application/x-www-form-urlencoded', 'label=evil'],
+    ['multipart/form-data; boundary=x', '--x\r\nContent-Disposition: form-data; name="label"\r\n\r\nevil\r\n--x--\r\n'],
+    ['text/plain', '{"label":"evil"}'],
+  ]) {
+    assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': type }, body })).status, 403, type);
+  }
+  for (const origin of ['https://evil.example', 'null', `http://localhost.evil.example:${port}`]) {
+    assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{"label":"evil"}' })).status, 403, origin);
+  }
+  // DNS rebinding: a name that leads here, with this port.
+  const rebound = await new Promise((resolve, reject) => {
+    const asked = request(url, { method: 'POST', headers: { host: `evil.example:${port}`, 'content-type': 'application/json' } }, (response) => resolve(response.statusCode));
+    asked.on('error', reject);
+    asked.end('{"label":"evil"}');
+  });
+  assert.equal(rebound, 403);
+  assert.equal(label(), before);
 });
 
 test('a label that a profile added later has as its name shows the default login as personal again, until that profile goes', async () => {
