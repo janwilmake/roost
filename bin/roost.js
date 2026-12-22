@@ -24,8 +24,9 @@ function stop() {
   rmSync(pidFile);
 }
 
-const USAGE = 'Usage: roost [open|stop|restart-all [--wait|--now] [--yes]|codex install-hooks|codex uninstall-hooks|accounts [install-hooks|uninstall-hooks]]';
-const SERVER = `http://127.0.0.1:${process.env.ROOST_PORT ?? 4777}/api/restart-all`;
+const USAGE = 'Usage: roost [open|stop|restart-all [--wait|--now] [--yes]|codex install-hooks|codex uninstall-hooks|accounts [install-hooks|uninstall-hooks|label <label>]]';
+const API = `http://127.0.0.1:${process.env.ROOST_PORT ?? 4777}/api`;
+const SERVER = `${API}/restart-all`;
 
 /** Quits Terminal and opens every Claude session in it again. Roost's server does the work, so it survives the quit. */
 async function restartAll(flags) {
@@ -55,12 +56,25 @@ async function restartAll(flags) {
   console.log(`Restarting${flags.includes('--wait') && result.busy.length ? ` once ${result.busy.length} working sessions are done` : ''}. Log: ~/.roost/restart.log`);
 }
 
+/** Sets the label of the default login (~/.claude) through the running server, which keeps it in state.json. */
+async function setLabel(label) {
+  const request = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label }) };
+  const response = await fetch(`${API}/accounts/default-label`, request).catch(() => null);
+  if (!response) return fail('Roost is not running.');
+  if (!response.ok) return fail((await response.json()).error);
+  console.log(`The default login (~/.claude) shows as ${label}.`);
+}
+
 /**
  * The Claude accounts on this Mac (~/.claude and every ~/.claude-<name> profile), or adds or removes Roost's hook in
  * each profile but personal's, whose hook Connect to Claude Code adds. ROOST_PROFILES_DIR names another home, for a test.
  */
 async function accounts(action) {
-  const { installHooks, listProfiles, uninstallHooks } = await import('../src/accounts.js');
+  const { installHooks, listProfiles, setDefaultLabel, uninstallHooks } = await import('../src/accounts.js');
+  // The label the server keeps; a state.json Roost cannot read shows the default login as personal.
+  try {
+    setDefaultLabel(JSON.parse(readFileSync(join(HOME, 'state.json'), 'utf8')).defaultLabel);
+  } catch {}
   const profiles = await listProfiles();
   const change = { 'install-hooks': () => installHooks(fileURLToPath(new URL('..', import.meta.url)), profiles), 'uninstall-hooks': () => uninstallHooks(profiles) }[action];
   if (change) {
@@ -70,7 +84,7 @@ async function accounts(action) {
     return;
   }
   if (action) return fail(USAGE);
-  for (const { name, org, plan, dpa } of profiles) console.log(`${name}\torg ${org ? org.slice(0, 8) : '-'}\tplan ${plan ?? '-'}\tDPA ${dpa ? 'yes' : 'no'}`);
+  for (const { label, org, plan, dpa } of profiles) console.log(`${label}\torg ${org ? org.slice(0, 8) : '-'}\tplan ${plan ?? '-'}\tDPA ${dpa ? 'yes' : 'no'}`);
 }
 
 function fail(message) {
@@ -81,6 +95,7 @@ function fail(message) {
 const command = process.argv[2] ?? 'open';
 if (command === 'stop') stop();
 else if (command === 'restart-all') await restartAll(process.argv.slice(3));
+else if (command === 'accounts' && process.argv[3] === 'label' && process.argv.length === 5) await setLabel(process.argv[4]);
 else if (command === 'accounts' && process.argv.length <= 4) await accounts(process.argv[3]);
 else if (command === 'codex' && ['install-hooks', 'uninstall-hooks'].includes(process.argv[3]) && process.argv.length === 4) {
   // Roost's Codex hooks in ~/.codex/hooks.json, so each Codex thread is a tile. A hooks.json Roost cannot read stays as it is.

@@ -197,9 +197,11 @@ struct Face {
     let parked: Bool
     /// The session's folder, for the "DPA required" mark.
     let cwd: String?
-    /// The Claude account whose profile runs the session ("personal", or the <name> of ~/.claude-<name>), and whether
-    /// that account has a DPA (a Team or Enterprise plan). Nil for a session of no profile, such as a browser tab.
+    /// The Claude account whose profile runs the session ("personal", or the <name> of ~/.claude-<name>), the label it
+    /// shows (the default login's can be set), and whether that account has a DPA (a Team or Enterprise plan). Nil for a
+    /// session of no profile, such as a browser tab.
     let account: String?
+    let accountLabel: String?
     let accountDpa: Bool
     /// The tile shows its account once the Mac has more than one.
     var showsAccount: Bool
@@ -267,6 +269,7 @@ struct Face {
         cwd = json["cwd"] as? String
         let account = json["account"] as? [String: Any]
         self.account = account?["name"] as? String
+        accountLabel = account?["label"] as? String ?? self.account
         accountDpa = account?["dpa"] as? Bool ?? false
         showsAccount = json["showsAccount"] as? Bool ?? false
         canContinueOn = json["canContinueOn"] as? Bool ?? false
@@ -285,7 +288,7 @@ struct Face {
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountDpa)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")|\(canSend)|\(briefAt ?? 0)|\(briefCurrent)" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountLabel ?? "")|\(accountDpa)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")|\(canSend)|\(briefAt ?? 0)|\(briefCurrent)" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -302,7 +305,7 @@ struct Face {
         let ownerText = owner.map { "\($0.name)'s session" + (waitingOthers > 0 ? ", waiting on \($0.name): \(waitingOthers)" : "") } ?? ""
         let suggested = suggestions.isEmpty ? "" : "suggestions: \(suggestions.count)"
         let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
-        let accountText = showsAccount ? account.map { "account \($0)" + (accountDpa ? " (DPA)" : "") } ?? "" : ""
+        let accountText = showsAccount ? accountLabel.map { "account \($0)" + (accountDpa ? " (DPA)" : "") } ?? "" : ""
         let limitText = limited ? "usage limit reached" + (limitResets.map { ", resets \($0)" } ?? "") : ""
         let briefText = Face.duration(briefAt).map { "brief \($0) old" + (briefCurrent ? "" : ", from before the last turn") } ?? ""
         return [ownerText, status, limitText, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, briefText, rcOff ?? ""]
@@ -1269,7 +1272,7 @@ final class FaceView: TileView {
             drawPill(face.waitingOthers > 99 ? "99+" : String(face.waitingOthers), color: .systemGray)
         }
         if let owner = face.owner { drawOwner(owner) }
-        if face.showsAccount, let account = face.account { drawAccount(account, dpa: face.accountDpa) }
+        if face.showsAccount, let label = face.accountLabel { drawAccount(label, dpa: face.accountDpa) }
         if face.limited { drawLimit() }
     }
 
@@ -2283,7 +2286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if accounts.count > 1 {
             let item = NSMenuItem(title: "New Location", action: nil, keyEquivalent: "")
             let submenu = NSMenu()
-            for account in accountNames { submenu.addItem(ActionItem("On \(account)…") { [weak self] in self?.chooseLocation(account: account) }) }
+            for (name, label) in accountNames { submenu.addItem(ActionItem("On \(label)…") { [weak self] in self?.chooseLocation(account: name) }) }
             item.submenu = submenu
             menu.addItem(item)
         } else {
@@ -2294,7 +2297,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Accounts
 
-    private var accountNames: [String] { accounts.compactMap { $0["name"] as? String } }
+    /// Each account's name, which the server takes, and its label, which the menus show.
+    private var accountNames: [(name: String, label: String)] { accounts.compactMap { account in (account["name"] as? String).map { ($0, Self.label(of: account)) } } }
+
+    private static func label(of account: [String: Any]) -> String { account["label"] as? String ?? account["name"] as? String ?? "" }
 
     /// Whether the folder, or a folder it is in, is marked. Case does not count, as on APFS; the server decides by the folder itself.
     private func requiresDpa(_ path: String) -> Bool {
@@ -2308,11 +2314,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dpaOnly = requiresDpa(path)
         for account in accounts {
             guard let name = account["name"] as? String else { continue }
+            let label = Self.label(of: account)
             let dpa = account["dpa"] as? Bool ?? false
             if dpaOnly && !dpa {
-                menu.addItem(noDpaItem(name))
+                menu.addItem(noDpaItem(label))
             } else {
-                menu.addItem(menuItem(name, note: dpa ? "DPA" : "") { [weak self] in self?.start(in: path, account: name) })
+                menu.addItem(menuItem(label, note: dpa ? "DPA" : "") { [weak self] in self?.start(in: path, account: name) })
             }
         }
         menu.addItem(.separator())
@@ -2345,8 +2352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if face.canContinueOn, accounts.count > 1, let from = face.account {
             for account in accounts {
                 guard let name = account["name"] as? String, name != from else { continue }
+                let label = Self.label(of: account)
                 let dpa = account["dpa"] as? Bool ?? false
-                menu.addItem(dpaOnly && !dpa ? noDpaItem(name) : menuItem(name, note: dpa ? "DPA" : "") { [weak self] in self?.continueOn(face, to: name, dpa: dpa) })
+                menu.addItem(dpaOnly && !dpa ? noDpaItem(label) : menuItem(label, note: dpa ? "DPA" : "") { [weak self] in self?.continueOn(face, to: name, label: label, dpa: dpa) })
             }
         }
         let apps = continueApps(face)
@@ -2375,7 +2383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let warn = NSAlert()
             warn.alertStyle = .warning
             warn.messageText = "Send this session's brief out of an account with a DPA?"
-            warn.informativeText = "“\(face.title)” runs on \(face.account ?? "an account") with a DPA (Team or Enterprise). Roost cannot tell which account \(app) uses, so its handoff brief may go to one without. Do this only when it holds no customer data."
+            warn.informativeText = "“\(face.title)” runs on \(face.accountLabel ?? "an account") with a DPA (Team or Enterprise). Roost cannot tell which account \(app) uses, so its handoff brief may go to one without. Do this only when it holds no customer data."
             warn.addButton(withTitle: "Cancel")
             warn.addButton(withTitle: "Continue in \(app)")
             guard warn.runModal() == .alertSecondButtonReturn else { return }
@@ -2399,13 +2407,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Asks before Roost ends the session; a move from an account with a DPA to one without asks a second time, and says
     /// what moves where. The server refuses a folder that requires a DPA, and says why.
-    private func continueOn(_ face: Face, to account: String, dpa: Bool) {
-        guard let from = face.account else { return }
+    private func continueOn(_ face: Face, to account: String, label: String, dpa: Bool) {
+        guard let from = face.accountLabel else { return }
         NSApp.activate(ignoringOtherApps: true)
         let ask = NSAlert()
-        ask.messageText = "Continue “\(face.title)” on \(account)?"
-        ask.informativeText = "Roost ends this session on \(from) and resumes the same conversation on \(account), in the same folder. It copies the conversation to \(account); the original stays on \(from). Claude Code can ask once in the session whether to continue it as \(account)."
-        ask.addButton(withTitle: "Continue on \(account)")
+        ask.messageText = "Continue “\(face.title)” on \(label)?"
+        ask.informativeText = "Roost ends this session on \(from) and resumes the same conversation on \(label), in the same folder. It copies the conversation to \(label); the original stays on \(from). Claude Code can ask once in the session whether to continue it as \(label)."
+        ask.addButton(withTitle: "Continue on \(label)")
         ask.addButton(withTitle: "Cancel")
         guard ask.runModal() == .alertFirstButtonReturn else { return }
         var body: [String: Any] = ["account": account]
@@ -2413,10 +2421,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let warn = NSAlert()
             warn.alertStyle = .warning
             warn.messageText = "Move this conversation out of an account with a DPA?"
-            warn.informativeText = "“\(face.title)” moves from \(from), which has a DPA (Team or Enterprise), to \(account), which has none (Consumer Terms). Its conversation, with the files Claude read in it, is copied to \(account) and sent with \(account)'s login from now on. Do this only when it holds no customer data."
+            warn.informativeText = "“\(face.title)” moves from \(from), which has a DPA (Team or Enterprise), to \(label), which has none (Consumer Terms). Its conversation, with the files Claude read in it, is copied to \(label) and sent with \(label)'s login from now on. Do this only when it holds no customer data."
             // Cancel is the default: the move takes a click of its own.
             warn.addButton(withTitle: "Cancel")
-            warn.addButton(withTitle: "Move to \(account)")
+            warn.addButton(withTitle: "Move to \(label)")
             guard warn.runModal() == .alertSecondButtonReturn else { return }
             body["confirmDpaDowngrade"] = true
         }
@@ -2436,24 +2444,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return item
     }
 
-    /// The accounts, for the rooster's menu: each one's organisation, plan and DPA, and Add Account….
+    /// The accounts, for the rooster's menu: each one's organisation, plan and DPA, Rename… for the default login (~/.claude,
+    /// id personal), and Add Account….
     private func accountsMenu() -> NSMenuItem {
         let item = NSMenuItem(title: "Accounts", action: nil, keyEquivalent: "")
         let menu = NSMenu()
         for account in accounts {
-            guard let name = account["name"] as? String else { continue }
+            guard account["name"] is String else { continue }
             let org = account["org"] as? String
             let plan = account["plan"] as? String
             let dpa = account["dpa"] as? Bool ?? false
             let note = [org.map { "org \($0)" } ?? "", plan.map { "plan \($0)" } ?? "plan unknown", dpa ? "DPA" : "no DPA"].filter { !$0.isEmpty }.joined(separator: " · ")
-            let row = menuItem(name, note: note) {}
+            let row = menuItem(Self.label(of: account), note: note) {}
             row.action = nil
             menu.addItem(row)
         }
         menu.addItem(.separator())
+        if let mine = accounts.first(where: { $0["name"] as? String == "personal" }) {
+            menu.addItem(ActionItem("Rename \(Self.label(of: mine))…") { [weak self] in self?.askDefaultLabel(Self.label(of: mine)) })
+        }
         menu.addItem(ActionItem("Add Account…") { [weak self] in self?.askNewAccount() })
         item.submenu = menu
         return item
+    }
+
+    /// Asks the label of the default login (~/.claude). Only the strip shows it: the account stays personal to the server.
+    private func askDefaultLabel(_ current: String) {
+        askInDialog(
+            "Rename the default login",
+            "The label the tiles and menus show for ~/.claude, such as work. Use lowercase letters, digits and -.",
+            value: current, placeholder: "Label, such as work", button: "Rename"
+        ) { [weak self] label in
+            guard label.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) != nil else {
+                self?.tell("Roost did not rename it", "A label has lowercase letters, digits and -, such as work.")
+                return
+            }
+            self?.call("api/accounts/default-label", ["label": label])
+        }
     }
 
     /// Asks a name, then opens Terminal with `claude login <name>` (claude-team-proxy). Roost never sees the login itself.
