@@ -467,6 +467,28 @@ test('Add Account runs claude login only through claude-team-proxy; plain Claude
   assert.equal(runIn('plain'), 'Add Account needs claude-team-proxy: https://github.com/janwilmake/claude-team-proxy\n');
 });
 
+test('the default login with Team in ~/.claude.json starts in a folder that requires a DPA; unknown or Max does not', async () => {
+  const file = join(home, '.claude.json');
+  const was = readFileSync(file, 'utf8');
+  const inDpa = join(dpa, 'repo');
+  try {
+    writeFileSync(file, claudeJson('claude_team', PERSONAL_ORG));
+    assert.equal((await api('/api/start', { cwd: inDpa })).status, 200);
+    await startedWhen((commands) => commands.includes(`cd '${inDpa}' && exec claude`));
+    assert.deepEqual(tile(await snapshotWhen((body) => tile(body, MINE)?.account?.dpa), MINE).account, { name: 'personal', label: 'personal', dpa: true });
+    for (const unknown of ['{}', '{"oauthAccount":', claudeJson('claude_max', PERSONAL_ORG)]) {
+      writeFileSync(file, unknown);
+      const refused = await api('/api/start', { cwd: inDpa });
+      assert.equal(refused.status, 409, unknown);
+      assert.match(refused.body.error, /requires an account with a DPA/);
+    }
+  } finally {
+    writeFileSync(file, was);
+  }
+  // The strip's copy of the profiles, too, is Max again before the next test.
+  await snapshotWhen((body) => tile(body, MINE)?.account?.dpa === false);
+});
+
 test('a DPA mark covers its folder and the folders in it, however the path is written, also after a rename', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'roost-dpa-')));
   const customer = join(root, 'Customer');
