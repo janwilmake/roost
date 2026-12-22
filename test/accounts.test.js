@@ -5,7 +5,7 @@
 // some with made-up transcripts. A fake `screen` first on PATH records what the server would start, so no Claude starts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -329,6 +329,35 @@ test('the plan of a login comes from its login-pin and its .claude.json; only a 
   writeFileSync(file, claudeJson('claude_pro', 'org-e2'));
   assert.deepEqual(await readOauthPlan(file), { org: 'org-e2', plan: 'pro' });
   rmSync(huge);
+});
+
+test('a .claude.json that is no regular file is unknown at once, a symlink is followed, and a half-written one is read again', async () => {
+  const other = join(dir, 'odd-files');
+  mkdirSync(join(other, 'folder.json'), { recursive: true });
+  execFileSync('mkfifo', [join(other, 'fifo.json')]);
+  symlinkSync('/dev/zero', join(other, 'zero.json'));
+  writeFileSync(join(other, 'real.json'), claudeJson('claude_team', 'org-s'));
+  symlinkSync(join(other, 'real.json'), join(other, 'link.json'));
+  // A FIFO would block an open, and /dev/zero never ends: neither may hold the strip up.
+  for (const name of ['folder.json', 'fifo.json', 'zero.json']) assert.equal(await readOauthPlan(join(other, name)), null, name);
+  assert.deepEqual(await readOauthPlan(join(other, 'link.json')), { org: 'org-s', plan: 'team' });
+  // A name that only an Object has is no plan.
+  writeFileSync(join(other, 'proto.json'), claudeJson('constructor', 'org-c'));
+  assert.deepEqual(await readOauthPlan(join(other, 'proto.json')), { org: 'org-c', plan: null });
+
+  // Claude Code is writing it: what Roost reads is no JSON. Even with the same size and time, the next read sees the whole file.
+  const file = join(other, 'half.json');
+  const whole = claudeJson('claude_enterprise', 'org-h');
+  writeFileSync(file, whole.slice(0, -10).padEnd(whole.length));
+  const { atime, mtime } = statSync(file);
+  assert.equal(await readOauthPlan(file), null);
+  writeFileSync(file, whole);
+  utimesSync(file, atime, mtime);
+  assert.deepEqual(await readOauthPlan(file), { org: 'org-h', plan: 'enterprise' });
+  // A login-pin that is a FIFO does not hold the profiles up either.
+  mkdirSync(join(other, '.claude-piped', 'sessions'), { recursive: true });
+  execFileSync('mkfifo', [join(other, '.claude-piped', 'login-pin')]);
+  assert.deepEqual((await listProfiles({ home: other })).map(({ name, plan }) => [name, plan]), [['personal', null], ['piped', null]]);
 });
 
 test('a start on an account runs claude with that profile; no account is personal; an unknown one is refused', async () => {

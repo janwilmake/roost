@@ -38,9 +38,22 @@ export function profilesHome(env = process.env) {
   return env.ROOST_SESSIONS_DIR ? null : homedir();
 }
 
+/**
+ * The file open for reading with its stat, or null when it is not there or is no regular file. A FIFO does not block the
+ * open, and a device or a folder is never read.
+ */
+async function openFile(path) {
+  const handle = await open(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK).catch(() => null);
+  if (!handle) return null;
+  const info = await handle.stat().catch(() => null);
+  if (info?.isFile()) return { handle, info };
+  await handle.close();
+  return null;
+}
+
 /** "<organisation id> <plan>" from the profile's login-pin, or null. Reads at most 512 bytes of it. */
 async function readPin(folder) {
-  const file = await open(join(folder, 'login-pin')).catch(() => null);
+  const { handle: file } = (await openFile(join(folder, 'login-pin'))) ?? {};
   if (!file) return null;
   try {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(512), 0, 512, 0);
@@ -51,31 +64,36 @@ async function readPin(folder) {
   }
 }
 
-// The last answer per file, by its size and time: the strip asks every few seconds, and the file seldom changes.
+// The last answer per file, by the file and its size and time: the strip asks every few seconds, and it seldom changes.
 const oauthCache = new Map();
 /**
- * { org, plan } from `oauthAccount` in a .claude.json, or null: a file that is not there, too big or no JSON is unknown.
- * Only organizationType and organizationUuid leave this function; nothing else of the file is kept.
+ * { org, plan } from `oauthAccount` in a .claude.json, or null: a file that is not there, no regular file, too big or no
+ * JSON is unknown. It reads no more than the size it found first. Only organizationType and organizationUuid leave this
+ * function; nothing else of the file is kept. A file that is no JSON is read again next time: Claude Code may have been
+ * writing it.
  */
 export async function readOauthPlan(file) {
-  const handle = await open(file).catch(() => null);
+  const { handle, info } = (await openFile(file)) ?? {};
   if (!handle) return null;
   try {
-    const { size, mtimeMs } = await handle.stat();
+    const { ino, size, mtimeMs } = info;
     const known = oauthCache.get(file);
-    if (known && known.size === size && known.mtimeMs === mtimeMs) return known.result;
-    let result = null;
-    if (size <= MAX_CLAUDE_JSON) {
-      try {
-        const account = JSON.parse(await handle.readFile('utf8'))?.oauthAccount;
-        const plan = PLAN_OF_ORG_TYPE[account?.organizationType] ?? null;
-        const org = typeof account?.organizationUuid === 'string' ? account.organizationUuid : null;
-        if (plan || org) result = { org, plan };
-      } catch {
-        result = null;
-      }
+    if (known && known.ino === ino && known.size === size && known.mtimeMs === mtimeMs) return known.result;
+    if (size > MAX_CLAUDE_JSON) {
+      oauthCache.set(file, { ino, size, mtimeMs, result: null });
+      return null;
     }
-    oauthCache.set(file, { size, mtimeMs, result });
+    let type, uuid;
+    try {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(size), 0, size, 0);
+      ({ organizationType: type, organizationUuid: uuid } = JSON.parse(buffer.toString('utf8', 0, bytesRead))?.oauthAccount ?? {});
+    } catch {
+      return null;
+    }
+    const plan = Object.hasOwn(PLAN_OF_ORG_TYPE, type) ? PLAN_OF_ORG_TYPE[type] : null;
+    const org = typeof uuid === 'string' ? uuid : null;
+    const result = plan || org ? { org, plan } : null;
+    oauthCache.set(file, { ino, size, mtimeMs, result });
     return result;
   } finally {
     await handle.close();
