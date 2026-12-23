@@ -1,7 +1,8 @@
 // The plan usage of each Claude login, for `roost accounts`: how much of the five-hour session and of the week is used.
 // Claude Code's own `/usage` asks Anthropic, takes no model turn, and keeps the answer in the login's .claude.json as
 // `cachedUsageUtilization`. Roost runs that, then reads the answer, so it never holds a token. The field is Claude Code's
-// own and may change: whatever Roost cannot read shows as unknown. Only the command uses this, never the server.
+// own and may change: whatever Roost cannot read shows as unknown. The numbers never leave the Mac: only the
+// command shows them, and the server only uses them to tell whether a login is at its limit (limit-move.js).
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +24,8 @@ export async function savedUsage(profile, home) {
     const percent = value?.utilization;
     if (!Number.isFinite(percent)) return null;
     const resetsAt = Date.parse(value.resets_at ?? '');
-    return { percent: Math.round(percent), resetsAt: Number.isNaN(resetsAt) ? null : resetsAt };
+    // 99.6% is not at the limit yet, so it does not show as 100%.
+    return { percent: percent < 100 ? Math.min(99, Math.round(percent)) : Math.round(percent), resetsAt: Number.isNaN(resetsAt) ? null : resetsAt };
   };
   return { at: saved.fetchedAtMs, session: limit(saved.utilization?.five_hour), week: limit(saved.utilization?.seven_day) };
 }
