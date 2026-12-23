@@ -329,3 +329,19 @@ test('callers share one question to Claude Code, and one that failed is not aske
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a click while `roost move` moves the session opens it on its new account once the copy is there', () =>
+  withRoost({ parked: [{ id: ID(3), account: 'max', snoozeUntil: UNTIL_REOPENED }] }, async (r) => {
+    // Large enough that the copy still runs when the click comes.
+    for (let n = 0; n < 3000; n += 1) {
+      mkdirSync(join(r.transcriptOf('max', ID(3)).slice(0, -6), 'subagents'), { recursive: true });
+      writeFileSync(join(r.transcriptOf('max', ID(3)).slice(0, -6), 'subagents', `agent-${n}.jsonl`), '{}\n');
+    }
+    const move = r.api(`/api/sessions/${ID(3)}/continue-on`, { account: 'max2', stayParked: true });
+    const copying = join(r.configOf('max2'), 'projects', projectFolder(r.work));
+    for (let tries = 0; !existsSync(copying) && tries < 5000; tries += 1) await wait(1);
+    const click = await r.api(`/api/sessions/${ID(3)}/open`, {});
+    assert.equal((await move).status, 200);
+    assert.equal(click.status, 202, 'the click came during the move');
+    assert.deepEqual(await r.startedWhen((commands) => commands.length > 0), [r.resumeOn('max2', ID(3))]);
+  }));

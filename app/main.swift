@@ -2468,6 +2468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ask.messageText = "\(from) is at its usage limit"
         ask.informativeText = face.accountUnclear
             ? "Roost cannot tell whether \(from) has a DPA, so it does not move “\(face.title)” by itself."
+            : accounts.contains { $0["unclear"] as? Bool == true }
+            ? "No account that is surely of the same kind (with or without a DPA) can take “\(face.title)” now, so Roost does not move it by itself."
             : "Only an account \(face.accountDpa ? "without" : "with") a DPA can take “\(face.title)” now, so Roost does not move it by itself."
         for account in accounts { ask.addButton(withTitle: "Continue on \(Self.label(of: account))…") }
         ask.addButton(withTitle: "Open on \(from) Anyway")

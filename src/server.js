@@ -493,6 +493,12 @@ async function bringBack(id, { clicked = false, stay = false } = {}) {
   return returning.get(id);
 }
 
+/** A click on a session that Roost closes or moves now: awake, it opens at the first poll after that. */
+async function wakeSoon(id) {
+  store.update(id, awake(id));
+  await store.save();
+}
+
 async function comeBack(id, clicked) {
   const resume = () => {
     if (clicked) store.update(id, awake(id));
@@ -500,7 +506,10 @@ async function comeBack(id, clicked) {
   };
   // A start that runs, or ran and is tried again, has its account already: a second one would copy a session in use.
   if (resuming.has(id) || !store.get(id).parked || (store.get(id).parked.attempts ?? 0) > 0) return resume();
-  if (moving.has(id) || parking.has(id)) return { starting: true };
+  if (moving.has(id) || parking.has(id)) {
+    if (clicked) await wakeSoon(id);
+    return { starting: true };
+  }
   moving.add(id);
   try {
     const snooze = () => JSON.stringify([store.get(id).snoozeUntil, store.get(id).awakeUntil, store.get(id).snoozeRules]);
@@ -1421,13 +1430,16 @@ async function handleApi(req, url) {
   if (action === 'open') {
     if (store.get(id).parked && !(await liveSessionIds()).has(id)) {
       // Continue On resumes it on the other account once the copy is there. A return that runs answers this click too.
-      if (moving.has(id) && !returning.has(id)) return { status: 202, body: { ok: true, starting: true } };
+      if (moving.has(id) && !returning.has(id)) {
+        await wakeSoon(id);
+        return { status: 202, body: { ok: true, starting: true } };
+      }
       const bounds = await bringBack(id, { clicked: true, stay: body.stay === true });
       cached = null;
       if (bounds?.ask) {
         const { label: from } = bounds.from;
-        const others = bounds.ask.map(({ name, label, dpa }) => ({ name, label, dpa }));
-        return { status: 409, body: { limit: { from, accounts: others }, error: `${from} is at its usage limit. Only ${others.map(({ label, dpa }) => `${label} (${dpa ? 'DPA' : 'no DPA'})`).join(', ')} can take this session now. That is not surely the same kind of account, so Roost does not move it by itself. Use Continue On, or open it on ${from} with { "stay": true }.` } };
+        const others = bounds.ask.map(({ name, label, dpa, unclear }) => ({ name, label, dpa, ...(unclear ? { unclear } : {}) }));
+        return { status: 409, body: { limit: { from, accounts: others }, error: `${from} is at its usage limit. Only ${others.map(({ label, dpa, unclear }) => `${label} (${dpa ? 'DPA' : unclear ? 'plan unclear' : 'no DPA'})`).join(', ')} can take this session now. That is not surely the same kind of account, so Roost does not move it by itself. Use Continue On, or open it on ${from} with { "stay": true }.` } };
       }
       if (bounds?.moved) {
         store.update(id, { lastSeenAt: Date.now() });
