@@ -28,8 +28,10 @@ export const CHAT_URL = /^https:\/\/claude\.ai\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0
 export const GROK_THREAD = /^grokbot:\/\/app\/v1\/(?:thread|task)\?agent=[A-Za-z0-9_-]{1,128}&id=(?:[0-9a-f]{10}|[A-Z][A-Z0-9]{0,9}-[0-9]{1,10})$/;
 // Grok Bot's return address as a native app (RFC 8252 §7.1): the one custom scheme /mcp/register takes, by exact match.
 export const GROK_APP_REDIRECT = 'grokbot://mcp/oauth/callback';
-// Grok Bot's return addresses for the sign-in of an MCP server, from its app bundle, and its names.
-const GROK_REDIRECTS = [GROK_APP_REDIRECT, 'https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/'];
+// Grok Bot's return addresses for the sign-in of an MCP server, from its app bundle, and its names. It also signs in as
+// "Cursor" with the address of Cursor's cloud agents, so a cloud agent of Cursor counts as Grok Bot too: nothing in the
+// sign-in tells them apart, and Roost has no page to open for a Cursor agent.
+const GROK_REDIRECTS = [GROK_APP_REDIRECT, 'https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://www.cursor.com/agents/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/'];
 const GROK_NAME = /^grok(?: ?bot| build)?$/i;
 // The worker cannot know the port of the local Roost; 4777 is its default (ROOST_PORT in src/server.js).
 const LOCAL_ROOST = 'http://127.0.0.1:4777';
