@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -31,7 +32,9 @@ import { openStore, validatePatch, validateTopicPatch } from './store.js';
 import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, labelOf, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal, setAccountLabels, setDefaultLabel, writeLoginName } from './accounts.js';
 import { shellChildren, stopSession } from './restart.js';
 import { branchedFrom, configDirOf, continuePrompt, copySession, findTranscript, limitHolds, limitMark, tileOfBranch } from './continue-on.js';
+import { limitUntil, placeFor, surelyFree } from './limit-move.js';
 import { shareMemory } from './share.js';
+import { savedUsage, usageOf } from './usage.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses, oneLine } from './adapters/shell.js';
@@ -358,8 +361,11 @@ async function briefSince(id, since) {
   return null;
 }
 
-/** `stayParked`: a snoozed or closed session moves without opening, for `roost move`. */
-async function moveSession(id, account, confirmed, stayParked = false) {
+/**
+ * `stayParked`: a snoozed or closed session moves without opening, for `roost move`. `notice`: { from, to, at } when Roost
+ * moves it by itself, for the tile to say.
+ */
+async function moveSession(id, account, confirmed, stayParked = false, notice = null) {
   // The pins as they are now: a login can have moved to another plan.
   const profiles = await listProfiles();
   const target = profiles.find(({ name }) => name === account);
@@ -381,8 +387,8 @@ async function moveSession(id, account, confirmed, stayParked = false) {
   // The folder rule first: no confirmation overrides it.
   const why = await refusal(target, cwd, store.state.dpaFolders);
   if (why) return { status: 409, body: { error: why } };
-  if (source.dpa && !target.dpa && !confirmed) {
-    return { status: 409, body: { confirm: 'dpa', error: `${source.label} has a DPA and ${target.label} has none. Confirm that this conversation, with the files Claude read in it, moves from ${source.label} to ${target.label}.` } };
+  if ((source.dpa || source.unclear) && !target.dpa && !confirmed) {
+    return { status: 409, body: { confirm: 'dpa', error: `${source.label} ${source.dpa ? 'has a DPA' : 'may have a DPA: Roost cannot tell its plan,'} and ${target.label} has none. Confirm that this conversation, with the files Claude read in it, moves from ${source.label} to ${target.label}.` } };
   }
   const folder = await findTranscript(configDirOf(source), id, cwd);
   if (!folder) return { status: 409, body: { error: `Roost found no transcript of this session in ${join(configDirOf(source), 'projects')}, so it cannot move it.` } };
@@ -410,12 +416,12 @@ async function moveSession(id, account, confirmed, stayParked = false) {
   const personal = profiles.find(({ dir }) => !dir);
   if (target.dir && personal) await shareMemory(personal, target, folder).catch((error) => console.error(`move: memory: ${error.message}`));
   if (stays) {
-    store.update(id, { parked: { ...parked, account, from }, moved: account });
+    store.update(id, { parked: { ...parked, account, from }, moved: account, limitMove: null });
     await store.save();
     cached = null;
     return { status: 200, body: { ok: true, parked: true } };
   }
-  store.update(id, { parked: { ...store.get(id).parked, account, from, attempts: 0 }, moved: account });
+  store.update(id, { parked: { ...store.get(id).parked, account, from, attempts: 0 }, moved: account, limitMove: notice });
   await store.save();
   const bounds = await resumeParked(id);
   cached = null;
@@ -435,8 +441,109 @@ async function markLimit(id, body) {
   return { status: 200, body: { ok: true } };
 }
 
+// How long a tile says that Roost moved it to another account by itself.
+const LIMIT_NOTICE_MS = 3600_000;
+// How long a click waits for the usage of the logins before it takes the saved one.
+const CLICK_WAIT_MS = 5000;
+// A headless server (the tests, a server without a Mac) starts no Claude to ask.
+const askUsage = isHeadless ? savedUsage : usageOf;
+
+/** Where the parked session goes when its account is at its limit (placeFor), with `from` and `until`; null: nowhere. */
+async function placeAtLimit(id, clicked) {
+  const { parked, limit } = store.get(id);
+  const profiles = await listProfiles();
+  const from = profiles.find(({ name }) => name === (parked.account ?? PERSONAL));
+  if (!from || profiles.length < 2) return null;
+  // The session's own mark also knows a limit that the usage does not name, such as one of a single model. A mark that
+  // Roost took from the usage says nothing new.
+  const marked = !limit?.fromUsage && limit?.resetsAt > Date.now() ? limit.resetsAt : null;
+  if (clicked && !marked && surelyFree(await savedUsage(from), Date.now())) return null;
+  const usage = async (profile) => {
+    if (!clicked) return askUsage(profile);
+    const late = delay(CLICK_WAIT_MS, null, { ref: false });
+    return (await Promise.race([askUsage(profile), late])) ?? savedUsage(profile);
+  };
+  const until = limitUntil(await usage(from), Date.now()) ?? marked;
+  if (!until) return null;
+  const allowed = [];
+  for (const profile of profiles) if (profile !== from && !(await refusal(profile, parked.cwd, store.state.dpaFolders))) allowed.push(profile);
+  const others = await Promise.all(allowed.map(async (profile) => ({ profile, usage: await usage(profile) })));
+  const place = placeFor(from, until, others, Date.now());
+  return place && { ...place, from, until };
+}
+
+// One return per session: a click and the poll can ask for the same one at once.
+const returning = new Map();
+
+const awake = (id) => ({ snoozeUntil: null, awakeUntil: ruleSnoozeEnd(store.get(id).snoozeRules, new Date()) });
+
+/**
+ * A parked session comes back, when its snooze ends or on a click (`clicked`): on its own account, or when that one is at
+ * its usage limit on another of the same kind, as Continue On moves it. When only other accounts have room, it does not
+ * open: it answers `{ ask, from }`, and sleeps until an account of its kind has room again. `stay` resumes it on its own
+ * account all the same. A click ends the snooze only once it is clear where the session opens, so no poll takes it over.
+ */
+async function bringBack(id, { clicked = false, stay = false } = {}) {
+  if (stay) {
+    await returning.get(id)?.catch(() => {});
+    store.update(id, awake(id));
+    return resumeParked(id);
+  }
+  if (!returning.has(id)) returning.set(id, comeBack(id, clicked).finally(() => returning.delete(id)));
+  return returning.get(id);
+}
+
+/** A click on a session that Roost closes or moves now: awake, it opens at the first poll after that. */
+async function wakeSoon(id) {
+  store.update(id, awake(id));
+  await store.save();
+}
+
+async function comeBack(id, clicked) {
+  const resume = () => {
+    if (clicked) store.update(id, awake(id));
+    return resumeParked(id);
+  };
+  // A start that runs, or ran and is tried again, has its account already: a second one would copy a session in use.
+  if (resuming.has(id) || !store.get(id).parked || (store.get(id).parked.attempts ?? 0) > 0) return resume();
+  if (moving.has(id) || parking.has(id)) {
+    if (clicked) await wakeSoon(id);
+    return { starting: true };
+  }
+  moving.add(id);
+  try {
+    const snooze = () => JSON.stringify([store.get(id).snoozeUntil, store.get(id).awakeUntil, store.get(id).snoozeRules]);
+    const before = snooze();
+    // Without an answer it comes back as it always did.
+    const place = await placeAtLimit(id, clicked).catch((error) => console.error(`limit: ${error.message}`));
+    // The user can have quit it, or snoozed or woken it, while Claude Code answered: that counts.
+    const saved = store.get(id);
+    if (!saved.parked || snooze() !== before || (!clicked && isSnoozed(saved, Date.now()))) return { starting: true };
+    if (place?.ask) {
+      if (!(saved.limit?.resetsAt > Date.now())) store.update(id, { limit: { at: Date.now(), resets: null, resetsAt: place.until, fromUsage: true } });
+      if (!isSnoozed(saved, Date.now())) store.update(id, { snoozeUntil: place.retry });
+      await store.save();
+      cached = null;
+      return { ask: place.ask, from: place.from };
+    }
+    if (place?.move) {
+      const { name } = place.move;
+      const moved = await moveSession(id, name, false, false, { from: place.from.name, to: name, at: Date.now() });
+      if (moved.status === 200) return { moved: true };
+      // The copy failed, and it came back on its own account.
+      if (moved.status === 500) return { starting: true };
+      if (store.get(id).parked?.account === name) return { refused: moved.body.error };
+      // Nothing moved, such as a session without a transcript.
+      console.error(`limit: ${moved.body.error}`);
+    }
+  } finally {
+    moving.delete(id);
+  }
+  return resume();
+}
+
 // A click may have resumed the session while it waited in the queue.
-const queueResume = resumeQueue((id) => (resumeCandidates({ [id]: store.get(id) }, new Set(), Date.now()).length ? resumeParked(id) : null));
+const queueResume = resumeQueue((id) => (resumeCandidates({ [id]: store.get(id) }, new Set(), Date.now()).length ? bringBack(id) : null));
 
 // A moved session that Claude has not branched within a day of its start goes on under its own id: a later branch is the user's.
 const BRANCH_AFTER_MS = 86_400_000;
@@ -647,6 +754,8 @@ async function snapshot() {
         canContinueOn: Boolean(file.roostAccount) && (parked || (adapter === main.name && !session.handle?.jobId)),
         // The last turn ended on the account's usage limit: { at, resets, resetsAt }, until the session works again.
         limit: saved.limit ?? null,
+        // Roost moved it by itself as it came back, because its account was at its limit: { from, to, at }, for an hour.
+        limitMove: saved.limitMove && now - saved.limitMove.at < LIMIT_NOTICE_MS ? { from: labelOf(saved.limitMove.from, profiles), to: labelOf(saved.limitMove.to, profiles), at: saved.limitMove.at } : null,
         // The adapter that shows the session, such as terminal, screen or browser.
         via: adapter,
         // Other adapters that show it too, such as the browser for a session that Remote Control shows on claude.ai.
@@ -1319,20 +1428,33 @@ async function handleApi(req, url) {
     return { status: 200, body: { url: link } };
   }
   if (action === 'open') {
-    // Opening a snoozed tile wakes it: it is back in use.
-    if (isSnoozed(store.get(id), now)) {
-      store.update(id, wake());
-      await store.save();
-    }
     if (store.get(id).parked && !(await liveSessionIds()).has(id)) {
-      // Continue On resumes it on the other account once the copy is there.
-      if (moving.has(id)) return { status: 202, body: { ok: true, starting: true } };
-      const bounds = await resumeParked(id);
+      // Continue On resumes it on the other account once the copy is there. A return that runs answers this click too.
+      if (moving.has(id) && !returning.has(id)) {
+        await wakeSoon(id);
+        return { status: 202, body: { ok: true, starting: true } };
+      }
+      const bounds = await bringBack(id, { clicked: true, stay: body.stay === true });
       cached = null;
+      if (bounds?.ask) {
+        const { label: from } = bounds.from;
+        const others = bounds.ask.map(({ name, label, dpa, unclear }) => ({ name, label, dpa, ...(unclear ? { unclear } : {}) }));
+        return { status: 409, body: { limit: { from, accounts: others }, error: `${from} is at its usage limit. Only ${others.map(({ label, dpa, unclear }) => `${label} (${dpa ? 'DPA' : unclear ? 'plan unclear' : 'no DPA'})`).join(', ')} can take this session now. That is not surely the same kind of account, so Roost does not move it by itself. Use Continue On, or open it on ${from} with { "stay": true }.` } };
+      }
+      if (bounds?.moved) {
+        store.update(id, { lastSeenAt: Date.now() });
+        await store.save();
+        return { status: 200, body: await freshSnapshotAfterWrite() };
+      }
       if (bounds?.refused) return { status: 409, body: { error: bounds.refused } };
       if (!bounds) return { status: 404, body: { error: 'This session cannot be resumed.' } };
       if (bounds.starting) return { status: 202, body: { ok: true, starting: true } };
       return markOpened(id, bounds);
+    }
+    // Opening a snoozed tile wakes it: it is back in use.
+    if (isSnoozed(store.get(id), now)) {
+      store.update(id, wake());
+      await store.save();
     }
     // `via` opens the session in another adapter that shows it too, such as its Remote Control tab in the browser.
     const via = typeof body.via === 'string' ? body.via : null;

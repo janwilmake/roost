@@ -175,7 +175,7 @@ async function move(args) {
   const todo = [];
   const skipped = [];
   for (const session of picked.values()) {
-    const why = session.account.name === target.name ? 'is there already' : !session.canContinueOn ? 'is a background session: attach to it first' : session.account.dpa && !target.dpa ? 'leaves a DPA: use Continue On on its tile' : null;
+    const why = session.account.name === target.name ? 'is there already' : !session.canContinueOn ? 'is a background session: attach to it first' : (session.account.dpa || session.account.unclear) && !target.dpa ? 'leaves a DPA: use Continue On on its tile' : null;
     if (why) skipped.push(`  ${session.title}: ${why}`);
     else todo.push(session);
   }

@@ -203,6 +203,8 @@ struct Face {
     let account: String?
     let accountLabel: String?
     let accountDpa: Bool
+    /// The account has no DPA as far as Roost can tell, but may have one: a move out of it asks like one out of a DPA.
+    let accountUnclear: Bool
     /// The tile shows its account once the Mac has more than one.
     var showsAccount: Bool
     /// A Claude Code session that Roost can end and resume on another account: Continue On.
@@ -210,6 +212,8 @@ struct Face {
     /// The last turn ended on the account's usage limit, and when it resets, in Claude Code's words or as a time.
     let limited: Bool
     let limitResets: String?
+    /// Roost moved it here by itself within the last hour: the account it came from was at its usage limit.
+    let limitMovedFrom: String?
     /// The adapter that shows the session, such as terminal, screen or codex.
     let via: String?
     /// Roost can type a prompt into it: Send… and Write Handoff Brief.
@@ -271,12 +275,14 @@ struct Face {
         self.account = account?["name"] as? String
         accountLabel = account?["label"] as? String ?? self.account
         accountDpa = account?["dpa"] as? Bool ?? false
+        accountUnclear = account?["unclear"] as? Bool ?? false
         showsAccount = json["showsAccount"] as? Bool ?? false
         canContinueOn = json["canContinueOn"] as? Bool ?? false
         via = json["via"] as? String
         canSend = json["canSend"] as? Bool ?? false
         briefAt = json["briefAt"] as? Double
         briefCurrent = json["briefCurrent"] as? Bool ?? false
+        limitMovedFrom = (json["limitMove"] as? [String: Any])?["from"] as? String
         let limit = json["limit"] as? [String: Any]
         limited = limit != nil
         limitResets = limit?["resets"] as? String ?? (limit?["resetsAt"] as? Double).map { at in
@@ -288,7 +294,7 @@ struct Face {
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountLabel ?? "")|\(accountDpa)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")|\(canSend)|\(briefAt ?? 0)|\(briefCurrent)" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountLabel ?? "")|\(accountDpa)|\(accountUnclear)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")|\(limitMovedFrom ?? "")|\(canSend)|\(briefAt ?? 0)|\(briefCurrent)" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -307,8 +313,9 @@ struct Face {
         let handoff = handoffState.map { state in "\(handoffBy ?? "Someone") takes it over" + (state == "ready" ? "" : " once this turn ends") } ?? ""
         let accountText = showsAccount ? accountLabel.map { "account \($0)" + (accountDpa ? " (DPA)" : "") } ?? "" : ""
         let limitText = limited ? "usage limit reached" + (limitResets.map { ", resets \($0)" } ?? "") : ""
+        let movedText = limitMovedFrom.map { "moved here from \($0), which is at its usage limit" } ?? ""
         let briefText = Face.duration(briefAt).map { "brief \($0) old" + (briefCurrent ? "" : ", from before the last turn") } ?? ""
-        return [ownerText, status, limitText, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, briefText, rcOff ?? ""]
+        return [ownerText, status, limitText, movedText, handoff, suggested, teamText, repeats, folder, accountText, screenName ?? "", opened, noted, briefText, rcOff ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -1895,7 +1902,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 view.onClick = { [weak self] in
                     self?.showFront(face.id)
                     // A parked session resumes, and a refusal says why.
-                    if face.parked { self?.call("api/sessions/\(face.id)/open") } else { self?.post("api/sessions/\(face.id)/open") }
+                    if face.parked { self?.openParked(face) } else { self?.post("api/sessions/\(face.id)/open") }
                 }
                 view.onMenu = { [weak self] event, view in self?.showMenu(for: face, event, view) }
                 let next = index + 1 < shown.count ? shown[index + 1].memberOf : nil
@@ -2276,8 +2283,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let short = face.title.count > 60 ? String(face.title.prefix(59)) + "…" : face.title
                 let entry = menuItem(short, note: face.snoozeNote) {}
                 let actions = NSMenu()
-                actions.addItem(ActionItem("Wake") { [weak self] in self?.post("api/sessions/\(face.id)/wake") })
-                actions.addItem(ActionItem("Open") { [weak self] in self?.call("api/sessions/\(face.id)/open") })
+                actions.addItem(ActionItem("Wake") { [weak self] in self?.wake(face) })
+                actions.addItem(ActionItem("Open") { [weak self] in self?.openParked(face) })
                 entry.submenu = actions
                 submenu.addItem(entry)
             }
@@ -2424,11 +2431,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ask.addButton(withTitle: "Cancel")
         guard ask.runModal() == .alertFirstButtonReturn else { return }
         var body: [String: Any] = ["account": account]
-        if face.accountDpa && !dpa {
+        if (face.accountDpa || face.accountUnclear) && !dpa {
             let warn = NSAlert()
             warn.alertStyle = .warning
             warn.messageText = "Move this conversation out of an account with a DPA?"
-            warn.informativeText = "“\(face.title)” moves from \(from), which has a DPA (Team or Enterprise), to \(label), which has none (Consumer Terms). Its conversation, with the files Claude read in it, is copied to \(label) and sent with \(label)'s login from now on. Do this only when it holds no customer data."
+            warn.informativeText = "“\(face.title)” moves from \(from), which \(face.accountDpa ? "has" : "may have") a DPA (Team or Enterprise), to \(label), which has none (Consumer Terms). Its conversation, with the files Claude read in it, is copied to \(label) and sent with \(label)'s login from now on. Do this only when it holds no customer data."
             // Cancel is the default: the move takes a click of its own.
             warn.addButton(withTitle: "Cancel")
             warn.addButton(withTitle: "Move to \(label)")
@@ -2437,6 +2444,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Up to 30 s for Claude to stop and 30 s for it to start again on the other account.
         call("api/sessions/\(face.id)/continue-on", body, timeout: 120)
+    }
+
+    /// Opens a snoozed or closed session. When its account is at its usage limit, Roost moves it to another login of the same
+    /// kind by itself; when only logins of the other kind have room, it asks here.
+    private func openParked(_ face: Face) {
+        // A move copies the conversation and starts Claude again.
+        call("api/sessions/\(face.id)/open", timeout: 120, refused: { [weak self] root in
+            guard let limit = root["limit"] as? [String: Any], let accounts = limit["accounts"] as? [[String: Any]] else { return false }
+            self?.askWhere(face, from: limit["from"] as? String ?? "Its account", accounts: accounts)
+            return true
+        })
+    }
+
+    /// A closed session opens when it wakes, so waking one asks what opening it asks.
+    private func wake(_ face: Face) {
+        if face.parked { openParked(face) } else { post("api/sessions/\(face.id)/wake") }
+    }
+
+    private func askWhere(_ face: Face, from: String, accounts: [[String: Any]]) {
+        NSApp.activate(ignoringOtherApps: true)
+        let ask = NSAlert()
+        ask.messageText = "\(from) is at its usage limit"
+        ask.informativeText = face.accountUnclear
+            ? "Roost cannot tell whether \(from) has a DPA, so it does not move “\(face.title)” by itself."
+            : accounts.contains { $0["unclear"] as? Bool == true }
+            ? "No account that is surely of the same kind (with or without a DPA) can take “\(face.title)” now, so Roost does not move it by itself."
+            : "Only an account \(face.accountDpa ? "without" : "with") a DPA can take “\(face.title)” now, so Roost does not move it by itself."
+        for account in accounts { ask.addButton(withTitle: "Continue on \(Self.label(of: account))…") }
+        ask.addButton(withTitle: "Open on \(from) Anyway")
+        ask.addButton(withTitle: "Cancel")
+        let choice = ask.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        if accounts.indices.contains(choice), let name = accounts[choice]["name"] as? String {
+            continueOn(face, to: name, label: Self.label(of: accounts[choice]), dpa: accounts[choice]["dpa"] as? Bool ?? false)
+        } else if choice == accounts.count {
+            call("api/sessions/\(face.id)/open", ["stay": true])
+        }
     }
 
     /// Marks the folder "DPA required", or takes the mark off. A folder inside a marked one shows the mark it inherits.
@@ -2602,7 +2645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(snoozeForMenu(face, path: path))
         menu.addItem(.separator())
         menu.addItem(ActionItem("Open") { [weak self] in
-            if face.parked { self?.call("\(path)/open") } else { self?.post("\(path)/open") }
+            if face.parked { self?.openParked(face) } else { self?.post("\(path)/open") }
         })
         if face.rcUrl != nil {
             menu.addItem(ActionItem("Open in Browser") { [weak self] in self?.call("\(path)/open", ["via": "browser"]) })
@@ -2628,7 +2671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(ActionItem("Mark as Seen") { [weak self] in self?.post("\(path)/seen") })
         }
         if face.status == "snoozed" {
-            menu.addItem(ActionItem("Wake") { [weak self] in self?.post("\(path)/wake") })
+            menu.addItem(ActionItem("Wake") { [weak self] in self?.wake(face) })
         }
         if face.status == "wip" {
             menu.addItem(ActionItem("Not in Progress") { [weak self] in self?.post(path, ["wip": NSNull()]) })
@@ -2994,7 +3037,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Like post, and says what went wrong: a take-over or a circle change can fail for reasons the user can fix.
-    private func call(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 60, done: @escaping ([String: Any]) -> Void = { _ in }) {
+    private func call(_ path: String, _ body: [String: Any] = [:], timeout: TimeInterval = 60, refused: (([String: Any]) -> Bool)? = nil, done: @escaping ([String: Any]) -> Void = { _ in }) {
         var request = URLRequest(url: serverURL.appendingPathComponent(path), timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -3005,7 +3048,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 self?.appliesNextPoll = true
                 self?.pollFaces()
-                if ok { done(root) } else { self?.tell("Roost could not do that", root["error"] as? String ?? "The Roost server did not answer.") }
+                // `refused` answers true when it told the user itself.
+                if ok { done(root) } else if refused?(root) != true { self?.tell("Roost could not do that", root["error"] as? String ?? "The Roost server did not answer.") }
             }
         }.resume()
     }
