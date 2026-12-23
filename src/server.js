@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
   applyNewOrder,
@@ -27,9 +28,10 @@ import {
 } from './sessions.js';
 import { backFromPark, closedSessions, isSnoozed, MAX_RESUMES, parkCandidates, RESUME_PROMPT, resumeCandidates, resumeQueue, sameOpenSessions, UNTIL_REOPENED } from './park.js';
 import { openStore, validatePatch, validateTopicPatch } from './store.js';
-import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, labelOf, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal, setDefaultLabel } from './accounts.js';
+import { accountList, accountOf, currentProfiles, dpaMark, dpaMarkOf, dpaMarks, labelOf, listProfiles, LOGIN_NAME, PERSONAL, readProfileSessions, refusal, setAccountLabels, setDefaultLabel, writeLoginName } from './accounts.js';
 import { shellChildren, stopSession } from './restart.js';
-import { configDirOf, continuePrompt, copySession, findTranscript, limitHolds, limitMark } from './continue-on.js';
+import { branchedFrom, configDirOf, continuePrompt, copySession, findTranscript, limitHolds, limitMark, tileOfBranch } from './continue-on.js';
+import { shareMemory } from './share.js';
 import { adapterOf, adapters, browserOn, codexOn, desktopOn, ICONS, isHeadless, main, mergeLists, t3On } from './adapters/index.js';
 import { remoteControlUrl } from './adapters/browser.js';
 import { listProcesses, oneLine } from './adapters/shell.js';
@@ -57,6 +59,11 @@ const flashWaiters = new Set();
 
 const store = await openStore(HOME);
 setDefaultLabel(store.state.defaultLabel);
+setAccountLabels(store.state.accountLabels);
+// A label set before Roost wrote login-name, or while it could not.
+listProfiles()
+  .then((profiles) => Promise.all(profiles.filter(({ name, label }) => label !== name).map((profile) => writeLoginName(profile))))
+  .catch((error) => console.error(`accounts: a login-name could not be written: ${error.message}`));
 const CLOUD_TICK_MS = 3000;
 
 // The live sessions of the last list, so a click can reach a session without listing again.
@@ -265,14 +272,14 @@ const moving = new Set();
  * account without one, and a move from an account with a DPA to one without needs `confirmDpaDowngrade: true`.
  */
 async function continueOn(id, body) {
-  const { account, via, start, confirmDpaDowngrade } = body ?? {};
+  const { account, via, start, confirmDpaDowngrade, stayParked } = body ?? {};
   if (via != null) return continueInApp(id, via, start, confirmDpaDowngrade === true);
   if (!SESSION_ID.test(id)) return { status: 404, body: { error: 'Not found' } };
   if (typeof account !== 'string' || !LOGIN_NAME.test(account)) return { status: 400, body: { error: 'Bad account' } };
   if (moving.has(id) || parking.has(id) || resuming.has(id)) return { status: 409, body: { error: 'Roost is closing, opening or moving this session already.' } };
   moving.add(id);
   try {
-    return await moveSession(id, account, confirmDpaDowngrade === true);
+    return await moveSession(id, account, confirmDpaDowngrade === true, stayParked === true);
   } finally {
     moving.delete(id);
   }
@@ -351,7 +358,8 @@ async function briefSince(id, since) {
   return null;
 }
 
-async function moveSession(id, account, confirmed) {
+/** `stayParked`: a snoozed or closed session moves without opening, for `roost move`. */
+async function moveSession(id, account, confirmed, stayParked = false) {
   // The pins as they are now: a login can have moved to another plan.
   const profiles = await listProfiles();
   const target = profiles.find(({ name }) => name === account);
@@ -386,16 +394,28 @@ async function moveSession(id, account, confirmed) {
   } else {
     store.update(id, { parked: { ...parked, resumedAt: Date.now(), attempts: 0 } });
   }
+  const stays = Boolean(parked) && stayParked;
   // It moves to be used: a snooze ends, as with Open.
-  store.update(id, { limit: null, snoozeUntil: null, awakeUntil: ruleSnoozeEnd(saved.snoozeRules, new Date()) });
+  store.update(id, stays ? { limit: null } : { limit: null, snoozeUntil: null, awakeUntil: ruleSnoozeEnd(saved.snoozeRules, new Date()) });
   await store.save();
   const copyError = await copySession(configDirOf(source), configDirOf(target), folder, id).then(() => null, (error) => error);
   if (copyError) {
-    await resumeParked(id);
+    if (stays) store.update(id, { parked });
+    else await resumeParked(id);
+    await store.save();
     cached = null;
-    return { status: 500, body: { error: `Roost could not copy the session to ${target.label} (${copyError.message}), so it resumed it on ${source.label}.` } };
+    return { status: 500, body: { error: `Roost could not copy the session to ${target.label} (${copyError.message}), so it ${stays ? 'stays' : 'resumed it'} on ${source.label}.` } };
   }
-  store.update(id, { parked: { ...store.get(id).parked, account, from, attempts: 0 } });
+  // The folder's memory goes along, as far as the DPA border lets it; without it the session still works.
+  const personal = profiles.find(({ dir }) => !dir);
+  if (target.dir && personal) await shareMemory(personal, target, folder).catch((error) => console.error(`move: memory: ${error.message}`));
+  if (stays) {
+    store.update(id, { parked: { ...parked, account, from }, moved: account });
+    await store.save();
+    cached = null;
+    return { status: 200, body: { ok: true, parked: true } };
+  }
+  store.update(id, { parked: { ...store.get(id).parked, account, from, attempts: 0 }, moved: account });
   await store.save();
   const bounds = await resumeParked(id);
   cached = null;
@@ -417,6 +437,36 @@ async function markLimit(id, body) {
 
 // A click may have resumed the session while it waited in the queue.
 const queueResume = resumeQueue((id) => (resumeCandidates({ [id]: store.get(id) }, new Set(), Date.now()).length ? resumeParked(id) : null));
+
+// A moved session that Claude has not branched within a day of its start goes on under its own id: a later branch is the user's.
+const BRANCH_AFTER_MS = 86_400_000;
+
+/** The tile of a session that Continue On moved goes to the branch Claude Code made of it there. Returns whether one did. */
+async function followBranches(live, liveIds, now) {
+  let changed = false;
+  for (const { id, file } of live) {
+    if (!store.get(id).moved || !(now - file.startedAt > BRANCH_AFTER_MS)) continue;
+    store.update(id, { moved: null });
+    changed = true;
+  }
+  const gone = Object.entries(store.state.sessions).filter(([id, saved]) => saved.moved && !liveIds.has(id) && !parking.has(id));
+  if (!gone.length) return changed;
+  const accounts = new Set(gone.map(([, saved]) => saved.moved));
+  const profiles = await currentProfiles();
+  for (const { id, file } of live) {
+    const profile = file.roostAccount && accounts.has(file.roostAccount) ? profiles.find(({ name }) => name === file.roostAccount) : null;
+    const from = profile ? await branchedFrom(configDirOf(profile), id, file.cwd).catch(() => null) : null;
+    if (!from || from === id || liveIds.has(from) || store.get(from).moved !== file.roostAccount) continue;
+    store.state.sessions[id] = tileOfBranch(store.get(from), store.get(id));
+    delete store.state.sessions[from];
+    lastInTabs.delete(from);
+    for (const bridge of Object.values(store.state.bridges ?? {})) if (bridge.owner === from) bridge.owner = id;
+    const order = store.state.order.filter((one) => one !== id);
+    store.setOrder(order.includes(from) ? order.map((one) => (one === from ? id : one)) : store.state.order);
+    changed = true;
+  }
+  return changed;
+}
 
 async function snapshot() {
   const { live: listed, processes, terminalFailed } = await loadLive();
@@ -454,6 +504,7 @@ async function snapshot() {
     if (old.sessions.length) store.setOrder(store.state.order.filter((id) => !old.sessions.includes(id)));
     changed ||= old.sessions.length + old.bridges.length > 0;
   }
+  if (await followBranches(live, liveIds, now)) changed = true;
   for (const { id, file } of live) {
     const saved = store.get(id);
     if (saved.parked && backFromPark(saved.parked, file)) {
@@ -1003,16 +1054,30 @@ async function setDpaFolder({ path, on }) {
 }
 
 /**
- * The label of the default login (~/.claude) on the tiles and in the menus, kept in state.json as `defaultLabel`. Its id
- * stays `personal` wherever Roost stores or takes an account. Null, or `personal`, takes the label off.
+ * The label of an account on the tiles and in the menus, kept in state.json: `defaultLabel` for the default login
+ * (~/.claude, id `personal`), `accountLabels` by name for the others. The id stays the same wherever Roost stores or takes
+ * an account. Null, or the account's own name, takes the label off.
  */
-async function setDefaultAccountLabel({ label }) {
+async function setAccountLabel({ account, label }) {
   if (label != null && (typeof label !== 'string' || !LOGIN_NAME.test(label))) return { status: 400, body: { error: 'A label has lowercase letters, digits and -, such as work.' } };
-  const taken = label && label !== PERSONAL && (await listProfiles()).some(({ name }) => name === label);
+  const profiles = await listProfiles();
+  if (!profiles.some(({ name }) => name === account)) return { status: 404, body: { error: 'There is no such Claude account on this Mac.' } };
+  const taken = label && profiles.some((other) => other.name !== account && (other.name === label || other.label === label));
   if (taken) return { status: 400, body: { error: `${label} is the name of another account on this Mac.` } };
-  store.state.defaultLabel = label && label !== PERSONAL ? label : null;
+  const saved = label && label !== account ? label : null;
+  if (account === PERSONAL) store.state.defaultLabel = saved;
+  else {
+    const { [account]: _, ...others } = store.state.accountLabels ?? {};
+    store.state.accountLabels = saved ? { ...others, [account]: saved } : others;
+  }
   await store.save();
   setDefaultLabel(store.state.defaultLabel);
+  setAccountLabels(store.state.accountLabels);
+  try {
+    await writeLoginName((await listProfiles()).find(({ name }) => name === account));
+  } catch (error) {
+    return { status: 500, body: { error: `Roost shows the label, but could not write login-name for claude @${label ?? account}: ${error.message}` } };
+  }
   return { status: 200, body: await freshSnapshotAfterWrite() };
 }
 
@@ -1021,6 +1086,13 @@ async function addAccount({ name }) {
   if (typeof name !== 'string' || !LOGIN_NAME.test(name)) return { status: 400, body: { error: 'A name has lowercase letters, digits and -, such as hyre.' } };
   if (!main.login) return { status: 409, body: { error: `Roost runs without Terminal here. Run: claude login ${name}` } };
   flashWindow(await main.login(name));
+  return { status: 200, body: { ok: true } };
+}
+
+/** Opens Terminal with `roost accounts`: the emails and the usage go to the user's own window, never through the server. */
+async function showAccounts() {
+  if (!main.showAccounts) return { status: 409, body: { error: 'Roost runs without Terminal here. Run: roost accounts' } };
+  flashWindow(await main.showAccounts(fileURLToPath(new URL('../bin/roost.js', import.meta.url))));
   return { status: 200, body: { ok: true } };
 }
 
@@ -1155,7 +1227,9 @@ async function handleApi(req, url) {
   if (url.pathname === '/api/start') return startSession(body);
   if (url.pathname === '/api/dpa-folder') return setDpaFolder(body);
   if (url.pathname === '/api/accounts/login') return addAccount(body);
-  if (url.pathname === '/api/accounts/default-label') return setDefaultAccountLabel(body);
+  if (url.pathname === '/api/accounts/show') return showAccounts();
+  if (url.pathname === '/api/accounts/default-label') return setAccountLabel({ account: PERSONAL, label: body.label });
+  if (url.pathname === '/api/accounts/label') return setAccountLabel(body);
   if (url.pathname === '/api/browser') {
     if (typeof body.on !== 'boolean') return { status: 400, body: { error: 'Bad on' } };
     store.state.browser = body.on;

@@ -3,15 +3,16 @@ import { claudeCommand } from '../accounts.js';
 import { oneLine, quote, run, START_ARGS, stuff } from './shell.js';
 
 // One bulk request per property: asking tab by tab takes seconds with a dozen windows.
-const LIST_TABS = `
+export const LIST_TABS = `
 const terminal = Application('Terminal');
 const windows = terminal.windows;
 // frontmost() is false for every window while another app is in front; index 1 is the top window either way.
-const [ids, order, ttys, busy, selected, titles] = [windows.id(), windows.index(), windows.tabs.tty(), windows.tabs.busy(), windows.tabs.selected(), windows.tabs.customTitle()];
+const [ids, order, ttys, busy, running, selected, titles] = [windows.id(), windows.index(), windows.tabs.tty(), windows.tabs.busy(), windows.tabs.processes(), windows.tabs.selected(), windows.tabs.customTitle()];
 const rows = [String(terminal.frontmost())];
 ids.forEach((id, w) => ttys[w].forEach((tty, t) => {
-  // A finished window keeps reporting a tty that a live window may now use.
-  if (busy[w][t]) rows.push([id, t + 1, tty, selected[w][t], order[w] === 1, titles[w][t]].join('\\t'));
+  // A finished window keeps reporting a tty that a live window may now use. A \`screen -r\` viewer that replaced its shell
+  // is not busy either, but Terminal still lists its process.
+  if (busy[w][t] || running[w][t].includes('screen')) rows.push([id, t + 1, tty, selected[w][t], order[w] === 1, titles[w][t]].join('\\t'));
 }));
 rows.join('\\n');
 `;
@@ -31,10 +32,11 @@ on run argv
 end run
 `;
 
+// -d takes the screen over from a viewer that Roost did not find; without it, screen refuses and the window is dead.
 const OPEN_VIEWER = `
 on run argv
   tell application "Terminal"
-    do script ("exec /usr/bin/screen -r " & quoted form of (item 1 of argv))
+    do script ("exec /usr/bin/screen -d -r " & quoted form of (item 1 of argv))
     activate
     return bounds of front window
   end tell
@@ -60,6 +62,18 @@ const RUN_COMMAND = `
 on run argv
   tell application "Terminal"
     do script (item 1 of argv)
+    activate
+    return bounds of front window
+  end tell
+end run
+`;
+
+// The same in a window as wide as the table of accounts, so no line of it wraps.
+const SHOW_ACCOUNTS = `
+on run argv
+  tell application "Terminal"
+    set t to do script (item 1 of argv)
+    if (number of columns of t) < 140 then set number of columns of t to 140
     activate
     return bounds of front window
   end tell
@@ -166,6 +180,12 @@ export function loginCommand(name) {
 /** Opens a new Terminal window that runs `claude login <name>`: claude-team-proxy adds the login, and Roost sees no token. */
 export async function loginClaude(name) {
   const { stdout } = await run('/usr/bin/osascript', ['-e', RUN_COMMAND, loginCommand(name)], { timeout: 5000 });
+  return parseBounds(stdout);
+}
+
+/** Opens a new Terminal window that runs `roost accounts`, from this Roost and its own node, and returns its bounds. */
+export async function showAccounts(cli) {
+  const { stdout } = await run('/usr/bin/osascript', ['-e', SHOW_ACCOUNTS, `clear; ${quote(process.execPath)} ${quote(cli)} accounts`], { timeout: 5000 });
   return parseBounds(stdout);
 }
 

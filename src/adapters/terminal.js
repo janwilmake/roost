@@ -193,6 +193,7 @@ export function createTerminal(app = terminalApp, tmux = createTmux()) {
 
     /** Opens a new Terminal window that runs `claude login <name>`. */
     login: (name) => app.loginClaude(name),
+    showAccounts: (cli) => app.showAccounts(cli),
 
     /** The next list asks Terminal again, for a change Roost made or saw itself. */
     expire() {

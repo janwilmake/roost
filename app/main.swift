@@ -2086,6 +2086,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(wide)
         menu.addItem(ActionItem("Restart All Sessions…") { [weak self] in self?.confirmRestartAll() })
         menu.addItem(ActionItem("Connect to Claude Code…") { [weak self] in self?.connectClaude() })
+        menu.addItem(ActionItem("Show Accounts") { [weak self] in self?.call("api/accounts/show", [:]) })
         menu.addItem(accountsMenu())
         menu.addItem(.separator())
         menu.addItem(circlesMenu(beside: view))
@@ -2356,6 +2357,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let dpa = account["dpa"] as? Bool ?? false
                 menu.addItem(dpaOnly && !dpa ? noDpaItem(label) : menuItem(label, note: dpa ? "DPA" : "") { [weak self] in self?.continueOn(face, to: name, label: label, dpa: dpa) })
             }
+        }
+        // Without the accounts the menu says why: a hidden choice looks like a missing one.
+        if !face.canContinueOn, accounts.count > 1 {
+            let why = NSMenuItem(title: face.account == nil ? "Another Claude account: only for Claude Code sessions" : "Another account: not for a background session", action: nil, keyEquivalent: "")
+            why.isEnabled = false
+            menu.addItem(why)
         }
         let apps = continueApps(face)
         if !apps.isEmpty && !menu.items.isEmpty { menu.addItem(.separator()) }
