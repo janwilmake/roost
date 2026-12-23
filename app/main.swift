@@ -203,6 +203,8 @@ struct Face {
     let account: String?
     let accountLabel: String?
     let accountDpa: Bool
+    /// The account has no DPA as far as Roost can tell, but may have one: a move out of it asks like one out of a DPA.
+    let accountUnclear: Bool
     /// The tile shows its account once the Mac has more than one.
     var showsAccount: Bool
     /// A Claude Code session that Roost can end and resume on another account: Continue On.
@@ -273,6 +275,7 @@ struct Face {
         self.account = account?["name"] as? String
         accountLabel = account?["label"] as? String ?? self.account
         accountDpa = account?["dpa"] as? Bool ?? false
+        accountUnclear = account?["unclear"] as? Bool ?? false
         showsAccount = json["showsAccount"] as? Bool ?? false
         canContinueOn = json["canContinueOn"] as? Bool ?? false
         via = json["via"] as? String
@@ -291,7 +294,7 @@ struct Face {
 
     var dueThisWeek: [Deadline] { deadlines.filter { thisWeek().contains(Date(timeIntervalSince1970: $0.at / 1000)) } }
 
-    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountLabel ?? "")|\(accountDpa)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")|\(limitMovedFrom ?? "")|\(canSend)|\(briefAt ?? 0)|\(briefCurrent)" }
+    var signature: String { "\(id)|\(status)|\(emoji)|\(title)|\(since ?? 0)|\(topic ?? "")|\(photo?.hashValue ?? 0)|\(color?.description ?? "")|\(notes.hashValue)|\(waiting)|\(team)|\(wip ?? "")|\(front ?? "")|\(deadline ?? 0)|\(owner?.initials ?? "")\(owner?.photo?.hashValue ?? 0)|\(waitingOthers)|\(share)|\(suggestions.count)|\(handoffState ?? "")|\(takeoverState ?? "")|\(rcUrl ?? "")|\(rcOff ?? "")|\(rcCanStart)|\(account ?? "")|\(accountLabel ?? "")|\(accountDpa)|\(accountUnclear)|\(showsAccount)|\(canContinueOn)|\(limited)|\(limitResets ?? "")|\(limitMovedFrom ?? "")|\(canSend)|\(briefAt ?? 0)|\(briefCurrent)" }
 
     var image: NSImage? {
         guard let base64 = photo?.split(separator: ",").last, let data = Data(base64Encoded: String(base64)) else { return nil }
@@ -2280,7 +2283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let short = face.title.count > 60 ? String(face.title.prefix(59)) + "…" : face.title
                 let entry = menuItem(short, note: face.snoozeNote) {}
                 let actions = NSMenu()
-                actions.addItem(ActionItem("Wake") { [weak self] in self?.post("api/sessions/\(face.id)/wake") })
+                actions.addItem(ActionItem("Wake") { [weak self] in self?.wake(face) })
                 actions.addItem(ActionItem("Open") { [weak self] in self?.openParked(face) })
                 entry.submenu = actions
                 submenu.addItem(entry)
@@ -2428,11 +2431,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ask.addButton(withTitle: "Cancel")
         guard ask.runModal() == .alertFirstButtonReturn else { return }
         var body: [String: Any] = ["account": account]
-        if face.accountDpa && !dpa {
+        if (face.accountDpa || face.accountUnclear) && !dpa {
             let warn = NSAlert()
             warn.alertStyle = .warning
             warn.messageText = "Move this conversation out of an account with a DPA?"
-            warn.informativeText = "“\(face.title)” moves from \(from), which has a DPA (Team or Enterprise), to \(label), which has none (Consumer Terms). Its conversation, with the files Claude read in it, is copied to \(label) and sent with \(label)'s login from now on. Do this only when it holds no customer data."
+            warn.informativeText = "“\(face.title)” moves from \(from), which \(face.accountDpa ? "has" : "may have") a DPA (Team or Enterprise), to \(label), which has none (Consumer Terms). Its conversation, with the files Claude read in it, is copied to \(label) and sent with \(label)'s login from now on. Do this only when it holds no customer data."
             // Cancel is the default: the move takes a click of its own.
             warn.addButton(withTitle: "Cancel")
             warn.addButton(withTitle: "Move to \(label)")
@@ -2454,13 +2457,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
     }
 
+    /// A closed session opens when it wakes, so waking one asks what opening it asks.
+    private func wake(_ face: Face) {
+        if face.parked { openParked(face) } else { post("api/sessions/\(face.id)/wake") }
+    }
+
     private func askWhere(_ face: Face, from: String, accounts: [[String: Any]]) {
         NSApp.activate(ignoringOtherApps: true)
         let ask = NSAlert()
         ask.messageText = "\(from) is at its usage limit"
-        ask.informativeText = face.accountDpa
-            ? "Only an account without a DPA can take “\(face.title)” now, so Roost does not move it by itself."
-            : "Only an account with a DPA (Team or Enterprise) can take “\(face.title)” now, so Roost does not move it by itself."
+        ask.informativeText = face.accountUnclear
+            ? "Roost cannot tell whether \(from) has a DPA, so it does not move “\(face.title)” by itself."
+            : "Only an account \(face.accountDpa ? "without" : "with") a DPA can take “\(face.title)” now, so Roost does not move it by itself."
         for account in accounts { ask.addButton(withTitle: "Continue on \(Self.label(of: account))…") }
         ask.addButton(withTitle: "Open on \(from) Anyway")
         ask.addButton(withTitle: "Cancel")
@@ -2661,7 +2669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(ActionItem("Mark as Seen") { [weak self] in self?.post("\(path)/seen") })
         }
         if face.status == "snoozed" {
-            menu.addItem(ActionItem("Wake") { [weak self] in self?.post("\(path)/wake") })
+            menu.addItem(ActionItem("Wake") { [weak self] in self?.wake(face) })
         }
         if face.status == "wip" {
             menu.addItem(ActionItem("Not in Progress") { [weak self] in self?.post(path, ["wip": NSNull()]) })

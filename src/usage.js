@@ -45,11 +45,16 @@ function askClaude(profile) {
   });
 }
 
+// The last question for each login: callers share a running one, and one that failed is not asked again within FRESH_MS.
+const asked = new Map();
+
 /** The usage of a profile, asked again when the saved one is over a minute old. When that fails, the saved one. */
 export async function usageOf(profile, home) {
   const saved = await savedUsage(profile, home);
   if (saved && Date.now() - saved.at < FRESH_MS) return saved;
-  await askClaude(profile);
+  const last = asked.get(profile.name);
+  if (!last || Date.now() - last.at >= FRESH_MS) asked.set(profile.name, { at: Date.now(), answer: askClaude(profile) });
+  await asked.get(profile.name).answer;
   return savedUsage(profile, home);
 }
 

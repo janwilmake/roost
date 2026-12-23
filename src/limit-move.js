@@ -22,17 +22,23 @@ export const surelyFree = (usage, now) => Boolean(usage) && now - usage.at < KNO
 /** How full a login is: the fuller of its limits, without those that have reset since. */
 const fullness = (usage, now) => Math.max(0, ...limitsOf(usage).filter(({ resetsAt }) => !(resetsAt <= now)).map(({ percent }) => percent));
 
+/** Both have a DPA, or both have none. A login whose plan is unclear is of no kind: it may have one. */
+const sameKind = (a, b) => !a.unclear && !b.unclear && Boolean(a.dpa) === Boolean(b.dpa);
+
 /**
- * Where a session goes whose account `from` is at its limit. `others` are the logins its folder takes, each { profile,
- * usage }. One of the same kind with room: `{ move }`, the one with the most room, then the first in the list. Only of the
- * other kind: `{ ask: [profile...] }`. Null: no login has room, and it comes back on its own account.
+ * Where a session goes whose account `from` is at its limit until `until`. `others` are the logins its folder takes, each
+ * { profile, usage }. One of the same kind with room: `{ move }`, the one with the most room, then the first in the list.
+ * Only others with room: `{ ask: [profile...], retry }`, where `retry` is the first moment that its own account or one of
+ * the same kind has room again. Null: no login has room, and it comes back on its own account.
  */
-export function placeFor(from, others, now) {
-  const free = others
-    .filter(({ profile, usage }) => profile.name !== from.name && usage && now - usage.at < KNOWN_MS && limitUntil(usage, now) === null)
+export function placeFor(from, until, others, now) {
+  const known = others.filter(({ profile, usage }) => profile.name !== from.name && usage && now - usage.at < KNOWN_MS);
+  const free = known
+    .filter(({ usage }) => limitUntil(usage, now) === null)
     .sort((a, b) => fullness(a.usage, now) - fullness(b.usage, now))
     .map(({ profile }) => profile);
-  const same = free.find(({ dpa }) => Boolean(dpa) === Boolean(from.dpa));
+  const same = free.find((profile) => sameKind(profile, from));
   if (same) return { move: same };
-  return free.length ? { ask: free } : null;
+  if (!free.length) return null;
+  return { ask: free, retry: Math.min(until, ...known.filter(({ profile }) => sameKind(profile, from)).map(({ usage }) => limitUntil(usage, now))) };
 }

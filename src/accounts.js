@@ -130,19 +130,24 @@ export async function readEmail(profile, home) {
   return typeof email === 'string' && /^[^\s\p{C}]+@[^\s\p{C}]+$/u.test(email) ? email : null;
 }
 
-/** The plan of a login from its pin and its .claude.json: { org, plan, dpa }, both from the same one. */
+/**
+ * The plan of a login from its pin and its .claude.json: { org, plan, dpa }, both from the same one, and `unclear` when it
+ * has no DPA as far as Roost can tell but may have one: no plan is known, or one of the two says Team or Enterprise. Such
+ * a login takes no session that needs a DPA, and none leaves it as if it had none.
+ */
 function planOf(pin, oauth) {
   // The plan shown is .claude.json's, else the pin's. A DPA only when every source that names a plan says Team or
   // Enterprise: a guard fails closed, so a pin and a .claude.json that disagree give none.
   const source = oauth?.plan ? oauth : (pin ?? oauth);
   const plans = [pin?.plan, oauth?.plan].filter(Boolean);
-  return { org: source?.org ?? null, plan: source?.plan ?? null, dpa: plans.length > 0 && plans.every((plan) => DPA_PLANS.has(plan)) };
+  const dpa = plans.length > 0 && plans.every((plan) => DPA_PLANS.has(plan));
+  return { org: source?.org ?? null, plan: source?.plan ?? null, dpa, unclear: !dpa && (plans.length === 0 || plans.some((plan) => DPA_PLANS.has(plan))) };
 }
 
 const isFolder = (path) => stat(path).then((info) => info.isDirectory(), () => false);
 
 /**
- * Every profile: { name, label, dir, sessions, org, plan, dpa }. Personal comes first, and its `dir` is null: it starts
+ * Every profile: { name, label, dir, sessions, org, plan, dpa, unclear }. Personal comes first, and its `dir` is null: it starts
  * without CLAUDE_CONFIG_DIR. A profile shows under its own name while its label is another profile's name or label.
  */
 export async function listProfiles({ home = profilesHome(), personalSessions = process.env.ROOST_SESSIONS_DIR || null } = {}) {
@@ -223,11 +228,11 @@ export async function readProfileSessions(profiles) {
 /** The name a person sees for an account: its label, else its name. */
 export const labelOf = (name, profiles) => profiles.find((candidate) => candidate.name === name)?.label ?? name;
 
-/** What a tile shows of its account: { name, label, dpa }, or null for a session of no profile, such as a browser tab. */
+/** What a tile shows of its account: { name, label, dpa }, with `unclear` when it may have a DPA all the same, or null for a session of no profile, such as a browser tab. */
 export function accountOf(name, profiles) {
   if (!name) return null;
   const profile = profiles.find((candidate) => candidate.name === name);
-  return { name, label: profile?.label ?? name, dpa: Boolean(profile?.dpa) };
+  return { name, label: profile?.label ?? name, dpa: Boolean(profile?.dpa), ...(profile?.unclear ? { unclear: true } : {}) };
 }
 
 /** What the menu lists of each profile: the short organisation id and the plan, never more. */

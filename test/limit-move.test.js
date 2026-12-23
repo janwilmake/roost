@@ -1,5 +1,5 @@
 // The right account when a snoozed session comes back: its own, unless that account is at its usage limit. Each test runs
-// a headless server on a spare port against a temporary home with fake profiles: personal (no plan, so no DPA), max and
+// a headless server on a spare port against a temporary home with fake profiles: personal and max and
 // max2 (Max), team and team2 (Team, with a DPA). Each has a saved usage, as Claude Code keeps it; a headless server asks for
 // no new one. Parked sessions are made up in state.json. A fake `screen` first on PATH records what the server would
 // start, so no Claude starts.
@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { projectFolder } from '../src/continue-on.js';
+import { usageOf } from '../src/usage.js';
 import { KNOWN_MS, limitUntil, placeFor, surelyFree } from '../src/limit-move.js';
 
 const CLAUDE_ON = fileURLToPath(new URL('../bin/claude-on.sh', import.meta.url));
@@ -36,7 +37,7 @@ const freePort = () =>
  * each with a transcript in its account), `usage` (account -> [five-hour %, week %, age in ms], or null for none; 10% when
  * left out) and `dpaFolder`, whether the customer folder requires a DPA.
  */
-async function roost({ parked = [], usage = {}, dpaFolder = false } = {}) {
+async function roost({ parked = [], usage = {}, plans = {}, dpaFolder = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'roost-limit-'));
   const home = join(dir, 'home');
   const work = join(dir, 'work');
@@ -50,7 +51,9 @@ async function roost({ parked = [], usage = {}, dpaFolder = false } = {}) {
   for (const name of ['personal', ...Object.keys(PINS)]) {
     const [session, week, age = 0] = usage[name] === undefined ? [10, 10] : (usage[name] ?? []);
     const cached = { fetchedAtMs: Date.now() - age, utilization: { five_hour: { utilization: session, resets_at: SESSION_RESET }, seven_day: { utilization: week, resets_at: WEEK_RESET } } };
-    writeFileSync(name === 'personal' ? join(home, '.claude.json') : join(configOf(name), '.claude.json'), JSON.stringify(usage[name] === null ? {} : { cachedUsageUtilization: cached }));
+    // `plans`: account -> the organizationType its .claude.json names; the default login has no pin, so it names Max.
+    const type = name in plans ? plans[name] : name === 'personal' ? 'claude_max' : null;
+    writeFileSync(name === 'personal' ? join(home, '.claude.json') : join(configOf(name), '.claude.json'), JSON.stringify({ ...(type ? { oauthAccount: { organizationType: type, organizationUuid: `org-${name}` } } : {}), ...(usage[name] === null ? {} : { cachedUsageUtilization: cached }) }));
   }
   const sessions = {};
   const transcriptOf = (name, id, cwd = work) => join(configOf(name), 'projects', projectFolder(cwd), `${id}.jsonl`);
@@ -263,7 +266,66 @@ test('a limit that has reset counts as room, and a tie goes to the first in the 
   const now = 1000;
   const login = (name, percent, resetsAt = 5000) => ({ profile: { name, dpa: false }, usage: { at: now, session: { percent, resetsAt }, week: null } });
   const from = { name: 'max', dpa: false };
-  assert.equal(placeFor(from, [login('a', 10), login('b', 100, 500)], now).move.name, 'b');
-  assert.equal(placeFor(from, [login('a', 10), login('b', 10)], now).move.name, 'a');
-  assert.equal(placeFor(from, [login('max', 1)], now), null);
+  assert.equal(placeFor(from, 9000, [login('a', 10), login('b', 100, 500)], now).move.name, 'b');
+  assert.equal(placeFor(from, 9000, [login('a', 10), login('b', 10)], now).move.name, 'a');
+  assert.equal(placeFor(from, 9000, [login('max', 1)], now), null);
+});
+
+test('when Roost asks, it tries again at the first reset of an account of the same kind', () => {
+  const now = 1000;
+  const login = (name, dpa, percent, resetsAt) => ({ profile: { name, dpa }, usage: { at: now, session: { percent, resetsAt }, week: null } });
+  const from = { name: 'max', dpa: false };
+  const place = (others) => placeFor(from, 9000, others, now);
+  assert.equal(place([login('max2', false, 100, 4000), login('team', true, 1, 5000)]).retry, 4000);
+  assert.equal(place([login('team2', true, 100, 2000), login('team', true, 1, 5000)]).retry, 9000);
+});
+
+test('a login whose plan is unclear may have a DPA: Roost moves nothing out of it by itself, nor without a question', () =>
+  withRoost({ parked: [{ id: ID(1), account: 'team', snoozeUntil: UNTIL_REOPENED }], usage: { team: [100, 1] }, plans: { team: 'claude_max' } }, async (r) => {
+    const open = await r.api(`/api/sessions/${ID(1)}/open`, {});
+    assert.equal(open.status, 409);
+    assert.equal(open.body.limit.accounts.length, 4);
+    const move = await r.api(`/api/sessions/${ID(1)}/continue-on`, { account: 'max' });
+    assert.equal(move.status, 409);
+    assert.equal(move.body.confirm, 'dpa');
+    assert.deepEqual(r.started(), []);
+  }));
+
+test('clicks while the strip polls all get the question, and the snooze stays "until I reopen"', () =>
+  withRoost({ parked: [{ id: ID(2), account: 'max', snoozeUntil: UNTIL_REOPENED }], usage: { max: [100, 1], max2: [100, 1], personal: [100, 1] } }, async (r) => {
+    let polling = true;
+    const polls = Promise.all(
+      [1, 2, 3].map(async () => {
+        while (polling) await r.api('/api/sessions?fresh');
+      }),
+    );
+    try {
+      for (let click = 0; click < 20; click += 1) assert.equal((await r.api(`/api/sessions/${ID(2)}/open`, {})).status, 409);
+    } finally {
+      polling = false;
+      await polls;
+    }
+    const { body } = await r.api('/api/sessions?fresh');
+    assert.equal(tile(body, ID(2)).snoozeUntil, UNTIL_REOPENED);
+    assert.deepEqual(r.started(), []);
+    // Open Anyway opens it, also at the same time as a click.
+    await Promise.all([r.api(`/api/sessions/${ID(2)}/open`, {}), r.api(`/api/sessions/${ID(2)}/open`, { stay: true })]);
+    assert.deepEqual(await r.startedWhen((commands) => commands.length > 0), [r.resumeOn('max', ID(2))]);
+  }));
+
+test('callers share one question to Claude Code, and one that failed is not asked again at once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'roost-ask-'));
+  const { PATH } = process.env;
+  try {
+    writeFileSync(join(dir, 'claude'), `#!/bin/sh\necho asked >> '${join(dir, 'calls')}'\nexit 1\n`);
+    chmodSync(join(dir, 'claude'), 0o755);
+    process.env.PATH = `${dir}:${PATH}`;
+    const profile = { name: 'personal', dir: null };
+    assert.deepEqual(await Promise.all([usageOf(profile, dir), usageOf(profile, dir)]), [null, null]);
+    assert.equal(await usageOf(profile, dir), null);
+    assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'asked\n');
+  } finally {
+    process.env.PATH = PATH;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
