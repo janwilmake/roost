@@ -5,10 +5,11 @@
 //
 // A login's plan comes from `login-pin` ("<organisation id> <plan>", written by `claude login <name>`) and from
 // `oauthAccount.organizationType` in its `.claude.json` (`~/.claude.json` for the default login). Of `.claude.json` Roost
-// keeps only that and `organizationUuid`, and it never opens the Keychain or `.credentials*`. Team and Enterprise fall
-// under Anthropic's Commercial Terms, so a DPA applies; Pro and Max fall under the Consumer Terms.
+// keeps only that and `organizationUuid`; the email and the usage are read for `roost accounts` alone (readClaudeJson) and
+// are in no answer of the server. It never opens the Keychain or `.credentials*`. Team and Enterprise fall
+// under Anthropic's Commercial Terms, so a DPA applies; Pro and Max fall under the Consumer Terms, and so does Ultra.
 import { constants as fsConstants } from 'node:fs';
-import { copyFile, lstat, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,9 +26,13 @@ const CACHE_MS = 5000;
 // .claude.json holds a session history too, so it can be several MB; a bigger one counts as unknown.
 const MAX_CLAUDE_JSON = 20 * 1024 * 1024;
 const PLAN_OF_ORG_TYPE = { claude_team: 'team', claude_enterprise: 'enterprise', claude_max: 'max', claude_pro: 'pro' };
+// Max 20x is called Ultra since November 2026, and its organizationType is still claude_max.
+const isUltra = ({ planDisplayName, organizationRateLimitTier }) => planDisplayName === 'Ultra' || organizationRateLimitTier === 'default_claude_max_20x';
 
 // The label of the default login: setDefaultLabel sets it.
 let defaultLabel = null;
+// The labels of the named logins, by name: setAccountLabels sets them.
+let accountLabels = {};
 
 /**
  * The home folder whose profiles Roost reads: ROOST_PROFILES_DIR, for a test. A test that names only its own sessions
@@ -68,7 +73,7 @@ async function readPin(folder) {
 const oauthCache = new Map();
 /**
  * { org, plan } from `oauthAccount` in a .claude.json, or null: a file that is not there, no regular file, too big or no
- * JSON is unknown. It reads no more than the size it found first. Only organizationType and organizationUuid leave this
+ * JSON is unknown. It reads no more than the size it found first. Only the plan and organizationUuid leave this
  * function; nothing else of the file is kept. A file that is no JSON is read again next time: Claude Code may have been
  * writing it.
  */
@@ -83,14 +88,16 @@ export async function readOauthPlan(file) {
       oauthCache.set(file, { ino, size, mtimeMs, result: null });
       return null;
     }
-    let type, uuid;
+    let type, uuid, ultra;
     try {
       const { buffer, bytesRead } = await handle.read(Buffer.alloc(size), 0, size, 0);
-      ({ organizationType: type, organizationUuid: uuid } = JSON.parse(buffer.toString('utf8', 0, bytesRead))?.oauthAccount ?? {});
+      const account = JSON.parse(buffer.toString('utf8', 0, bytesRead))?.oauthAccount ?? {};
+      ({ organizationType: type, organizationUuid: uuid } = account);
+      ultra = type === 'claude_max' && isUltra(account);
     } catch {
       return null;
     }
-    const plan = Object.hasOwn(PLAN_OF_ORG_TYPE, type) ? PLAN_OF_ORG_TYPE[type] : null;
+    const plan = ultra ? 'ultra' : Object.hasOwn(PLAN_OF_ORG_TYPE, type) ? PLAN_OF_ORG_TYPE[type] : null;
     const org = typeof uuid === 'string' ? uuid : null;
     const result = plan || org ? { org, plan } : null;
     oauthCache.set(file, { ino, size, mtimeMs, result });
@@ -98,6 +105,29 @@ export async function readOauthPlan(file) {
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * A profile's whole .claude.json, or null. Only `roost accounts` calls it, for the email and the usage it prints in the
+ * user's own terminal: the server never does, so no answer or circle holds them.
+ */
+export async function readClaudeJson({ dir }, home = profilesHome()) {
+  if (!dir && !home) return null;
+  const { handle, info } = (await openFile(join(dir ?? home, '.claude.json'))) ?? {};
+  if (!handle) return null;
+  try {
+    return info.size > MAX_CLAUDE_JSON ? null : JSON.parse(await handle.readFile('utf8'));
+  } catch {
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The email of a profile's login, or null. It goes to a terminal: no spaces or control characters. */
+export async function readEmail(profile, home) {
+  const email = (await readClaudeJson(profile, home))?.oauthAccount?.emailAddress;
+  return typeof email === 'string' && /^[^\s\p{C}]+@[^\s\p{C}]+$/u.test(email) ? email : null;
 }
 
 /** The plan of a login from its pin and its .claude.json: { org, plan, dpa }, both from the same one. */
@@ -113,7 +143,7 @@ const isFolder = (path) => stat(path).then((info) => info.isDirectory(), () => f
 
 /**
  * Every profile: { name, label, dir, sessions, org, plan, dpa }. Personal comes first, and its `dir` is null: it starts
- * without CLAUDE_CONFIG_DIR. Its label is `personal` while another profile has the name it was given.
+ * without CLAUDE_CONFIG_DIR. A profile shows under its own name while its label is another profile's name or label.
  */
 export async function listProfiles({ home = profilesHome(), personalSessions = process.env.ROOST_SESSIONS_DIR || null } = {}) {
   const sessions = personalSessions ?? join(home ?? homedir(), '.claude', 'sessions');
@@ -130,8 +160,16 @@ export async function listProfiles({ home = profilesHome(), personalSessions = p
     }),
   );
   const others = found.filter(Boolean);
-  if (others.some(({ name }) => name === personal.label)) personal.label = PERSONAL;
-  return [personal, ...others];
+  const profiles = [personal, ...others];
+  for (const profile of others) if (Object.hasOwn(accountLabels, profile.name)) profile.label = accountLabels[profile.name];
+  // Every name counts as taken, so no two profiles ever show the same.
+  const taken = new Set(profiles.map(({ name }) => name));
+  for (const profile of profiles) {
+    if (profile.label === profile.name) continue;
+    if (taken.has(profile.label)) profile.label = profile.name;
+    else taken.add(profile.label);
+  }
+  return profiles;
 }
 
 let cache = { at: 0, profiles: null };
@@ -145,6 +183,27 @@ export function currentProfiles() {
 export function setDefaultLabel(label) {
   defaultLabel = typeof label === 'string' && LOGIN_NAME.test(label) ? label : null;
   cache = { at: 0, profiles: null };
+}
+
+/** The labels the strip shows for the named logins (state.json `accountLabels`, by name); their ids stay their names. */
+export function setAccountLabels(labels) {
+  accountLabels = isObject(labels) ? Object.fromEntries(Object.entries(labels).filter(([, label]) => typeof label === 'string' && LOGIN_NAME.test(label))) : {};
+  cache = { at: 0, profiles: null };
+}
+
+/**
+ * Puts an account's label in `login-name` in its folder, where claude-team-proxy reads it: `claude @<label>` then starts
+ * that login. An account without a label gets no such file. The folder keeps its name: the login in the Keychain belongs
+ * to its path.
+ */
+export async function writeLoginName({ name, label, dir }, home = profilesHome()) {
+  if (!dir && !home) return;
+  const file = join(dir ?? join(home, '.claude'), 'login-name');
+  if (label === name) return rm(file, { force: true });
+  if ((await readFile(file, 'utf8').catch(() => null)) === `${label}\n`) return;
+  const temporary = `${file}.${process.pid}.tmp`;
+  await writeFile(temporary, `${label}\n`, { mode: 0o600 });
+  await rename(temporary, file);
 }
 
 /**
@@ -161,7 +220,7 @@ export async function readProfileSessions(profiles) {
   return lists.flat();
 }
 
-/** The name a person sees for an account: the label of the default login, else its name. */
+/** The name a person sees for an account: its label, else its name. */
 export const labelOf = (name, profiles) => profiles.find((candidate) => candidate.name === name)?.label ?? name;
 
 /** What a tile shows of its account: { name, label, dpa }, or null for a session of no profile, such as a browser tab. */
@@ -235,7 +294,7 @@ const isRoostHook = (hook) => /picture-hook\.sh/.test(hook?.command ?? '');
  * settings. A file that is no JSON, or whose hooks are not in the shape Claude Code reads, throws: Roost never writes
  * over it.
  */
-async function readSettings(dir) {
+export async function readSettings(dir) {
   const path = join(dir, 'settings.json');
   const file = await realpath(path).catch(async () => {
     // A symlink to nothing: a write would put a file in its place.
@@ -258,14 +317,14 @@ async function readSettings(dir) {
 }
 
 /** Writes settings.json in one step: a temporary file next to it, then a rename. */
-async function writeSettings(file, settings) {
+export async function writeSettings(file, settings) {
   const temporary = `${file}.${process.pid}.tmp`;
   await writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
   await rename(temporary, file);
 }
 
 /** Runs `change` on each profile but personal's, and says per profile what it did, or why it failed: { text, failed }. */
-async function eachProfile(profiles, change) {
+export async function eachProfile(profiles, change) {
   const done = [];
   for (const profile of profiles.filter(({ dir }) => dir)) {
     done.push(await change(profile).then((text) => ({ text: `${profile.name}: ${text}` }), (error) => ({ text: `${profile.name}: ${error.message}`, failed: true })));

@@ -7,7 +7,7 @@
 // The limit: Claude Code runs the StopFailure hook with `error: "rate_limit"` when a turn ends on a usage limit. Roost's
 // hook posts it here, and the tile shows it until the session works again.
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 /** A profile's config folder: its own, or for personal the folder its sessions folder is in (~/.claude). */
@@ -33,14 +33,22 @@ export async function findTranscript(configDir, id, cwd) {
   return null;
 }
 
-/** Copies a folder of plain files and folders. A link, or anything else, stops the copy: Roost reads nothing outside the profile. */
-async function copyTree(source, target) {
+/**
+ * Copies a folder of plain files and folders. Claude Code links the subagents of an earlier session into one that went to
+ * the background: a link to a file in the same projects/ folder (`within`, a real path) is copied as that file. Any other
+ * link, or anything else, stops the copy: Roost reads nothing outside the profile.
+ */
+async function copyTree(source, target, within) {
   await mkdir(target, { mode: 0o700 });
   for (const entry of await readdir(source, { withFileTypes: true })) {
     const [from, to] = [join(source, entry.name), join(target, entry.name)];
-    if (entry.isDirectory()) await copyTree(from, to);
+    if (entry.isDirectory()) await copyTree(from, to, within);
     else if (entry.isFile()) await copyFile(from, to, constants.COPYFILE_EXCL);
-    else throw new Error(`${from} is a link or no plain file`);
+    else {
+      const real = entry.isSymbolicLink() ? await realpath(from).catch(() => null) : null;
+      if (!real?.startsWith(`${within}/`) || (await kindOf(real)) !== 'file') throw new Error(`${from} is a link or no plain file`);
+      await copyFile(real, to, constants.COPYFILE_EXCL);
+    }
   }
 }
 
@@ -65,6 +73,7 @@ export async function copySession(from, to, folder, id) {
     if (kind === 'folder') folders.push(part);
     else if (kind !== null) throw new Error(`${join(from, part)} is a link or no folder`);
   }
+  const within = await realpath(join(from, 'projects', folder));
   const temporary = (part) => join(to, dirname(part), `.${basename(part)}.roost-${process.pid}`);
   const parts = [...folders, transcript];
   try {
@@ -72,7 +81,7 @@ export async function copySession(from, to, folder, id) {
       await mkdir(join(to, dirname(part)), { recursive: true, mode: 0o700 });
       await rm(temporary(part), { recursive: true, force: true });
     }
-    for (const part of folders) await copyTree(join(from, part), temporary(part));
+    for (const part of folders) await copyTree(join(from, part), temporary(part), within);
     await copyFile(join(from, transcript), temporary(transcript), constants.COPYFILE_EXCL);
     // Claude Code reads a session only through its transcript, so that comes last. A rename replaces a file, not a folder.
     for (const part of folders) {
@@ -84,6 +93,42 @@ export async function copySession(from, to, folder, id) {
     // Only what this copy left under its temporary names: the transcript's and each folder's.
     for (const part of parts) await rm(temporary(part), { recursive: true, force: true });
   }
+}
+
+// Claude Code writes what a branch takes over first, each line with the session it comes from.
+const BRANCH_HEAD = 512 * 1024;
+
+/**
+ * The session that this one is a branch of, or null. On another account Claude Code goes on in a branch of the moved
+ * session: the same conversation, under a new id.
+ */
+export async function branchedFrom(configDir, id, cwd) {
+  const folder = await findTranscript(configDir, id, cwd);
+  if (!folder) return null;
+  const handle = await open(join(configDir, 'projects', folder, `${id}.jsonl`), constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null);
+  if (!handle) return null;
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(BRANCH_HEAD), 0, BRANCH_HEAD, 0);
+    for (const line of buffer.toString('utf8', 0, bytesRead).split('\n')) {
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (SESSION_ID.test(entry?.forkedFrom?.sessionId ?? '')) return entry.forkedFrom.sessionId;
+    }
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The tile of a moved session for the branch it goes on in: all it had, with the notes the branch wrote since. */
+export function tileOfBranch(moved, branch) {
+  const { parked, snoozeUntil, moved: mark, publishedPid, ...kept } = moved;
+  const own = Object.fromEntries(Object.entries(branch).filter(([key, value]) => value != null && (['notes', 'notesAt', 'brief', 'lastSeenAt', 'publishedPid', 'wip', 'wipAt', 'wipBase', 'wipEndAt'].includes(key) || kept[key] == null)));
+  return { ...kept, ...own };
 }
 
 /** What the resumed session hears when it had work running: a stop ends it. */

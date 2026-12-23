@@ -650,6 +650,8 @@ test('the app of a sign-in comes from its client: claude.ai as the return addres
   for (const redirect of [GROK_APP_REDIRECT, 'https://cursor.com/grok-build/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback', 'https://grok.com/connectors-oauth-exchange-code/']) {
     assert.equal(appOf('An app', redirect), 'grokbot', redirect);
   }
+  // What Grok Bot 1.14 registers.
+  assert.equal(appOf('Cursor', 'https://www.cursor.com/agents/mcp/oauth/callback'), 'grokbot');
   for (const name of ['Grok Bot', 'grok bot', 'GrokBot', 'Grok', 'Grok Build', '  Grok Bot  ']) {
     for (const redirect of ['http://localhost:8787/callback', 'http://127.0.0.1:8787/callback', 'http://[::1]:8787/callback']) assert.equal(appOf(name, redirect), 'grokbot', `${name} ${redirect}`);
   }
@@ -662,7 +664,8 @@ test('the app of a sign-in comes from its client: claude.ai as the return addres
     ['Grok Bot', 'GROKBOT://mcp/oauth/callback'],
 
     ['Claude Code', 'http://localhost:51234/callback'],
-    ['Cursor', 'https://www.cursor.com/agents/mcp/oauth/callback'],
+    ['Cursor', 'http://localhost:8787/callback'],
+    ['Cursor', 'https://www.cursor.com/agents/mcp/oauth/callback?x=1'],
     ['Not Grok Bot', 'http://localhost:8787/callback'],
     ['Grok Bot 2', 'http://localhost:8787/callback'],
     ['An app', 'https://cursor.com/grok-build/mcp/oauth/callback?x=1'],

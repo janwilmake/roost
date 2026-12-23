@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { parseProcesses } from '../src/sessions.js';
 import { createTerminal, locate } from '../src/adapters/terminal.js';
 import * as terminalApp from '../src/adapters/terminal-app.js';
-import { cleanTitle, parseBounds, parseTabs, workingTabCount } from '../src/adapters/terminal-app.js';
+import { cleanTitle, LIST_TABS, parseBounds, parseTabs, workingTabCount } from '../src/adapters/terminal-app.js';
 import { screen } from '../src/adapters/screen.js';
 import { mergeLists } from '../src/adapters/index.js';
 import { restartTargets } from '../src/restart.js';
@@ -35,6 +36,26 @@ test('parseTabs reads the AppleScript output', () => {
   assert.deepEqual(tabs, [{ windowId: 42, index: 1, tty: 'ttys005', selected: true, windowFront: false, title: 'Hello' }]);
 });
 
+test('the tab list keeps a screen viewer that Terminal calls not busy, and drops a finished window on the same tty', () => {
+  const windows = [
+    { id: 1, tty: '/dev/ttys005', busy: true, processes: ['login', '-zsh', 'claude'] },
+    { id: 2, tty: '/dev/ttys007', busy: false, processes: ['login', 'screen'] },
+    { id: 3, tty: '/dev/ttys007', busy: false, processes: [] },
+    { id: 4, tty: '/dev/ttys008', busy: false, processes: ['login', '-zsh'] },
+  ];
+  const perTab = (read) => () => windows.map((window) => [read(window)]);
+  const terminal = {
+    frontmost: () => true,
+    windows: {
+      id: () => windows.map(({ id }) => id),
+      index: () => windows.map((_, index) => index + 1),
+      tabs: { tty: perTab(({ tty }) => tty), busy: perTab(({ busy }) => busy), processes: perTab(({ processes }) => processes), selected: perTab(() => true), customTitle: perTab(() => 'x') },
+    },
+  };
+  const { tabs } = parseTabs(runInNewContext(LIST_TABS, { Application: () => terminal }));
+  assert.deepEqual(tabs.map(({ windowId }) => windowId), [1, 2]);
+});
+
 test('a working Claude tab starts its title with a half circle, an idle one with ✳', () => {
   const output = ['true', '1\t1\tttys001\ttrue\ttrue\t◑ Roost', '2\t1\tttys002\tfalse\tfalse\t✳ MOZA', '3\t1\tttys003\tfalse\tfalse\tnpm run dev'].join('\n');
   assert.equal(workingTabCount(output), 1);
@@ -58,6 +79,12 @@ test('locate finds the viewer tab of a cca agent', () => {
   const processes = parseProcesses(ps([...SCREEN_TREE, [60, 2, 'ttys007', '/usr/bin/screen -r agent-3']]));
   const tab = { tty: 'ttys007', windowId: 2, index: 1 };
   assert.deepEqual(locate(52, processes, [tab]), { tab, screenName: 'agent-3', jobId: null, tmux: null });
+});
+
+test('locate finds the viewer that Roost opens, which takes the screen over', () => {
+  const processes = parseProcesses(ps([...SCREEN_TREE, [60, 2, 'ttys007', '/usr/bin/screen -d -r agent-3']]));
+  const tab = { tty: 'ttys007', windowId: 2, index: 1 };
+  assert.deepEqual(locate(52, processes, [tab]).tab, tab);
 });
 
 test('locate reports a cca agent with no viewer', () => {
