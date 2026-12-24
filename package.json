@@ -1,6 +1,6 @@
 {
   "name": "roost",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "The Dock for your agents: your agent sessions in one strip, a red dot when one waits for you.",
   "type": "module",
