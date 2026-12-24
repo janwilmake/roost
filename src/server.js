@@ -1040,6 +1040,12 @@ const cloud = await createCloud({
   projectsDir: PROJECTS_DIR,
   actions: {
     liveSessions: () => loadLive(),
+    /** The projects folder of the account a session runs on, or ran on when it was closed; null for the default login's. */
+    async projectsDir(id) {
+      const account = store.get(id).parked?.account ?? known.get(id)?.file.roostAccount ?? PERSONAL;
+      const profile = account === PERSONAL ? null : (await currentProfiles()).find(({ name }) => name === account);
+      return profile ? join(configDirOf(profile), 'projects') : null;
+    },
     /** Stops a session for a take-over, the way a closed window does, and closes its window. */
     async stopForHandoff(session) {
       const { processes } = await loadLive();

@@ -31,6 +31,8 @@ export function samePerson(a, b) {
 const FORCE_AFTER_MS = 125_000;
 // How often at most an idle shared session is saved for a take-over while this computer sleeps.
 const BACKUP_EVERY_MS = 10 * 60_000;
+// roostmac.com takes no larger snapshot (LIMITS.snapshot in site/src/cloud.js).
+const SNAPSHOT_MAX = 25 * 1024 * 1024;
 // A newly shared session shows its last messages, not its whole history.
 const WATCH_FIRST_ENTRIES = 300;
 const CHUNK_MAX = 180_000;
@@ -372,9 +374,11 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       const cwd = running?.file.cwd ?? saved.parked?.cwd ?? tile?.cwd;
       if (!cwd) throw Object.assign(new Error('Roost does not know the folder of this session.'), { status: 409 });
       // Checked before the session stops: a session without a conversation has nothing to hand over.
-      if (!(await stat(transcriptPath(projectsDir, cwd, sessionId)).catch(() => null))) throw Object.assign(new Error('This session has no conversation yet, so there is nothing to hand over.'), { status: 409 });
+      // The folder too: a stopped session no longer says which account it ran on.
+      const projects = await projectsOf(sessionId);
+      if (!(await stat(transcriptPath(projects, cwd, sessionId)).catch(() => null))) throw Object.assign(new Error('This session has no conversation yet, so there is nothing to hand over.'), { status: 409 });
       if (running) await actions.stopForHandoff(running);
-      const snapshot = await buildSnapshot({ id: sessionId, cwd, projectsDir, title: tile?.title ?? saved.seenTitle ?? '' });
+      const snapshot = await buildSnapshot({ id: sessionId, cwd, projectsDir: projects, title: tile?.title ?? saved.seenTitle ?? '' });
       await api('PUT', `circles/${circleId}/snapshots/${sessionId}`, { raw: await sealBytes(keyOf(circleId), packSnapshot(snapshot)) });
       await api('POST', `circles/${circleId}/handoffs/${sessionId}`, { body: offerTo ? { action: 'offer', to: offerTo } : { action: 'ready' } });
     } catch (error) {
@@ -475,12 +479,17 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
 
   // --- watch ---
 
+  /** The projects folder a session's conversation is in: the one of the account it runs on, else the default login's. */
+  async function projectsOf(id) {
+    return (await actions.projectsDir?.(id)) ?? projectsDir;
+  }
+
   async function uploadTranscripts() {
     let changed = false;
     for (const tile of local.sessions.filter((candidate) => !candidate.remote && candidate.cwd && !store.get(candidate.id).handedOff)) {
       const share = shareOf(tile.id, tile.cwd).filter((circleId) => circles.has(circleId) && config.circles[circleId].transcripts !== false);
       if (!share.length) continue;
-      const path = transcriptPath(projectsDir, tile.cwd, tile.id);
+      const path = transcriptPath(await projectsOf(tile.id), tile.cwd, tile.id);
       const info = await stat(path).catch(() => null);
       if (!info) continue;
       const offsets = watchOffsets.get(tile.id) ?? {};
@@ -525,11 +534,14 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
       if (saved.handedOff || preparing.has(tile.id) || Date.now() - (saved.backup?.at ?? 0) < BACKUP_EVERY_MS) continue;
       const circleIds = shareOf(tile.id, tile.cwd).filter((id) => circles.get(id)?.members?.some((member) => member.id !== me() && member.permission === 'takeover'));
       if (!circleIds.length) continue;
-      const info = await stat(transcriptPath(projectsDir, tile.cwd, tile.id)).catch(() => null);
+      const projects = await projectsOf(tile.id);
+      const info = await stat(transcriptPath(projects, tile.cwd, tile.id)).catch(() => null);
       if (!info || saved.backup?.mtime === info.mtimeMs) continue;
       try {
-        const packed = packSnapshot(await buildSnapshot({ id: tile.id, cwd: tile.cwd, projectsDir, title: tile.title }));
-        for (const circleId of circleIds) await api('PUT', `circles/${circleId}/snapshots/${tile.id}`, { raw: await sealBytes(keyOf(circleId), packed) });
+        const packed = packSnapshot(await buildSnapshot({ id: tile.id, cwd: tile.cwd, projectsDir: projects, title: tile.title }));
+        // Too large to save: not sent, and not tried again until the conversation changes.
+        if (packed.length > SNAPSHOT_MAX) log(`backup ${tile.id}: larger than 25 MB, so it is not saved.`);
+        else for (const circleId of circleIds) await api('PUT', `circles/${circleId}/snapshots/${tile.id}`, { raw: await sealBytes(keyOf(circleId), packed) });
         store.update(tile.id, { backup: { at: Date.now(), mtime: info.mtimeMs } });
       } catch (error) {
         log(`backup ${tile.id}: ${error.message}`);
@@ -561,8 +573,9 @@ export async function createCloud({ home, store, projectsDir = join(homedir(), '
         await store.save();
         lastError = null;
       } catch (error) {
+        // Once, not every tick: an ended trial would fill the log.
+        if (lastError !== error.message) log(`cloud: ${error.message}`);
         lastError = error.message;
-        log(`cloud: ${error.message}`);
       }
     })().finally(() => (ticking = null));
     return ticking;
